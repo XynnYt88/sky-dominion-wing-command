@@ -1,0 +1,131 @@
+import { useSyncExternalStore } from "react";
+import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type UpgradeId, type WeaponId } from "./data";
+
+export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "achievements" | "game" | "debrief";
+
+export interface Save {
+  credits: number;
+  xp: number;
+  owned: AircraftId[];
+  selected: AircraftId;
+  paint: Record<string, string>;
+  special: WeaponId;
+  specialsOwned: WeaponId[];
+  upgrades: Record<UpgradeId, number>;
+  completed: Record<number, number>; // mission id -> best score
+  achievements: string[];
+  stats: { kills: number; ships: number; gunKills: number; missions: number };
+}
+export interface Settings {
+  quality: Quality;
+  sensitivity: number;
+  invert: boolean;
+  volume: number;
+  voice: boolean;
+  subtitles: boolean;
+  autoLevel: boolean;
+}
+export interface Result {
+  missionId: number;
+  win: boolean;
+  kills: number;
+  time: number;
+  dmgTaken: number;
+  accuracy: number;
+  credits: number;
+  xp: number;
+  newAch: string[];
+  rankUp: boolean;
+}
+
+const defSave: Save = {
+  credits: 5000, xp: 0, owned: ["f16"], selected: "f16", paint: {}, special: "qaam", specialsOwned: ["qaam"],
+  upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, completed: {}, achievements: [],
+  stats: { kills: 0, ships: 0, gunKills: 0, missions: 0 },
+};
+const defSettings: Settings = { quality: "medium", sensitivity: 1, invert: false, volume: 0.8, voice: true, subtitles: true, autoLevel: true };
+
+function load<T>(key: string, def: T): T {
+  if (typeof window === "undefined") return def;
+  try {
+    const v = localStorage.getItem(key);
+    return v ? { ...def, ...JSON.parse(v) } : def;
+  } catch {
+    return def;
+  }
+}
+
+export const state = {
+  screen: "menu" as Screen,
+  missionId: 1,
+  save: load("fj_save", defSave),
+  settings: load("fj_settings", defSettings),
+  result: null as Result | null,
+  paused: false,
+  runKey: 0,
+};
+let version = 0;
+const listeners = new Set<() => void>();
+export function update(fn: (s: typeof state) => void) {
+  fn(state);
+  version++;
+  if (typeof window !== "undefined") {
+    localStorage.setItem("fj_save", JSON.stringify(state.save));
+    localStorage.setItem("fj_settings", JSON.stringify(state.settings));
+  }
+  listeners.forEach((l) => l());
+}
+export function useGame() {
+  useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => version,
+    () => 0,
+  );
+  return state;
+}
+export const go = (screen: Screen) => update((s) => { s.screen = screen; s.paused = false; });
+
+export function missionUnlocked(id: number) {
+  return id === 1 || state.save.completed[id - 1] !== undefined;
+}
+
+export function applyResult(r: Omit<Result, "credits" | "xp" | "newAch" | "rankUp"> & { ships: number; gunKills: number; boss: boolean }): Result {
+  const m = MISSIONS.find((x) => x.id === r.missionId)!;
+  const s = state.save;
+  const before = rankIndex(s.xp);
+  const credits = r.win ? Math.round(m.reward + r.kills * 400) : Math.round(r.kills * 200);
+  const xp = r.win ? m.reward / 2 + r.kills * 150 : r.kills * 80;
+  const newAch: string[] = [];
+  update((st) => {
+    const sv = st.save;
+    sv.credits += credits;
+    sv.xp += xp;
+    sv.stats.kills += r.kills;
+    sv.stats.ships += r.ships;
+    sv.stats.gunKills += r.gunKills;
+    if (r.win) {
+      sv.stats.missions++;
+      sv.completed[r.missionId] = Math.max(sv.completed[r.missionId] ?? 0, r.kills * 100);
+    }
+    const give = (id: string, cond: boolean) => {
+      if (cond && !sv.achievements.includes(id)) {
+        sv.achievements.push(id);
+        newAch.push(id);
+      }
+    };
+    give("first_kill", sv.stats.kills > 0);
+    give("ace", r.kills >= 5);
+    give("flawless", r.win && r.dmgTaken === 0);
+    give("sailor", sv.stats.ships >= 10);
+    give("gunner", sv.stats.gunKills >= 20);
+    give("fang", r.win && r.boss);
+    give("collector", AIRCRAFT.every((a) => sv.owned.includes(a.id)));
+    give("campaign", MISSIONS.every((mm) => sv.completed[mm.id] !== undefined));
+  });
+  const res: Result = { ...r, credits, xp, newAch, rankUp: rankIndex(state.save.xp) > before };
+  update((st) => { st.result = res; });
+  return res;
+}
