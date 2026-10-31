@@ -49,8 +49,7 @@ export function pollKeyboard(dt: number) {
   }
   if (k("ShiftLeft") || k("ShiftRight")) input.throttle = Math.min(1, input.throttle + dt * 0.7);
   if (k("ControlLeft") || k("ControlRight") || k("KeyX")) input.throttle = Math.max(0, input.throttle - dt * 0.7);
-  if (k("Space")) input.gun = true;
-  else if (keys.size && !k("Space")) input.gun = input.gun && touchGun;
+  input.gun = k("Space") || touchGun;
 }
 let touchGun = false;
 export function setTouchGun(v: boolean) {

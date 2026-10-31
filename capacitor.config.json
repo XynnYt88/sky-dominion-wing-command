@@ -1,0 +1,1 @@
+{ "appId": "com.skyaces.game", "appName": "Sky Aces", "webDir": "dist/client", "android": { "allowMixedContent": true } }

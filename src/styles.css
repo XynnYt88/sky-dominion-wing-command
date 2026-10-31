@@ -142,3 +142,85 @@
     color: var(--color-foreground);
   }
 }
+
+:root { --hud: oklch(0.88 0.2 145); --amber: oklch(0.82 0.16 75); --warn: oklch(0.65 0.24 25); --panel: oklch(0.18 0.02 240 / 0.85); }
+html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0.02 240); color: oklch(0.95 0.01 240); font-family: "Chakra Petch", system-ui, sans-serif; touch-action: none; user-select: none; }
+.screen { position: fixed; inset: 0; overflow-y: auto; padding: 12px; background: radial-gradient(circle at 70% 20%, oklch(0.3 0.04 240), oklch(0.12 0.02 240)); }
+.menu-sky { position: absolute; inset: 0; background: linear-gradient(180deg, oklch(0.35 0.06 250), oklch(0.6 0.12 50) 75%, oklch(0.2 0.03 240)); opacity: .9; }
+.menu-inner { position: relative; display: flex; flex-direction: column; gap: 16px; max-width: 520px; padding: 24px; }
+.menu-brand h1 { font-size: clamp(40px, 9vw, 84px); margin: 0; letter-spacing: .12em; color: var(--amber); text-shadow: 0 4px 30px oklch(0 0 0 / .6); }
+.kicker { font-size: 12px; letter-spacing: .25em; color: var(--amber); text-transform: uppercase; }
+.kicker.good { color: var(--hud); } .kicker.bad { color: var(--warn); }
+.menu-nav, .brief-side, .pause, .settings { display: flex; flex-direction: column; gap: 8px; }
+.mil-panel { background: var(--panel); border: 1px solid oklch(0.82 0.16 75 / .35); padding: 14px; backdrop-filter: blur(6px); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px)); }
+.mil-btn { font: inherit; text-transform: uppercase; letter-spacing: .12em; padding: 10px 16px; color: inherit; background: oklch(0.25 0.03 240 / .8); border: 1px solid oklch(0.82 0.16 75 / .4); cursor: pointer; text-align: left; }
+.mil-btn:hover:not(:disabled) { background: oklch(0.82 0.16 75 / .25); }
+.mil-btn:disabled { opacity: .45; }
+.mil-btn.primary { background: var(--amber); color: oklch(0.15 0.02 240); font-weight: 700; }
+.mil-btn.danger { border-color: var(--warn); color: var(--warn); }
+.mil-btn.ghost { background: transparent; border-color: transparent; }
+.mil-btn.big { font-size: 17px; padding: 13px 18px; }
+.mil-title { margin: 0; letter-spacing: .2em; font-size: 20px; }
+.mil-chip { font: inherit; text-transform: uppercase; font-size: 12px; padding: 6px 10px; background: transparent; color: inherit; border: 1px solid oklch(1 0 0 / .25); }
+.mil-chip.on { background: var(--amber); color: oklch(0.15 0.02 240); }
+.mil-row, .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.mil-field { display: flex; flex-direction: column; font-size: 13px; gap: 4px; } .mil-toggle { font-size: 14px; }
+.bar { height: 6px; background: oklch(1 0 0 / .15); flex: 1; } .bar > div { height: 100%; background: var(--hud); } .bar > .crit { background: var(--warn); }
+.stat { display: flex; align-items: center; gap: 8px; font-size: 12px; } .stat span { width: 60px; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.wallet { display: flex; flex-direction: column; text-align: right; font-size: 12px; } .wallet b { color: var(--amber); }
+.desc { font-size: 13px; opacity: .8; }
+.hangar-screen { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr minmax(260px, 360px); gap: 10px; }
+.hangar-screen .topbar { grid-column: 1 / -1; }
+.hangar-view { min-height: 260px; } .hangar-side { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+@media (max-width: 700px) { .hangar-screen { grid-template-columns: 1fr; } }
+.ac-list, .paint-grid, .ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.ac-item, .paint, .wpn, .ach { font: inherit; color: inherit; text-align: left; display: flex; flex-direction: column; padding: 8px; background: oklch(1 0 0 / .05); border: 1px solid oklch(1 0 0 / .15); }
+.ac-item.on, .paint.on, .wpn.on, .ach.on { border-color: var(--amber); background: oklch(0.82 0.16 75 / .15); }
+.ac-item small, .wpn small, .ach small { opacity: .7; font-size: 11px; }
+.swatch { width: 100%; height: 18px; margin-bottom: 4px; }
+.upg { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.mission-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.mission-card { font: inherit; color: inherit; display: flex; gap: 10px; align-items: center; text-align: left; padding: 10px; border: 1px solid oklch(1 0 0 / .15); background: linear-gradient(120deg, color-mix(in oklch, var(--m1) 40%, transparent), color-mix(in oklch, var(--m2) 30%, transparent)); position: relative; }
+.mission-card:disabled { filter: grayscale(1); opacity: .45; } .mission-card.done { border-color: var(--hud); }
+.mc-num { font-size: 28px; font-weight: 700; color: var(--amber); } .mc-body { display: flex; flex-direction: column; } .mc-body small { font-size: 11px; opacity: .8; }
+.mc-done { position: absolute; right: 10px; top: 8px; color: var(--hud); }
+.brief-wrap { display: grid; grid-template-columns: 1fr minmax(240px, 340px); gap: 10px; } @media (max-width: 700px) { .brief-wrap { grid-template-columns: 1fr; } }
+.brief-title { font-size: 28px; margin: 4px 0; } .brief-text { line-height: 1.5; }
+.brief-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; opacity: .9; } .brief-meta b { color: var(--amber); text-transform: capitalize; }
+.wing { display: flex; flex-direction: column; font-size: 13px; } .wing small { opacity: .7; font-size: 11px; }
+.promo { margin-top: 8px; color: var(--amber); font-weight: 700; letter-spacing: .1em; }
+.game-root, .game-canvas { position: fixed; inset: 0; }
+.hud-root { position: fixed; inset: 0; pointer-events: none; font-family: "Share Tech Mono", monospace; color: var(--hud); text-shadow: 0 0 6px oklch(0 0 0 / .8); }
+.hud-root button, .controls, .joy-zone, .throttle { pointer-events: auto; }
+.letterbox { position: absolute; left: 0; right: 0; height: 11vh; background: oklch(0 0 0); } .letterbox.top { top: 0; } .letterbox.bottom { bottom: 0; }
+.flash { position: absolute; inset: 0; background: oklch(1 0 0 / .35); }
+.intro-title { position: absolute; left: 6vw; bottom: 16vh; color: oklch(0.97 0 0); } .intro-name { font-family: "Chakra Petch"; font-size: clamp(26px, 5vw, 52px); font-weight: 700; }
+.end-banner { position: absolute; top: 40%; width: 100%; text-align: center; font-size: clamp(24px, 5vw, 48px); letter-spacing: .2em; } .end-banner.fail { color: var(--warn); }
+.hdg-strip { position: absolute; top: 6px; left: 25%; width: 50%; height: 34px; overflow: hidden; border-bottom: 1px solid oklch(0.88 0.2 145 / .5); font-size: 11px; }
+.hdg-tick { position: absolute; top: 4px; transform: translateX(-50%); } .hdg-caret { position: absolute; left: 50%; bottom: -2px; transform: translateX(-50%); font-size: 9px; } .hdg-val { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); color: var(--amber); }
+.hud-speed, .hud-alt { position: absolute; top: 38%; font-size: 22px; display: flex; flex-direction: column; align-items: center; border: 1px solid oklch(0.88 0.2 145 / .5); padding: 4px 8px; } .hud-speed { left: 22%; } .hud-alt { right: 22%; } .hud-speed small, .hud-alt small { font-size: 10px; }
+.crosshair { position: absolute; left: 50%; top: 45%; width: 34px; height: 34px; margin: -17px; border: 2px solid var(--hud); border-radius: 50%; } .crosshair::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px; background: var(--hud); }
+.hud-left { position: absolute; left: 10px; top: 50px; font-size: 12px; max-width: 34vw; } .hud-obj { color: var(--amber); font-size: 13px; } .hud-timer { font-size: 20px; }
+.hud-right { position: absolute; right: 10px; top: 50px; font-size: 12px; width: 180px; text-align: right; } .hud-hp { display: flex; gap: 6px; align-items: center; } .hl { color: var(--amber); }
+.hud-small { font-size: 11px; }
+.hud-lock { position: absolute; left: 50%; top: 56%; transform: translateX(-50%); text-align: center; color: var(--amber); font-size: 14px; } .hud-lock.on { color: var(--warn); font-size: 18px; } .lockbar { width: 120px; height: 4px; background: oklch(1 0 0 / .2); margin: 2px auto; } .lockbar div { height: 100%; background: currentColor; }
+.hud-warn { position: absolute; top: 24%; width: 100%; text-align: center; color: var(--warn); font-size: 22px; animation: blink .4s steps(2) infinite; } .hud-warn.pull { top: 30%; }
+@keyframes blink { 50% { opacity: 0; } }
+.hud-msgs { position: absolute; top: 18%; width: 100%; text-align: center; font-size: 15px; } .msg.good { color: var(--amber); } .msg.warn { color: var(--warn); }
+.hud-radar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); width: 110px; height: 110px; }
+.subtitle { position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%); max-width: 70vw; background: oklch(0 0 0 / .6); padding: 6px 12px; color: oklch(0.97 0 0); font-family: "Chakra Petch"; font-size: 14px; } .subtitle b { color: var(--amber); margin-right: 6px; }
+.cockpit-frame { position: absolute; inset: 0; box-shadow: inset 0 -16vh 6vh -4vh oklch(0.1 0.01 240), inset 0 0 0 2px oklch(0.88 0.2 145 / .2); }
+.pause-btn { position: absolute; top: 8px; right: 50%; margin-right: -30vw; width: 40px; height: 34px; font: inherit; color: var(--hud); background: oklch(0 0 0 / .4); border: 1px solid var(--hud); }
+.controls { position: absolute; inset: auto 0 0 0; height: 55%; pointer-events: none; }
+.joy-zone { position: absolute; left: 0; bottom: 0; width: 42%; height: 100%; touch-action: none; }
+.joy-base { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 2px solid oklch(0.88 0.2 145 / .5); background: oklch(0 0 0 / .2); display: grid; place-items: center; } .joy-idle { left: 40px; bottom: 30px; opacity: .6; }
+.joy-knob { width: 52px; height: 52px; border-radius: 50%; background: oklch(0.88 0.2 145 / .45); }
+.btn-cluster { position: absolute; right: 70px; bottom: 16px; display: grid; grid-template-columns: repeat(3, auto); gap: 8px; align-items: end; justify-items: center; pointer-events: auto; }
+.hud-btn { font: inherit; color: var(--hud); background: oklch(0 0 0 / .35); border: 2px solid oklch(0.88 0.2 145 / .6); border-radius: 50%; touch-action: none; }
+.hud-btn.sm { width: 44px; height: 44px; font-size: 10px; } .hud-btn.md { width: 56px; height: 56px; } .hud-btn.lg { width: 74px; height: 74px; font-size: 15px; } .hud-btn.msl { border-color: var(--amber); color: var(--amber); } .hud-btn.gun { border-color: var(--warn); color: var(--warn); }
+.hud-btn:active { background: oklch(0.88 0.2 145 / .3); }
+.throttle { position: absolute; right: 12px; bottom: 16px; width: 44px; height: 190px; border: 2px solid oklch(0.88 0.2 145 / .5); background: oklch(0 0 0 / .3); touch-action: none; }
+.throttle-ab { position: absolute; top: 0; left: 0; right: 0; height: 15%; background: oklch(0.65 0.24 25 / .3); } .throttle-fill { position: absolute; bottom: 0; left: 0; right: 0; background: oklch(0.88 0.2 145 / .25); }
+.throttle-knob { position: absolute; left: -4px; right: -4px; height: 24px; background: var(--hud); } .throttle-label { position: absolute; top: -18px; width: 100%; text-align: center; font-size: 10px; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0 0 0 / .55); pointer-events: auto; z-index: 20; } .overlay .pause { min-width: 280px; }
