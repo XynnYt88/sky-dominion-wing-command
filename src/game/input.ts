@@ -1,0 +1,59 @@
+// Shared mutable input written by touch controls and keyboard, read by the sim.
+export const input = {
+  pitch: 0, // + = pull up
+  roll: 0, // + = roll right
+  yaw: 0,
+  throttle: 0.6,
+  gun: false,
+  missile: false, // edge
+  weapon: false, // edge
+  flare: false, // edge
+  cam: false, // edge
+  target: false, // edge
+  wing: false, // edge
+  joyActive: false,
+};
+
+const keys = new Set<string>();
+export function bindKeyboard(onPause: () => void) {
+  const down = (e: KeyboardEvent) => {
+    if (e.repeat) return;
+    keys.add(e.code);
+    if (e.code === "KeyF" || e.code === "Enter") input.missile = true;
+    if (e.code === "KeyQ") input.weapon = true;
+    if (e.code === "KeyE") input.flare = true;
+    if (e.code === "KeyC") input.cam = true;
+    if (e.code === "KeyT" || e.code === "Tab") { input.target = true; e.preventDefault(); }
+    if (e.code === "KeyR") input.wing = true;
+    if (e.code === "Escape" || e.code === "KeyP") onPause();
+    if (e.code === "Space") e.preventDefault();
+  };
+  const up = (e: KeyboardEvent) => keys.delete(e.code);
+  window.addEventListener("keydown", down);
+  window.addEventListener("keyup", up);
+  return () => {
+    window.removeEventListener("keydown", down);
+    window.removeEventListener("keyup", up);
+    keys.clear();
+  };
+}
+export function pollKeyboard(dt: number) {
+  const k = (c: string) => keys.has(c);
+  if (!input.joyActive) {
+    const p = (k("KeyS") || k("ArrowDown") ? 1 : 0) - (k("KeyW") || k("ArrowUp") ? 1 : 0);
+    const r = (k("KeyD") || k("ArrowRight") ? 1 : 0) - (k("KeyA") || k("ArrowLeft") ? 1 : 0);
+    if (keys.size) {
+      input.pitch = p;
+      input.roll = r;
+    }
+  }
+  if (k("ShiftLeft") || k("ShiftRight")) input.throttle = Math.min(1, input.throttle + dt * 0.7);
+  if (k("ControlLeft") || k("ControlRight") || k("KeyX")) input.throttle = Math.max(0, input.throttle - dt * 0.7);
+  if (k("Space")) input.gun = true;
+  else if (keys.size && !k("Space")) input.gun = input.gun && touchGun;
+}
+let touchGun = false;
+export function setTouchGun(v: boolean) {
+  touchGun = v;
+  input.gun = v;
+}

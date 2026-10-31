@@ -1,0 +1,249 @@
+import { useEffect, useRef, useState } from "react";
+import { QUALITY, type Quality } from "./data";
+import { input, setTouchGun } from "./input";
+import { sfx } from "./audio";
+import { state, update } from "./store";
+import type { World } from "./world";
+
+function useTick(ms: number) {
+  const [, set] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => set((x) => x + 1), ms);
+    return () => clearInterval(id);
+  }, [ms]);
+}
+
+function Radar({ world }: { world: World }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const id = setInterval(() => {
+      const c = ref.current;
+      if (!c) return;
+      const g = c.getContext("2d")!;
+      const S = c.width, R = S / 2;
+      g.clearRect(0, 0, S, S);
+      g.fillStyle = "rgba(10,30,20,0.55)";
+      g.beginPath(); g.arc(R, R, R - 1, 0, 7); g.fill();
+      g.strokeStyle = "rgba(120,255,160,0.35)";
+      g.lineWidth = 1;
+      [0.33, 0.66, 1].forEach((k) => { g.beginPath(); g.arc(R, R, (R - 2) * k, 0, 7); g.stroke(); });
+      g.beginPath(); g.moveTo(R, 2); g.lineTo(R, S - 2); g.moveTo(2, R); g.lineTo(S - 2, R); g.stroke();
+      const p = world.player;
+      const hd = Math.atan2(p.dir.x, p.dir.z);
+      const range = 3200;
+      for (const e of world.ents) {
+        if (!e.alive || e.isPlayer) continue;
+        const dx = e.pos.x - p.pos.x, dz = e.pos.z - p.pos.z;
+        const ca = Math.cos(-hd), sa = Math.sin(-hd);
+        const rx = dx * ca - dz * sa, rz = dx * sa + dz * ca;
+        const d = Math.hypot(rx, rz);
+        const k = Math.min(1, d / range) * (R - 6) / Math.max(d, 1);
+        const x = R - rx * k, y = R - rz * k;
+        g.fillStyle = e.team === "enemy" ? (world.lockTarget === e ? "#ffd040" : "#ff4a3a") : e.wing ? "#6ff0a0" : "#5ac8ff";
+        if (e.kind === "ship" || e.kind === "sam" || e.kind === "carrier" || e.kind === "tower") g.fillRect(x - 3, y - 3, 6, 6);
+        else { g.beginPath(); g.arc(x, y, e.kind === "boss" ? 4.5 : 3, 0, 7); g.fill(); }
+      }
+      for (const m of world.missiles) {
+        if (!m.alive || m.owner !== "enemy") continue;
+        const dx = m.pos.x - p.pos.x, dz = m.pos.z - p.pos.z;
+        const ca = Math.cos(-hd), sa = Math.sin(-hd);
+        const rx = dx * ca - dz * sa, rz = dx * sa + dz * ca;
+        const d = Math.hypot(rx, rz);
+        const k = Math.min(1, d / range) * (R - 6) / Math.max(d, 1);
+        g.fillStyle = "#fff";
+        g.fillRect(R - rx * k - 1.5, R - rz * k - 1.5, 3, 3);
+      }
+      g.fillStyle = "#9fffc0";
+      g.beginPath(); g.moveTo(R, R - 6); g.lineTo(R - 4, R + 4); g.lineTo(R + 4, R + 4); g.fill();
+    }, 120);
+    return () => clearInterval(id);
+  }, [world]);
+  return <canvas ref={ref} width={140} height={140} className="hud-radar" />;
+}
+
+function Joystick() {
+  const base = useRef<HTMLDivElement>(null);
+  const [knob, setKnob] = useState<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const id = useRef<number | null>(null);
+  const R = 60;
+  const move = (e: React.PointerEvent) => {
+    if (id.current !== e.pointerId || !knob) return;
+    let dx = e.clientX - knob.ox, dy = e.clientY - knob.oy;
+    const d = Math.hypot(dx, dy);
+    if (d > R) { dx *= R / d; dy *= R / d; }
+    setKnob({ ...knob, x: dx, y: dy });
+    const s = state.settings.sensitivity;
+    const curve = (v: number) => { const a = Math.abs(v) < 0.08 ? 0 : (Math.abs(v) - 0.08) / 0.92; return Math.sign(v) * Math.min(1, a ** 1.3 * Math.min(1.4, s)); };
+    input.roll = curve(dx / R);
+    input.pitch = curve(dy / R);
+  };
+  const end = (e: React.PointerEvent) => {
+    if (id.current !== e.pointerId) return;
+    id.current = null;
+    setKnob(null);
+    input.roll = 0; input.pitch = 0; input.joyActive = false;
+  };
+  return (
+    <div ref={base} className="joy-zone"
+      onPointerDown={(e) => { if (id.current !== null) return; id.current = e.pointerId; (e.target as HTMLElement).setPointerCapture(e.pointerId); input.joyActive = true; setKnob({ x: 0, y: 0, ox: e.clientX, oy: e.clientY }); }}
+      onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+      {knob ? (
+        <div className="joy-base" style={{ left: knob.ox - R - (base.current?.getBoundingClientRect().left ?? 0), top: knob.oy - R - (base.current?.getBoundingClientRect().top ?? 0) }}>
+          <div className="joy-knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
+        </div>
+      ) : (
+        <div className="joy-base joy-idle"><div className="joy-knob" /></div>
+      )}
+    </div>
+  );
+}
+
+function Throttle() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [v, setV] = useState(input.throttle);
+  useTick(150);
+  const set = (e: React.PointerEvent) => {
+    const r = ref.current!.getBoundingClientRect();
+    const t = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height));
+    input.throttle = t;
+    setV(t);
+  };
+  const val = input.throttle ?? v;
+  return (
+    <div ref={ref} className="throttle" onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); set(e); }} onPointerMove={(e) => e.buttons && set(e)}>
+      <div className="throttle-ab" />
+      <div className="throttle-fill" style={{ height: `${val * 100}%` }} />
+      <div className="throttle-knob" style={{ bottom: `calc(${val * 100}% - 12px)` }} />
+      <span className="throttle-label">{val > 0.85 ? "A/B" : val < 0.1 ? "BRK" : "THR"}</span>
+    </div>
+  );
+}
+
+function Btn({ label, onDown, onUp, className = "" }: { label: string; onDown: () => void; onUp?: () => void; className?: string }) {
+  return (
+    <button className={`hud-btn ${className}`} onPointerDown={(e) => { e.preventDefault(); onDown(); }} onPointerUp={onUp} onPointerLeave={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()}>
+      {label}
+    </button>
+  );
+}
+
+export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
+  useTick(100);
+  const p = world.player;
+  const heading = ((Math.atan2(-p.dir.x, p.dir.z) * 180) / Math.PI + 360) % 360;
+  const alt = Math.round(p.pos.y * 3.2);
+  const spd = Math.round(p.speed * 4.2);
+  const hpPct = Math.max(0, p.hp / p.maxHp);
+  const wd = world.weaponDef;
+  const ammo = world.weapon === 0 ? world.stdMsl : world.spcMsl;
+  const tgt = world.lockTarget;
+  const dist = tgt ? Math.round(tgt.pos.distanceTo(p.pos) * 3.2) : 0;
+  const lockPct = tgt ? Math.min(1, world.lockT / wd.lockTime) : 0;
+  const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play";
+  const intro = world.status === "intro";
+  const ending = world.status === "win" || world.status === "fail";
+  const mm = Math.floor(world.timeLeft / 60), ss = Math.floor(world.timeLeft % 60);
+  const ticks = [];
+  for (let d = -60; d <= 60; d += 15) {
+    const h = Math.round((heading + d) / 15) * 15;
+    const off = ((h - heading + 540) % 360) - 180;
+    ticks.push(<span key={d} className="hdg-tick" style={{ left: `${50 + off * 0.7}%` }}>{((h % 360) + 360) % 360 === 0 ? "N" : h % 90 === 0 ? ["N", "E", "S", "W"][(((h / 90) % 4) + 4) % 4] : String(((h % 360) + 360) % 360).padStart(3, "0")}</span>);
+  }
+  const msgs = world.messages;
+
+  return (
+    <div className="hud-root">
+      {(intro || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
+      {world.lightning > 0.6 && <div className="flash" />}
+      {intro && (
+        <div className="intro-title">
+          <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
+          <div className="intro-name">{world.mission.title}</div>
+          <div className="intro-kicker">{world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
+        </div>
+      )}
+      {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
+
+      {!intro && !ending && (
+        <>
+          <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
+          <div className="hud-speed"><small>SPD</small>{spd}<small>km/h</small></div>
+          <div className="hud-alt"><small>ALT</small>{alt}<small>ft</small></div>
+          <div className="crosshair" />
+          <div className="hud-left">
+            <div className="hud-obj">{world.objectiveText}</div>
+            {world.mission.timeLimit ? <div className="hud-timer">{mm}:{String(ss).padStart(2, "0")}</div> : null}
+            <div className="hud-small">G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}</div>
+          </div>
+          <div className="hud-right">
+            <div className="hud-hp"><span>HULL</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div></div>
+            <div className="hud-small">GUN {world.gunAmmo}</div>
+            <div className="hud-small"><b className={world.weapon === 1 ? "hl" : ""}>{wd.name}</b> ×{ammo}</div>
+            <div className="hud-small">FLR ×{world.flares}</div>
+          </div>
+          {tgt && (
+            <div className={`hud-lock ${world.locked.length ? "on" : ""}`}>
+              {world.locked.length ? `LOCK ${world.locked.length > 1 ? `×${world.locked.length}` : ""}` : "LOCKING"}
+              <div className="lockbar"><div style={{ width: `${lockPct * 100}%` }} /></div>
+              <small>{tgt.name} · {dist} ft · {Math.round((tgt.hp / tgt.maxHp) * 100)}%</small>
+            </div>
+          )}
+          {world.warn && <div className="hud-warn">MISSILE ALERT</div>}
+          {lowAlt && <div className="hud-warn pull">PULL UP</div>}
+          <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
+          <Radar world={world} />
+          {world.cam === "cockpit" && <div className="cockpit-frame" />}
+        </>
+      )}
+
+      {state.settings.subtitles && world.sub && (
+        <div className="subtitle"><b>{world.sub.who}</b> {world.sub.text}</div>
+      )}
+
+      <button className="pause-btn" onClick={onPause} aria-label="Pause">II</button>
+
+      {!ending && (
+        <div className="controls">
+          <Joystick />
+          <div className="btn-cluster">
+            <Btn label="WPN" onDown={() => (input.weapon = true)} className="sm" />
+            <Btn label="TGT" onDown={() => (input.target = true)} className="sm" />
+            <Btn label="CAM" onDown={() => { world.cam = world.cam === "chase" ? "far" : world.cam === "far" ? "cockpit" : "chase"; }} className="sm" />
+            <Btn label="WING" onDown={() => (input.wing = true)} className="sm" />
+            <Btn label="FLR" onDown={() => (input.flare = true)} className="md" />
+            <Btn label="MSL" onDown={() => (input.missile = true)} className="lg msl" />
+            <Btn label="GUN" onDown={() => setTouchGun(true)} onUp={() => setTouchGun(false)} className="lg gun" />
+          </div>
+          <Throttle />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => void; onRestart: () => void; onQuit: () => void }) {
+  const s = state.settings;
+  const [, f] = useState(0);
+  const set = (fn: () => void) => { update(fn); f((x) => x + 1); };
+  return (
+    <div className="overlay">
+      <div className="mil-panel pause">
+        <h2 className="mil-title">PAUSED</h2>
+        <button className="mil-btn primary" onClick={onResume}>Resume</button>
+        <button className="mil-btn" onClick={onRestart}>Restart mission</button>
+        <label className="mil-field">Sensitivity {s.sensitivity.toFixed(1)}
+          <input type="range" min={0.4} max={2} step={0.1} value={s.sensitivity} onChange={(e) => set(() => (state.settings.sensitivity = +e.target.value))} />
+        </label>
+        <label className="mil-field">Volume {Math.round(s.volume * 100)}%
+          <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => set(() => { state.settings.volume = +e.target.value; sfx.setVolume(state.settings.volume); })} />
+        </label>
+        <div className="mil-row">
+          {(Object.keys(QUALITY) as Quality[]).map((q) => (
+            <button key={q} className={`mil-chip ${s.quality === q ? "on" : ""}`} onClick={() => set(() => (state.settings.quality = q))}>{q}</button>
+          ))}
+        </div>
+        <button className="mil-btn danger" onClick={onQuit}>Abort mission</button>
+      </div>
+    </div>
+  );
+}

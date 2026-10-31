@@ -1,0 +1,106 @@
+import { Canvas } from "@react-three/fiber";
+import { useEffect, useMemo, useState } from "react";
+import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
+import { GameScene } from "./Scene";
+import { HUD, PauseMenu } from "./HUD";
+import { Achievements, Briefing, Debrief, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
+import { applyResult, go, state, update, useGame } from "./store";
+import { World } from "./world";
+import { bindKeyboard, input } from "./input";
+import { sfx } from "./audio";
+import { preloadModels } from "./Models";
+
+function GameView() {
+  const g = useGame();
+  const world = useMemo(
+    () => new World(g.missionId, { aircraft: g.save.selected, special: g.save.special, upgrades: g.save.upgrades, sensitivity: g.settings.sensitivity, invert: g.settings.invert, autoLevel: g.settings.autoLevel }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [g.runKey],
+  );
+  useEffect(() => {
+    preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1"]);
+    sfx.init();
+    sfx.startLoops();
+    const unbind = bindKeyboard(() => update((s) => (s.paused = !s.paused)));
+    let done = false;
+    const id = setInterval(() => {
+      world.lo.sensitivity = state.settings.sensitivity;
+      if (!done && (world.status === "win" || world.status === "fail") && world.t - world.endT > 6) {
+        done = true;
+        applyResult({
+          missionId: world.mission.id, win: world.status === "win", kills: world.kills, time: world.t, dmgTaken: world.dmgTaken,
+          accuracy: world.shotsFired ? Math.min(1, world.shotsHit / world.shotsFired) : 0, ships: world.shipKills, gunKills: world.gunKills, boss: !!world.mission.boss,
+        });
+        go("debrief");
+      }
+    }, 250);
+    return () => {
+      clearInterval(id);
+      unbind();
+      sfx.stopLoops();
+      if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+      Object.assign(input, { pitch: 0, roll: 0, gun: false, missile: false, weapon: false, flare: false, cam: false, target: false, wing: false });
+    };
+  }, [world, g.save.selected]);
+  useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
+  const q = QUALITY[g.settings.quality];
+  const paint = PAINTS.find((p) => p.id === (g.save.paint[g.save.selected] ?? "factory"))!.color;
+  const [portrait, setPortrait] = useState(false);
+  const [dismiss, setDismiss] = useState(false);
+  useEffect(() => {
+    const f = () => setPortrait(window.innerHeight > window.innerWidth);
+    f();
+    window.addEventListener("resize", f);
+    return () => window.removeEventListener("resize", f);
+  }, []);
+  return (
+    <div className="game-root">
+      <div className="game-canvas">
+        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance" }} shadows={q.shadows} camera={{ fov: 70, near: 0.5, far: 14000 }}>
+          <GameScene world={world} quality={g.settings.quality} paint={paint} />
+        </Canvas>
+      </div>
+      <HUD world={world} onPause={() => update((s) => (s.paused = true))} />
+      {g.paused && (
+        <PauseMenu
+          onResume={() => { update((s) => (s.paused = false)); }}
+          onRestart={() => update((s) => { s.runKey++; s.paused = false; })}
+          onQuit={() => go("missions")}
+        />
+      )}
+      {portrait && !dismiss && (
+        <div className="overlay">
+          <div className="mil-panel pause">
+            <h2 className="mil-title">ROTATE DEVICE</h2>
+            <p className="desc">Sky Aces is designed for landscape. Turn your phone sideways for the best controls.</p>
+            <button className="mil-btn" onClick={() => setDismiss(true)}>Play in portrait</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Game() {
+  const g = useGame();
+  useEffect(() => {
+    const unlock = () => sfx.init();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
+  useEffect(() => {
+    // dev hook: ?mission=N jumps straight into a mission
+    const p = new URLSearchParams(location.search).get("mission");
+    if (p && MISSIONS.find((m) => m.id === +p)) update((s) => { s.missionId = +p; s.screen = "game"; s.runKey++; });
+  }, []);
+  switch (g.screen) {
+    case "game": return <GameView key={g.runKey} />;
+    case "hangar": return <Hangar />;
+    case "missions": return <MissionSelect />;
+    case "briefing": return <Briefing />;
+    case "settings": return <SettingsScreen />;
+    case "achievements": return <Achievements />;
+    case "debrief": return <Debrief />;
+    default: return <MainMenu />;
+  }
+}
