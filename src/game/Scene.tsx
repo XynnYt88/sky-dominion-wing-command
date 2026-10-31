@@ -434,8 +434,8 @@ function Lightning({ world }: { world: World }) {
       pos.needsUpdate = true;
     }
   });
-  if (world.mission.weather !== "storm") return null;
   const line = useMemo(() => new THREE.Line(geo, new THREE.LineBasicMaterial({ color: "#eef4ff", fog: false })), [geo]);
+  if (world.mission.weather !== "storm") return null;
   return <primitive ref={ref} object={line} />;
 }
 
