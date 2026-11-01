@@ -2,7 +2,7 @@ import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Suspense, useRef, useState } from "react";
 import * as THREE from "three";
-import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, rankIndex, upgradeCost, type Quality } from "./data";
+import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
 import { sfx } from "./audio";
@@ -20,7 +20,7 @@ function TopBar({ title, back = "menu" }: { title: string; back?: Parameters<typ
     <div className="topbar">
       <button className="mil-btn ghost" onClick={() => { sfx.click(); go(back); }}>◂ Back</button>
       <h1 className="mil-title">{title}</h1>
-      <div className="wallet"><span>{RANKS[r].name}</span><b>₡ {s.credits.toLocaleString()}</b></div>
+      <div className="wallet"><span>{getRank(r).name}</span><b>₡ {s.credits.toLocaleString()}</b></div>
     </div>
   );
 }
@@ -30,7 +30,7 @@ export function MainMenu() {
   const r = rankIndex(g.save.xp);
   const next = RANKS[r + 1];
   const done = Object.keys(g.save.completed).length;
-  const nextMission = MISSIONS.find((m) => g.save.completed[m.id] === undefined) ?? MISSIONS[19];
+  const nextMission = MISSIONS.find((m) => g.save.completed[m.id] === undefined) ?? MISSIONS[0];
   return (
     <div className="screen menu-screen">
       <div className="menu-sky" />
@@ -48,8 +48,8 @@ export function MainMenu() {
           <button className="mil-btn big" onClick={() => go("settings")}>Settings</button>
         </nav>
         <div className="menu-rank mil-panel">
-          <div className="kicker">{RANKS[r].name}</div>
-          <div className="bar"><div style={{ width: `${next ? ((g.save.xp - RANKS[r].xp) / (next.xp - RANKS[r].xp)) * 100 : 100}%` }} /></div>
+          <div className="kicker">{getRank(r).name}</div>
+          <div className="bar"><div style={{ width: `${next ? ((g.save.xp - getRank(r).xp) / (next.xp - getRank(r).xp)) * 100 : 100}%` }} /></div>
           <small>{Math.round(g.save.xp)} XP {next ? `· next: ${next.name}` : ""} · ₡ {g.save.credits.toLocaleString()}</small>
         </div>
       </div>
@@ -128,7 +128,7 @@ export function Hangar() {
               {AIRCRAFT.map((a) => (
                 <button key={a.id} className={`ac-item ${sel === a.id ? "on" : ""}`} onClick={() => { sfx.click(); setSel(a.id); }}>
                   <b>{a.name}</b>
-                  <small>{s.owned.includes(a.id) ? (s.selected === a.id ? "EQUIPPED" : "OWNED") : r < a.rank ? `RANK: ${RANKS[a.rank].name}` : `₡ ${a.cost.toLocaleString()}`}</small>
+                  <small>{s.owned.includes(a.id) ? (s.selected === a.id ? "EQUIPPED" : "OWNED") : r < a.rank ? `RANK: ${getRank(a.rank).name}` : `₡ ${a.cost.toLocaleString()}`}</small>
                 </button>
               ))}
             </div>
@@ -142,7 +142,7 @@ export function Hangar() {
               <button className="mil-btn primary" disabled={s.selected === sel} onClick={() => update((st) => (st.save.selected = sel))}>{s.selected === sel ? "Equipped" : "Equip"}</button>
             ) : (
               <button className="mil-btn primary" disabled={s.credits < ac.cost || r < ac.rank} onClick={() => update((st) => { st.save.credits -= ac.cost; st.save.owned.push(sel); st.save.selected = sel; })}>
-                {r < ac.rank ? `Requires ${RANKS[ac.rank].name}` : `Buy · ₡ ${ac.cost.toLocaleString()}`}
+                {r < ac.rank ? `Requires ${getRank(ac.rank).name}` : `Buy · ₡ ${ac.cost.toLocaleString()}`}
               </button>
             )}
           </>
@@ -242,7 +242,7 @@ export function Briefing() {
       <TopBar title="BRIEFING" back="missions" />
       <div className="brief-wrap">
         <div className="mil-panel brief-main">
-          <div className="kicker">MISSION {String(m.id).padStart(2, "0")} · {TYPE_LABEL[m.type].toUpperCase()}</div>
+          <div className="kicker">MISSION {String(m.id).padStart(2, "0")} · {(TYPE_LABEL[m.type] ?? m.type).toUpperCase()}</div>
           <h2 className="brief-title">{m.title}</h2>
           <p className="brief-text">{m.brief}</p>
           <div className="brief-meta">
@@ -310,7 +310,7 @@ export function Achievements() {
       <TopBar title="SERVICE RECORD" />
       <div className="mil-panel settings">
         <div className="brief-meta">
-          <span>RANK <b>{RANKS[rankIndex(s.xp)].name}</b></span>
+          <span>RANK <b>{getRank(rankIndex(s.xp)).name}</b></span>
           <span>KILLS <b>{s.stats.kills}</b></span>
           <span>SHIPS SUNK <b>{s.stats.ships}</b></span>
           <span>GUN KILLS <b>{s.stats.gunKills}</b></span>
@@ -349,7 +349,7 @@ export function Debrief() {
             <span>CREDITS <b>+₡ {r.credits.toLocaleString()}</b></span>
             <span>XP <b>+{Math.round(r.xp)}</b></span>
           </div>
-          {r.rankUp && <div className="promo">PROMOTED TO {RANKS[rankIndex(state.save.xp)].name.toUpperCase()}</div>}
+          {r.rankUp && <div className="promo">PROMOTED TO {getRank(rankIndex(state.save.xp)).name.toUpperCase()}</div>}
           {r.newAch.map((a) => <div key={a} className="promo">🏅 {ACHIEVEMENTS.find((x) => x.id === a)?.name}</div>)}
         </div>
         <div className="mil-panel brief-side">

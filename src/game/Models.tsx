@@ -4,8 +4,8 @@ import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
-export function GlbModel({ id, length = 16, tint }: { id: string; length?: number; tint?: string }) {
-  const gltf = useGLTF(MODEL_URLS[id], false);
+export function GlbModel({ id, length = 16, tint }: { id: string; length?: number; tint?: string | undefined }) {
+  const gltf = useGLTF(MODEL_URLS[id] ?? "", false);
   const obj = useMemo(() => {
     const root = new THREE.Group();
     const inner = gltf.scene.clone(true);
@@ -28,12 +28,12 @@ export function GlbModel({ id, length = 16, tint }: { id: string; length?: numbe
         m.castShadow = true;
         if (tc) {
           const mats = Array.isArray(m.material) ? m.material : [m.material];
-          m.material = mats.map((mt) => {
+          const tinted = mats.map((mt) => {
             const c = (mt as THREE.MeshStandardMaterial).clone();
             if (c.color) c.color.multiply(tc);
             return c;
-          }) as unknown as THREE.Material;
-          if (mats.length === 1) m.material = (m.material as unknown as THREE.Material[])[0];
+          });
+          m.material = Array.isArray(m.material) ? tinted : (tinted[0] ?? m.material);
         }
       }
     });
@@ -169,5 +169,5 @@ export function Transport() {
 }
 
 export function preloadModels(ids: string[]) {
-  ids.forEach((id) => useGLTF.preload(MODEL_URLS[id], false));
+  ids.forEach((id) => { const url = MODEL_URLS[id]; if (url) useGLTF.preload(url, false); });
 }

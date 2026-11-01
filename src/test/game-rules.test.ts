@@ -18,7 +18,8 @@ describe("Flight regressions", () => {
     pollKeyboard(1 / 60); expect(input.roll).toBe(0); unbind();
   });
   it("rotates jet.glb's measured +X nose onto flight +Z without bank", () => {
-    const fix = MODEL_FIX.f16;
+    const fix = MODEL_FIX["f16"];
+    if (!fix) throw new Error("Missing jet orientation");
     const nose = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(...fix));
     const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...fix));
     expect(nose.z).toBeCloseTo(1); expect(nose.x).toBeCloseTo(0); expect(up.y).toBeCloseTo(1);
@@ -49,9 +50,11 @@ describe("Flight regressions", () => {
   it("every player kill heals, caps at maximum, and wingman kills do not heal", () => {
     const w = new World(3, loadout); const max = w.player.maxHp; w.player.hp = max / 2;
     const enemies = w.ents.filter((e) => e.team === "enemy");
-    w.damage(enemies[0], 99999, "gun"); expect(w.player.hp).toBeCloseTo(max * 0.6);
-    w.damage(enemies[1], 99999, "wing"); expect(w.player.hp).toBeCloseTo(max * 0.6);
-    w.player.hp = max * 0.95; w.damage(enemies[2], 99999, "missile"); expect(w.player.hp).toBe(max);
+    const [first, second, third] = enemies;
+    if (!first || !second || !third) throw new Error("Missing mission enemies");
+    w.damage(first, 99999, "gun"); expect(w.player.hp).toBeCloseTo(max * 0.6);
+    w.damage(second, 99999, "wing"); expect(w.player.hp).toBeCloseTo(max * 0.6);
+    w.player.hp = max * 0.95; w.damage(third, 99999, "missile"); expect(w.player.hp).toBe(max);
     expect(healedHealth(99, 100)).toBe(100);
   });
 });

@@ -66,7 +66,7 @@ function GameView() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? THREE.PCFSoftShadowMap : false} camera={{ fov: 70, near: 0.5, far: 14000 }}>
+        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 14000 }}>
           <GameScene world={world} quality={g.settings.quality} paint={paint} />
         </Canvas>
       </div>

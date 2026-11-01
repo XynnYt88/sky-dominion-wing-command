@@ -38,16 +38,19 @@ export class Pool {
   }
   step(dt: number) {
     for (let k = 0; k < this.n; k++) {
-      if (this.life[k] <= 0) { this.alpha[k] = 0; continue; }
-      this.life[k] -= dt;
-      const t = 1 - Math.max(0, this.life[k]) / this.max[k];
-      const dr = Math.exp(-this.drag[k] * dt);
-      this.vel[k * 3] *= dr; this.vel[k * 3 + 1] *= dr; this.vel[k * 3 + 2] *= dr;
-      this.pos[k * 3] += this.vel[k * 3] * dt;
-      this.pos[k * 3 + 1] += this.vel[k * 3 + 1] * dt;
-      this.pos[k * 3 + 2] += this.vel[k * 3 + 2] * dt;
-      this.size[k] = this.s0[k] + (this.s1[k] - this.s0[k]) * t;
-      this.alpha[k] = this.a0[k] * (1 - t) * Math.min(1, t * 8 + 0.2);
+      const life = this.life[k] ?? 0;
+      if (life <= 0) { this.alpha[k] = 0; continue; }
+      this.life[k] = life - dt;
+      const t = 1 - Math.max(0, life - dt) / (this.max[k] ?? 1);
+      const dr = Math.exp(-(this.drag[k] ?? 0) * dt);
+      for (let axis = 0; axis < 3; axis++) {
+        const j = k * 3 + axis;
+        this.vel[j] = (this.vel[j] ?? 0) * dr;
+        this.pos[j] = (this.pos[j] ?? 0) + (this.vel[j] ?? 0) * dt;
+      }
+      const start = this.s0[k] ?? 0;
+      this.size[k] = start + ((this.s1[k] ?? 0) - start) * t;
+      this.alpha[k] = (this.a0[k] ?? 0) * (1 - t) * Math.min(1, t * 8 + 0.2);
     }
   }
   clear() { this.life.fill(0); this.alpha.fill(0); }
