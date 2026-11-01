@@ -86,7 +86,7 @@ function Joystick() {
   return (
     <div ref={base} className="joy-zone"
       onPointerDown={(e) => { if (id.current !== null) return; id.current = e.pointerId; (e.target as HTMLElement).setPointerCapture(e.pointerId); input.joyActive = true; setKnob({ x: 0, y: 0, ox: e.clientX, oy: e.clientY }); }}
-      onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
+      onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
       {knob ? (
         <div className="joy-base" style={{ left: knob.ox - R - (base.current?.getBoundingClientRect().left ?? 0), top: knob.oy - R - (base.current?.getBoundingClientRect().top ?? 0) }}>
           <div className="joy-knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />

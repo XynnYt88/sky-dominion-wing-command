@@ -18,11 +18,11 @@ export const MODEL_URLS: Record<string, string> = {
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */
 export const MODEL_FIX: Record<string, [number, number, number]> = {
-  f22: [0, 0, 0],
-  su57: [0, 0, 0],
-  su27: [0, 0, 0],
-  j20: [0, 0, 0],
-  f16: [0, 0, 0],
+  f22: [0, Math.PI / 2, 0],
+  su57: [0, Math.PI / 2, 0],
+  su27: [0, Math.PI / 2, 0],
+  j20: [0, -Math.PI / 2, 0],
+  f16: [0, -Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
 };
@@ -44,7 +44,7 @@ export interface Aircraft {
   desc: string;
 }
 
-export const AIRCRAFT: Aircraft[] = [
+export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
   { id: "f16", name: "F-16C Viper", role: "Multirole", cost: 0, rank: 0, speed: 0.62, turn: 0.78, armor: 0.55, missiles: 40, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
   { id: "su27", name: "Su-27 Flanker", role: "Air Superiority", cost: 18000, rank: 1, speed: 0.72, turn: 0.82, armor: 0.7, missiles: 52, gunAmmo: 1000, nozzles: [[0.75, 0.1, -7.6], [-0.75, 0.1, -7.6]], desc: "Long legs, huge missile load and brutal agility." },
   { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.86, turn: 0.7, armor: 0.72, missiles: 56, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
@@ -132,7 +132,7 @@ export interface Mission {
   lines: [Trigger, Speaker, string][];
 }
 
-export const MISSIONS: Mission[] = [
+export const MISSIONS: [Mission, ...Mission[]] = [
   { id: 1, title: "First Light", map: "islands", time: "day", weather: "clear", type: "destroy", diff: 1, air: 4, ships: 0, ground: 2, waves: 1, reward: 6000,
     brief: "Crimson Dominion scouts have landed on the Coral Archipelago. Launch from the carrier Resolute, clear their fighters and knock out the radar sites.",
     debrief: "The archipelago is quiet again. Welcome to Talon Squadron, rookie.",
@@ -229,7 +229,7 @@ export const CHATTER: Record<string, string[]> = {
   HQ: ["Enemy destroyed.", "Good kill, Talon.", "Target neutralized."],
 };
 
-export const PAINTS = [
+export const PAINTS: [{ id: string; name: string; color: string }, ...{ id: string; name: string; color: string }[]] = [
   { id: "factory", name: "Factory", color: "#ffffff" },
   { id: "arctic", name: "Arctic Camo", color: "#e6eef5" },
   { id: "desert", name: "Desert Tan", color: "#d8b98a" },
@@ -247,7 +247,7 @@ export const UPGRADES = [
 export type UpgradeId = (typeof UPGRADES)[number]["id"];
 export const upgradeCost = (level: number) => [8000, 16000, 30000][level] ?? Infinity;
 
-export const RANKS = [
+export const RANKS: [{ name: string; xp: number }, ...{ name: string; xp: number }[]] = [
   { name: "Second Lieutenant", xp: 0 },
   { name: "First Lieutenant", xp: 3000 },
   { name: "Captain", xp: 9000 },
@@ -282,3 +282,5 @@ export const QUALITY = {
   ultra: { dpr: 2, shadows: true, seg: 256, trees: 4500, clouds: 60, particles: 3000, rain: 3000, aa: true },
 };
 export type Quality = keyof typeof QUALITY;
+
+export const getRank = (index: number) => RANKS[index] ?? RANKS[0];

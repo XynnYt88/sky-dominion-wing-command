@@ -70,10 +70,10 @@ function Terrain({ world, seg }: { world: World; seg: number }) {
   const geo = useMemo(() => {
     const g = new THREE.PlaneGeometry(WORLD, WORLD, seg, seg);
     g.rotateX(-Math.PI / 2);
-    const pos = g.attributes.position;
+    const pos = g.getAttribute("position");
     for (let i = 0; i < pos.count; i++) pos.setY(i, world.height(pos.getX(i), pos.getZ(i)));
     g.computeVertexNormals();
-    const nrm = g.attributes.normal;
+    const nrm = g.getAttribute("normal");
     const cols = new Float32Array(pos.count * 3);
     const cLow = new THREE.Color(map.low), cMid = new THREE.Color(map.mid), cHigh = new THREE.Color(map.high), cPeak = new THREE.Color(map.peak), cSea = new THREE.Color(map.low).multiplyScalar(0.6);
     const c = new THREE.Color();
@@ -105,8 +105,8 @@ function Water({ world }: { world: World }) {
   const mat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ color: map.water, roughness: 0.12, metalness: 0.35, transparent: true, opacity: 0.92 });
     m.onBeforeCompile = (s) => {
-      s.uniforms.uTime = uniforms.uTime;
-      s.uniforms.uAmp = uniforms.uAmp;
+      s.uniforms["uTime"] = uniforms.uTime;
+      s.uniforms["uAmp"] = uniforms.uAmp;
       s.vertexShader = "uniform float uTime; uniform float uAmp;\n" + s.vertexShader
         .replace("#include <beginnormal_vertex>", `
           float px = position.x, py = position.y;
@@ -193,7 +193,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
       crown2 = v === "mixed" ? new THREE.IcosahedronGeometry(5.5, 0).translate(0, trunkH + 4, 0) : new THREE.ConeGeometry(3.6, 12, 6).translate(0, trunkH + 5, 0);
     }
     const colors: Record<string, [string, string]> = { palm: ["#3f8a2f", "#5a9a35"], cactus: ["#4f7a3a", "#8a7a6a"], broadleaf: ["#2f5f22", "#3e7029"], pine: ["#24452a", "#2d5432"], snowpine: ["#dce6e8", "#3a5a44"], mixed: ["#2f4d2c", "#5a6d2c"] };
-    return { trunkGeo: trunk, crownGeo: crown, crownGeo2: crown2, crownColor: colors[v][0], crownColor2: colors[v][1], trunkH };
+    return { trunkGeo: trunk, crownGeo: crown, crownGeo2: crown2, crownColor: (colors[v] ?? ["#24452a", "#2d5432"])[0], crownColor2: (colors[v] ?? ["#24452a", "#2d5432"])[1], trunkH };
   }, [map]);
 
   const trunks = useRef<THREE.InstancedMesh>(null);
@@ -398,7 +398,7 @@ function Rain({ world, count }: { world: World; count: number }) {
     if (!ref.current) return;
     off.current = (off.current + dt * 300) % 300;
     ref.current.position.set(camera.position.x, camera.position.y - off.current + 150, camera.position.z);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
     // streak along relative airflow
     const d = world.player.dir;
     const sp = world.player.speed * 0.04;
@@ -426,7 +426,7 @@ function Lightning({ world }: { world: World }) {
       last.current = Math.round(world.t * 10);
       const p = world.player.pos;
       let x = p.x + (Math.random() - 0.5) * 2000, y = 1400, z = p.z + 800 + Math.random() * 1200;
-      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const pos = geo.getAttribute("position") as THREE.BufferAttribute;
       for (let i = 0; i < 16; i++) {
         pos.setXYZ(i, x, y, z);
         x += (Math.random() - 0.5) * 120; y -= 95; z += (Math.random() - 0.5) * 120;
@@ -460,7 +460,8 @@ function Particles({ pool, additive, light }: { pool: Pool; additive: boolean; l
   }, [pool]);
   const mat = useMemo(() => new THREE.ShaderMaterial({ vertexShader: vert, fragmentShader: frag, uniforms: { uScale: { value: 400 }, uLight: { value: light } }, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }), [additive, light]);
   useFrame(() => {
-    mat.uniforms.uScale.value = size.height * viewport.dpr * 0.9;
+    const scale = mat.uniforms["uScale"];
+    if (scale) scale.value = size.height * viewport.dpr * 0.9;
     for (const k of ["position", "aSize", "aAlpha", "aColor"]) (geo.attributes[k] as THREE.BufferAttribute).needsUpdate = true;
   });
   return <points geometry={geo} material={mat} frustumCulled={false} renderOrder={additive ? 4 : 3} />;
@@ -483,7 +484,7 @@ function Afterburner({ world, nozzles }: { world: World; nozzles: [number, numbe
     const ab = world.ab ? 1 : 0;
     const flick = 0.85 + Math.random() * 0.3;
     refs.current.forEach((g) => {
-      if (!g) return;
+      if (!g || !g.children[0] || !g.children[1]) return;
       const len = (0.8 + th * 2.5 + ab * 6) * flick;
       g.children[0].scale.set(1 + ab * 0.2, 1 + ab * 0.2, len);
       g.children[1].scale.set(0.6, 0.6, len * 0.45);
@@ -559,7 +560,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
       far.current.visible = isAir && dist >= 1600;
     }
     if (mk.current) {
-      const show = e.alive && (e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || e.wing) && world.status !== "intro" && dist > 25;
+      const show = e.alive && (e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
       mk.current.visible = show;
       if (show) {
         mk.current.position.copy(e.pos);
@@ -618,8 +619,8 @@ function Missiles({ world }: { world: World }) {
       g.position.copy(ms.pos);
       m.lookAt(ms.dir, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
       g.quaternion.setFromRotationMatrix(m);
-      g.children[0].visible = ms.model === "misil";
-      g.children[1].visible = ms.model === "misil1";
+      if (g.children[0]) g.children[0].visible = ms.model === "misil";
+      if (g.children[1]) g.children[1].visible = ms.model === "misil1";
     }
   });
   return (
@@ -709,7 +710,8 @@ function CameraRig({ world }: { world: World }) {
       desired.copy(p.pos).addScaledVector(fwd, -dist).addScaledVector(pu, world.cam === "far" ? 14 : 6);
       if (world.locked.length) {
         fov = 50;
-        target.lerp(world.locked[0].pos, 0.12);
+        const lockedTarget = world.locked[0];
+        if (lockedTarget) target.lerp(lockedTarget.pos, 0.12);
       } else if (world.lockTarget && world.lockT > 0) fov = 62;
       if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0));
     }

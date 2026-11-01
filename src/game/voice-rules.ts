@@ -1,0 +1,10 @@
+export function chooseEnglishVoice<T extends { lang: string; name: string; localService: boolean }>(voices: T[], speaker: string): T | undefined {
+  const english = voices.filter((v) => /^en(?:[-_]|$)/i.test(v.lang));
+  const score = (v: T) => (/natural|enhanced|premium|neural/i.test(v.name) ? 8 : 0) + (/^en[-_]US$/i.test(v.lang) ? 4 : 0) + (v.localService ? 1 : 0);
+  const sorted = [...english].sort((a, b) => score(b) - score(a));
+  const best = sorted[0];
+  if (!best) return undefined;
+  const preferred = sorted.filter((v) => score(v) >= score(best) - 1);
+  const index: Record<string, number> = { HQ: 0, VIPER: 1, BLAZE: 2, GHOST: 3, "GEN. HAYES": 4, "CRIMSON FANG": 5 };
+  return preferred[(index[speaker] ?? 0) % preferred.length];
+}

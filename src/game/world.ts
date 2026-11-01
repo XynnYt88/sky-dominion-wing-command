@@ -4,6 +4,7 @@ import { makeHeight, rng, START_Z, WORLD } from "./terrain";
 import { explosion, fx } from "./particles";
 import { sfx } from "./audio";
 import { input } from "./input";
+import { flightBank, healedHealth, safeFlightAltitude } from "./flight-rules";
 
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower";
 export interface Ent {
@@ -156,19 +157,21 @@ export class World {
       this.player.speed = 15;
       this.throttle = 1;
     } else {
-      this.player.pos.y = Math.max(300, this.height(0, START_Z) + 250);
+      this.player.pos.y = safeFlightAltitude(this.height, 0, START_Z);
       this.player.speed = 120;
     }
-    input.throttle = 0.65;
+    Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, missile: false, weapon: false, flare: false });
 
     // wingmen
     const offs = [new THREE.Vector3(-30, 0, -25), new THREE.Vector3(30, 0, -25), new THREE.Vector3(0, 8, -50)];
     WINGMEN.forEach((w, i) => {
-      const p = this.player.pos.clone().add(offs[i]);
-      if (this.takeoff) p.set(offs[i].x * 3, 260, START_Z - 200 + offs[i].z);
+      const offset = offs[i];
+      if (!offset) return;
+      const p = this.player.pos.clone().add(offset);
+      if (this.takeoff) p.set(offset.x * 3, 260, START_Z - 200 + offset.z);
       const e = this.makeEnt("air", "friend", w.call, w.aircraft, p, new THREE.Vector3(0, 0, 1), 9999, this.takeoff ? 110 : 120);
       e.wing = w.id;
-      e.formation = offs[i];
+      e.formation = offset;
       e.accuracy = w.id === "ghost" ? 1 : w.id === "viper" ? 0.8 : 0.7;
       e.turn = 1.1;
     });
@@ -269,7 +272,7 @@ export class World {
   spawnFighter(models: string[], diff: number, at?: THREE.Vector3) {
     const p = at?.clone() ?? new THREE.Vector3((this.rand() - 0.5) * 3000, 0, 600 + (this.rand() - 0.5) * 2400);
     p.y = Math.max(this.height(p.x, p.z) + 350, 500 + this.rand() * 700);
-    const e = this.makeEnt("air", "enemy", "BANDIT", models[Math.floor(this.rand() * models.length)], p, new THREE.Vector3(this.rand() - 0.5, 0, -1), 70 + diff * 12, 110 + diff * 10);
+    const e = this.makeEnt("air", "enemy", "BANDIT", models[Math.floor(this.rand() * models.length)] ?? "su27", p, new THREE.Vector3(this.rand() - 0.5, 0, -1), 70 + diff * 12, 110 + diff * 10);
     e.accuracy = 0.35 + diff * 0.1;
     e.turn = 0.7 + diff * 0.1;
     return e;
@@ -382,14 +385,14 @@ export class World {
     tmpQ.setFromAxisAngle(tv.set(1, 0, 0), -this.pitchRate * dt);
     p.q.multiply(tmpQ);
     // coordinated turn: yaw by bank
-    const right = tv2.set(-1, 0, 0).applyQuaternion(p.q);
+    const left = tv2.set(1, 0, 0).applyQuaternion(p.q);
     const fwd = tv3.set(0, 0, 1).applyQuaternion(p.q);
-    const bank = Math.asin(Math.max(-1, Math.min(1, -right.y)));
+    const bank = flightBank(left.y, new THREE.Vector3(0, 1, 0).applyQuaternion(p.q).y);
     const level = Math.sqrt(1 - fwd.y * fwd.y);
     tmpQ.setFromAxisAngle(UP, -Math.sin(bank) * 0.55 * turnStat * level * dt);
     p.q.premultiply(tmpQ);
     // auto level (assist) when no roll input
-    if (this.lo.autoLevel && Math.abs(rollIn) < 0.1 && !intro && Math.abs(bank) < 1.2) {
+    if (this.lo.autoLevel && Math.abs(rollIn) < 0.1 && !intro) {
       tmpQ.setFromAxisAngle(tv.set(0, 0, 1), -bank * 1.2 * dt);
       p.q.multiply(tmpQ);
     }
@@ -405,6 +408,9 @@ export class World {
     if (intro && this.takeoff) p.speed = Math.min(p.speed + 32 * dt, 160);
     p.pos.addScaledVector(p.dir, p.speed * dt);
     if (intro && this.takeoff && this.t < 2.2) p.pos.y = this.takeoff === "carrier" ? 13 : 7;
+    if (intro && !this.takeoff) {
+      p.pos.y = Math.max(p.pos.y, safeFlightAltitude(this.height, p.pos.x, p.pos.z, 800));
+    }
     // stall
     if (p.speed < 55 && !intro) {
       tmpQ.setFromAxisAngle(tv.set(1, 0, 0), 0.6 * dt);
@@ -477,7 +483,7 @@ export class World {
       const cands = this.enemiesAlive().sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos));
       if (cands.length) {
         const idx = this.lockTarget ? (cands.indexOf(this.lockTarget) + 1) % cands.length : 0;
-        this.lockTarget = cands[idx];
+        this.lockTarget = cands[idx] ?? null;
         this.manualTarget = true;
         this.lockT = 0;
         this.locked = [];
@@ -522,7 +528,7 @@ export class World {
     const targets: (Ent | null)[] = this.locked.length ? this.locked.slice(0, wd.multi) : [this.lockTarget && this.lockTarget.alive ? this.lockTarget : null];
     const n = Math.min(ammo, wd.multi === 1 ? 1 : Math.max(1, targets.length));
     for (let i = 0; i < n; i++) {
-      const tgt = this.locked.length ? targets[i % targets.length] : null;
+      const tgt = this.locked.length ? targets[i % targets.length] ?? null : null;
       const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(p.q);
       const dn = new THREE.Vector3(0, -1, 0).applyQuaternion(p.q);
       this.side *= -1;
@@ -691,7 +697,7 @@ export class World {
           if (this.escort?.alive && r < 0.45) e.target = this.escort;
           else if (this.defend?.alive && r < 0.5) e.target = this.defend;
           else if (r < (e.kind === "boss" ? 0.95 : 0.65) || !friends.length) e.target = p;
-          else e.target = friends[Math.floor(Math.random() * friends.length)];
+          else e.target = friends[Math.floor(Math.random() * friends.length)] ?? p;
         }
         // evade when player on tail
         const behind = distP < 600 && p.dir.dot(tv3.copy(e.pos).sub(p.pos).normalize()) > 0.9;
@@ -863,18 +869,19 @@ export class World {
       if (e.team === "enemy") {
         if (src === "gun" || src === "missile") {
           this.kills++;
+          if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           if (src === "gun") this.gunKills++;
           if (e.kind === "ship") this.shipKills++;
           this.msg(e.kind === "ship" ? "SHIP SUNK" : e.kind === "sam" ? "TARGET DESTROYED" : "SPLASH! DESTROYED", "good");
           if (this.kills === 1) this.trigger("kill1");
           if (Math.random() < 0.45) {
             const pool = ["VIPER", "BLAZE", "GHOST", "HQ"];
-            const who = pool[Math.floor(Math.random() * pool.length)];
-            const lines = CHATTER[who];
-            this.say(who as Speaker, lines[Math.floor(Math.random() * lines.length)], 2.2);
+            const who = pool[Math.floor(Math.random() * pool.length)] ?? "HQ";
+            const lines = CHATTER[who] ?? [];
+            this.say(who as Speaker, lines[Math.floor(Math.random() * lines.length)] ?? "Target down.", 2.2);
           }
         } else if (src === "wing") this.msg("WINGMAN KILL", "hud");
-        if (e.kind === "air" && Math.random() < 0.25) this.say("ENEMY", CHATTER.ENEMY[Math.floor(Math.random() * CHATTER.ENEMY.length)], 2.2);
+        if (e.kind === "air" && Math.random() < 0.25) this.say("ENEMY", (CHATTER["ENEMY"] ?? [])[Math.floor(Math.random() * (CHATTER["ENEMY"] ?? []).length)] ?? "Mayday!", 2.2);
         if (e === this.lockTarget) { this.lockTarget = null; this.locked = []; this.lockT = 0; }
         this.updateObjective();
       }
