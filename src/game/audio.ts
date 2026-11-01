@@ -1,5 +1,6 @@
 // Procedural Web Audio sound engine (no external files).
 import { state } from "./store";
+import { chooseEnglishVoice } from "./voice-rules";
 
 class Sfx {
   ctx: AudioContext | null = null;
@@ -142,13 +143,15 @@ class Sfx {
   speak(text: string, who: string) {
     if (!state.settings.voice || typeof speechSynthesis === "undefined") return;
     try {
-      speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
-      const voices: Record<string, [number, number]> = { VIPER: [1.15, 1.05], BLAZE: [0.9, 1.15], GHOST: [1.3, 0.95], HQ: [0.8, 1], "GEN. HAYES": [0.6, 0.9], "CRIMSON FANG": [0.5, 0.95], ENEMY: [0.7, 1.1], TRANSPORT: [1, 1.05] };
-      const [pitch, rate] = voices[who] ?? [1, 1];
-      u.pitch = pitch;
-      u.rate = rate;
+      u.lang = "en-US";
+      const voice = chooseEnglishVoice(speechSynthesis.getVoices(), who);
+      if (voice) { u.voice = voice; u.lang = voice.lang; }
+      // Keep human-range delivery; exaggerated pitch makes radio sound robotic.
+      u.pitch = 1;
+      u.rate = who === "BLAZE" ? 1.04 : who === "GEN. HAYES" ? 0.96 : 1;
       u.volume = state.settings.volume;
+      if (speechSynthesis.pending) speechSynthesis.cancel();
       speechSynthesis.speak(u);
     } catch {
       /* ignore */

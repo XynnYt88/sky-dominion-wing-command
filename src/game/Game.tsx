@@ -9,6 +9,7 @@ import { World } from "./world";
 import { bindKeyboard, input } from "./input";
 import { sfx } from "./audio";
 import { preloadModels } from "./Models";
+import * as THREE from "three";
 
 function GameView() {
   const g = useGame();
@@ -44,7 +45,16 @@ function GameView() {
   }, [world, g.save.selected]);
   useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
   const q = QUALITY[g.settings.quality];
-  const paint = PAINTS.find((p) => p.id === (g.save.paint[g.save.selected] ?? "factory"))!.color;
+  const paint = (PAINTS.find((p) => p.id === (g.save.paint[g.save.selected] ?? "factory")) ?? PAINTS[0]).color;
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const debug = {
+      get state() { return { mission: world.mission.id, status: world.status, time: world.t, hp: world.player.hp, position: world.player.pos.toArray(), direction: world.player.dir.toArray(), quaternion: world.player.q.toArray(), clearance: world.player.pos.y - Math.max(0, world.height(world.player.pos.x, world.player.pos.z)), roll: input.roll }; },
+      sim(seconds: number) { for (let t = 0; t < seconds; t += 1 / 60) world.step(1 / 60); },
+    };
+    Object.assign(window, { __game: debug });
+    return () => { Reflect.deleteProperty(window, "__game"); };
+  }, [world]);
   const [portrait, setPortrait] = useState(false);
   const [dismiss, setDismiss] = useState(false);
   useEffect(() => {
@@ -56,7 +66,7 @@ function GameView() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance" }} shadows={q.shadows} camera={{ fov: 70, near: 0.5, far: 14000 }}>
+        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? THREE.PCFSoftShadowMap : false} camera={{ fov: 70, near: 0.5, far: 14000 }}>
           <GameScene world={world} quality={g.settings.quality} paint={paint} />
         </Canvas>
       </div>
@@ -91,7 +101,7 @@ export function Game() {
   useEffect(() => {
     // dev hook: ?mission=N jumps straight into a mission
     const p = new URLSearchParams(location.search).get("mission");
-    if (p && MISSIONS.find((m) => m.id === +p)) update((s) => { s.missionId = +p; s.screen = "game"; s.runKey++; });
+    if (import.meta.env.DEV && p && MISSIONS.find((m) => m.id === +p)) update((s) => { s.missionId = +p; s.screen = "game"; s.runKey++; });
   }, []);
   switch (g.screen) {
     case "game": return <GameView key={g.runKey} />;

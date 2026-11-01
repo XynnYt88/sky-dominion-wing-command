@@ -4,6 +4,7 @@ import { makeHeight, rng, START_Z, WORLD } from "./terrain";
 import { explosion, fx } from "./particles";
 import { sfx } from "./audio";
 import { input } from "./input";
+import { flightBank, healedHealth, safeFlightAltitude } from "./flight-rules";
 
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower";
 export interface Ent {
@@ -156,10 +157,10 @@ export class World {
       this.player.speed = 15;
       this.throttle = 1;
     } else {
-      this.player.pos.y = Math.max(300, this.height(0, START_Z) + 250);
+      this.player.pos.y = safeFlightAltitude(this.height, 0, START_Z);
       this.player.speed = 120;
     }
-    input.throttle = 0.65;
+    Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, missile: false, weapon: false, flare: false });
 
     // wingmen
     const offs = [new THREE.Vector3(-30, 0, -25), new THREE.Vector3(30, 0, -25), new THREE.Vector3(0, 8, -50)];
@@ -382,14 +383,14 @@ export class World {
     tmpQ.setFromAxisAngle(tv.set(1, 0, 0), -this.pitchRate * dt);
     p.q.multiply(tmpQ);
     // coordinated turn: yaw by bank
-    const right = tv2.set(-1, 0, 0).applyQuaternion(p.q);
+    const left = tv2.set(1, 0, 0).applyQuaternion(p.q);
     const fwd = tv3.set(0, 0, 1).applyQuaternion(p.q);
-    const bank = Math.asin(Math.max(-1, Math.min(1, -right.y)));
+    const bank = flightBank(left.y, new THREE.Vector3(0, 1, 0).applyQuaternion(p.q).y);
     const level = Math.sqrt(1 - fwd.y * fwd.y);
     tmpQ.setFromAxisAngle(UP, -Math.sin(bank) * 0.55 * turnStat * level * dt);
     p.q.premultiply(tmpQ);
     // auto level (assist) when no roll input
-    if (this.lo.autoLevel && Math.abs(rollIn) < 0.1 && !intro && Math.abs(bank) < 1.2) {
+    if (this.lo.autoLevel && Math.abs(rollIn) < 0.1 && !intro) {
       tmpQ.setFromAxisAngle(tv.set(0, 0, 1), -bank * 1.2 * dt);
       p.q.multiply(tmpQ);
     }
@@ -405,6 +406,9 @@ export class World {
     if (intro && this.takeoff) p.speed = Math.min(p.speed + 32 * dt, 160);
     p.pos.addScaledVector(p.dir, p.speed * dt);
     if (intro && this.takeoff && this.t < 2.2) p.pos.y = this.takeoff === "carrier" ? 13 : 7;
+    if (intro && !this.takeoff) {
+      p.pos.y = Math.max(p.pos.y, safeFlightAltitude(this.height, p.pos.x, p.pos.z, 800));
+    }
     // stall
     if (p.speed < 55 && !intro) {
       tmpQ.setFromAxisAngle(tv.set(1, 0, 0), 0.6 * dt);
@@ -863,6 +867,7 @@ export class World {
       if (e.team === "enemy") {
         if (src === "gun" || src === "missile") {
           this.kills++;
+          if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           if (src === "gun") this.gunKills++;
           if (e.kind === "ship") this.shipKills++;
           this.msg(e.kind === "ship" ? "SHIP SUNK" : e.kind === "sam" ? "TARGET DESTROYED" : "SPLASH! DESTROYED", "good");

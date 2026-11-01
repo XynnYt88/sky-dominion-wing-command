@@ -29,12 +29,19 @@ export function bindKeyboard(onPause: () => void) {
     if (e.code === "Space") e.preventDefault();
   };
   const up = (e: KeyboardEvent) => keys.delete(e.code);
+  const reset = () => {
+    keys.clear();
+    Object.assign(input, { pitch: 0, roll: 0, yaw: 0, gun: false, joyActive: false });
+    touchGun = false;
+  };
   window.addEventListener("keydown", down);
   window.addEventListener("keyup", up);
+  window.addEventListener("blur", reset);
   return () => {
     window.removeEventListener("keydown", down);
     window.removeEventListener("keyup", up);
-    keys.clear();
+    window.removeEventListener("blur", reset);
+    reset();
   };
 }
 export function pollKeyboard(dt: number) {
@@ -42,10 +49,8 @@ export function pollKeyboard(dt: number) {
   if (!input.joyActive) {
     const p = (k("KeyS") || k("ArrowDown") ? 1 : 0) - (k("KeyW") || k("ArrowUp") ? 1 : 0);
     const r = (k("KeyD") || k("ArrowRight") ? 1 : 0) - (k("KeyA") || k("ArrowLeft") ? 1 : 0);
-    if (keys.size) {
-      input.pitch = p;
-      input.roll = r;
-    }
+    input.pitch = p;
+    input.roll = r;
   }
   if (k("ShiftLeft") || k("ShiftRight")) input.throttle = Math.min(1, input.throttle + dt * 0.7);
   if (k("ControlLeft") || k("ControlRight") || k("KeyX")) input.throttle = Math.max(0, input.throttle - dt * 0.7);

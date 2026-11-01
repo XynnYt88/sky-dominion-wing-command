@@ -18,11 +18,11 @@ export const MODEL_URLS: Record<string, string> = {
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */
 export const MODEL_FIX: Record<string, [number, number, number]> = {
-  f22: [0, 0, 0],
-  su57: [0, 0, 0],
-  su27: [0, 0, 0],
-  j20: [0, 0, 0],
-  f16: [0, 0, 0],
+  f22: [0, Math.PI / 2, 0],
+  su57: [0, Math.PI / 2, 0],
+  su27: [0, Math.PI / 2, 0],
+  j20: [0, -Math.PI / 2, 0],
+  f16: [0, -Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
 };
