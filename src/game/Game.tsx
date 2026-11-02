@@ -50,6 +50,7 @@ function GameView() {
     if (!import.meta.env.DEV) return;
     const debug = {
       get state() { return { mission: world.mission.id, status: world.status, time: world.t, hp: world.player.hp, position: world.player.pos.toArray(), direction: world.player.dir.toArray(), quaternion: world.player.q.toArray(), clearance: world.player.pos.y - Math.max(0, world.height(world.player.pos.x, world.player.pos.z)), roll: input.roll }; },
+      world,
       sim(seconds: number) { for (let t = 0; t < seconds; t += 1 / 60) world.step(1 / 60); },
     };
     Object.assign(window, { __game: debug });
