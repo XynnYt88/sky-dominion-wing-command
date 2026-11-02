@@ -5,6 +5,7 @@ import chengdu from "@/assets/models/Chengdu.glb.asset.json";
 import jet from "@/assets/models/jet.glb.asset.json";
 import misil from "@/assets/models/misil.glb.asset.json";
 import misil1 from "@/assets/models/misil1.glb.asset.json";
+import megalodon from "@/assets/models/megalodon.glb.asset.json";
 
 export const MODEL_URLS: Record<string, string> = {
   f22: f22.url,
@@ -14,6 +15,7 @@ export const MODEL_URLS: Record<string, string> = {
   f16: jet.url,
   misil: misil.url,
   misil1: misil1.url,
+  megalodon: megalodon.url,
 };
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */
@@ -25,6 +27,7 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   f16: [0, -Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
+  megalodon: [0, 0, 0],
 };
 
 export type AircraftId = "f16" | "su27" | "j20" | "f22" | "su57";
@@ -108,9 +111,9 @@ export const MAP_LIST = Object.values(MAPS);
 
 export type Weather = "clear" | "fog" | "rain" | "heavyrain" | "storm";
 export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
-export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss";
-export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT";
-export type Trigger = "start" | "kill1" | "half" | "wave" | "boss" | "win" | "fail" | number;
+export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex";
+export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR";
+export type Trigger = "start" | "kill1" | "half" | "wave" | "boss" | "win" | "fail" | "chapter2" | "breach" | number;
 
 export interface Mission {
   id: number;
@@ -213,6 +216,10 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     brief: "Final mission. The Dominion's supreme commander pilots a prototype superfighter. Destroy his escort, then bring him down to end the war.",
     debrief: "The war is over. Talon Squadron will be remembered forever. Congratulations, Ace.",
     lines: [["start", "GEN. HAYES", "This is the last flight of the war. Make history, Talon."], ["wave", "HQ", "The prototype is airborne! It's the commander!"], ["boss", "CRIMSON FANG", "The sky belongs to the Dominion!"], [40, "VIPER", "Whatever happens, it's been an honor."], ["win", "GEN. HAYES", "It's over. The war is over. Come home, heroes."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 21, title: "Tidal Apex", map: "coast", time: "day", weather: "clear", type: "apex", diff: 5, air: 5, ships: 0, ground: 0, waves: 2, reward: 60000,
+    brief: "CHAPTER 1 - THE BREACH: A colossal megalodon is charging the Silver Coast and our carrier Resolute. Scramble and hit it every time it surfaces. CHAPTER 2 - RIVAL INTRUSION: Foreign aces want the creature alive for research. Stop them and finish the beast.",
+    debrief: "The apex predator is dead and the rival squadron is scattered. The coast is safe, for now.",
+    lines: [["start", "SONAR", "Contact! Massive bio-signature, bearing zero-one-zero, closing on the coast!"], [1, "GEN. HAYES", "All available birds, scramble immediately!"], [6, "VIPER", "That thing is the size of a destroyer. Hit it when it breaks the surface."], ["breach", "BLAZE", "It's jumping! Light it up!"], ["chapter2", "RAVEN LEAD", "Raven squadron, secure the specimen and wipe out the allied fighters."], ["chapter2", "HQ", "Unknown fighters inbound! They want the creature. Engage them!"], ["win", "GEN. HAYES", "Creature down and the rivals are retreating. Outstanding, Talon."], ["fail", "HQ", "We've lost the Resolute..."]] },
 ];
 
 export const WINGMEN = [
