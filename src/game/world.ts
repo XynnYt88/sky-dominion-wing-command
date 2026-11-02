@@ -232,7 +232,7 @@ export class World {
         this.shark = s;
         this.defend = this.carrier;
         if (this.defend) this.defend.hp = this.defend.maxHp = 1200;
-        this.breachCd = 2.5;
+        this.breachCd = 0.6;
       } else {
         for (let i = 0; i < m.air; i++) {
           const e = this.spawnFighter(["su57"], diff, new THREE.Vector3(-400 + i * 200, 900, 2400));
