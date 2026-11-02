@@ -159,7 +159,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
-          <div className="intro-kicker">{world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
+          <div className="intro-kicker">{world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
         </div>
       )}
       {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}

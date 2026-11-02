@@ -578,6 +578,11 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   else if (e.kind === "sam") body = <SamSite />;
   else if (e.kind === "tower") body = <Tower />;
   else if (e.kind === "transport") body = <Transport />;
+  else if (e.kind === "shark") body = (
+    <Suspense fallback={null}>
+      <GlbModel id="megalodon" length={48} />
+    </Suspense>
+  );
   else body = (
     <Suspense fallback={<ProxyJet color="#888" />}>
       <GlbModel id={e.model} length={e.kind === "bomber" ? 26 : 16} tint={e.kind === "boss" ? "#c8505a" : e.team === "enemy" ? "#b8b0a8" : undefined} />
@@ -680,8 +685,17 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
-    if (world.status === "intro") {
-      const t = Math.min(1, world.t / (world.introLen - 0.6));
+    if (world.status === "intro" && world.shark && world.t < world.pre) {
+      // Chapter 1 opening: low sea-level shot of the megalodon breaching
+      const s = world.shark;
+      const t = world.t / world.pre;
+      desired.copy(s.pos).setY(6 + t * 10).addScaledVector(tv.set(1, 0, 0.4).normalize(), 110 - t * 30);
+      target = s.pos.clone().setY(Math.max(0, s.pos.y));
+      wantUp = new THREE.Vector3(0, 1, 0);
+      k = init.current ? 1 - Math.exp(-3 * dt) : 1;
+      fov = 50;
+    } else if (world.status === "intro") {
+      const t = Math.min(1, Math.max(0, world.t - world.pre) / (world.introLen - world.pre - 0.6));
       const a = (1 - t) * 2.7;
       const r = 26 + (1 - t) * 40;
       const h = world.takeoff ? 4 + (1 - t) * 6 : 6 + Math.sin(t * 3) * 8;
