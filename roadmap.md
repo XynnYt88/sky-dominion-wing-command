@@ -1,4 +1,6 @@
 # Game update
+- [ ] Complete Mission 21: open sea, visible rigged Megalodons, three sharks, rival attack, sinking/missile/return cinematic, and regression verification.
+- [ ] Mission 22 and environment GLBs follow completion of Mission 21 (deferred by user).
 - [x] English radio voice selection and reliable dialogue playback (device voice quality needs listening on user's phone).
 - [x] Correct jet roll, input release, and level forward flight.
 - [x] Terrain-safe spawn and intro, especially Mission 3.
