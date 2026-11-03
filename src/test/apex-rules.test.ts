@@ -33,14 +33,14 @@ describe("Mission 21", () => {
     w.stepObjectives(0.05); expect(w.enemiesAlive().filter((e) => e.kind === "air")).toHaveLength(5);
   });
   it("sinks the defeated pack, fires real missiles, then returns before success", () => {
-    const w = mission(); w.status = "play"; w.chapter = 2; w.wave = 2; w.spawnWave(2);
+    const w = mission(); w.status = "play"; w.t = w.introLen; w.chapter = 2; w.wave = 2; w.spawnWave(2);
     for (const s of w.sharks) w.damage(s, 9999, "missile");
     w.stepObjectives(0.05); expect(w.status).toBe("outro"); expect(w.endingStage).toBe("sinking");
     const startY = w.sharks[0]?.pos.y ?? 0;
     for (let i = 0; i < 250; i++) w.step(1 / 60);
     expect(w.sharks[0]?.pos.y).toBeLessThan(startY);
     expect(w.missiles.some((m) => m.owner === "player")).toBe(true);
-    for (let i = 0; i < 3600 && w.status === "outro"; i++) w.step(1 / 60);
+    for (let i = 0; i < 3600; i++) { if (w.enemiesAlive().length === 0 && w.returnAt !== null && w.t - w.returnAt >= 8) break; w.step(1 / 60); }
     expect(w.enemiesAlive()).toHaveLength(0); expect(w.status).toBe("win"); expect(w.returnAt).not.toBeNull();
     expect(w.player.pos.distanceTo(w.carrier?.pos ?? new THREE.Vector3())).toBeLessThan(300);
   });
@@ -54,8 +54,9 @@ it("clones skin bones independently and preserves imported root transforms", () 
   const root = new THREE.Group(); root.rotation.x = Math.PI / 2;
   const bone = new THREE.Bone(); root.add(bone);
   const geo = new THREE.BoxGeometry(6, 16, 2);
-  geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(geo.attributes.position.count * 4), 4));
-  const weights = new Float32Array(geo.attributes.position.count * 4); for (let i = 0; i < weights.length; i += 4) weights[i] = 1;
+  const count = geo.getAttribute("position").count;
+  geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(count * 4), 4));
+  const weights = new Float32Array(count * 4); for (let i = 0; i < weights.length; i += 4) weights[i] = 1;
   geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
   const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial()); root.add(mesh);
   root.updateMatrixWorld(true); mesh.bind(new THREE.Skeleton([bone]));
