@@ -5,6 +5,7 @@ import { explosion, fx } from "./particles";
 import { sfx } from "./audio";
 import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude } from "./flight-rules";
+import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark";
 export interface Ent {
@@ -37,6 +38,8 @@ export interface Ent {
   flares: number;
   deadT: number;
   isPlayer?: boolean;
+  breachTime?: number;
+  breachCooldown?: number;
 }
 export interface Missile {
   pos: THREE.Vector3;
@@ -75,13 +78,19 @@ export class World {
   ac = AIRCRAFT[0];
   lo: Loadout;
   t = 0;
-  status: "intro" | "play" | "win" | "fail" = "intro";
+  status: "intro" | "play" | "outro" | "win" | "fail" = "intro";
   endT = 0;
   introLen = 6;
   /** seconds of opening cutscene before the takeoff sequence starts */
   pre = 0;
   chapter = 1;
   shark: Ent | null = null;
+  sharks: Ent[] = [];
+  assetsReady = false;
+  outroStart = 0;
+  returnAt: number | null = null;
+  outroShot = 0;
+  cinematicTarget: Ent | null = null;
   breachT = 0;
   breachCd = 6;
   takeoff: "carrier" | "runway" | null = null;
@@ -135,7 +144,7 @@ export class World {
   constructor(missionId: number, lo: Loadout) {
     this.mission = MISSIONS.find((m) => m.id === missionId)!;
     const map = MAPS[this.mission.map];
-    this.height = makeHeight(map.id, map.seed);
+    this.height = this.mission.type === "apex" ? () => APEX.seaFloor : makeHeight(map.id, map.seed);
     this.lo = lo;
     this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft)!;
     const up = lo.upgrades;
@@ -144,7 +153,7 @@ export class World {
     this.stdMsl = this.ac.missiles;
     this.spcMsl = WEAPONS[lo.special].count;
     this.timeLeft = this.mission.timeLimit ?? 0;
-    if (this.mission.type === "apex") { this.pre = 4; this.introLen = 10; }
+    if (this.mission.type === "apex") { this.pre = APEX.introPrelude; this.introLen = APEX.introLength; }
 
     this.player = this.makeEnt("air", "friend", "TALON 1", lo.aircraft, new THREE.Vector3(0, 300, START_Z), new THREE.Vector3(0, 0, 1), hp, 140);
     this.player.isPlayer = true;
@@ -227,18 +236,25 @@ export class World {
     const enemyModels = diff >= 4 ? ["su27", "j20", "su57"] : models;
     if (m.type === "apex") {
       if (w === 1) {
-        const s = this.makeEnt("shark", "enemy", "MEGALODON", "megalodon", new THREE.Vector3(60, -8, START_Z + 900), new THREE.Vector3(0, 0, -1), 900, 22);
-        s.radius = 26;
-        this.shark = s;
+        for (let i = 0; i < APEX.sharkCount; i++) {
+          const s = this.makeEnt("shark", "enemy", `MEGALODON ${i + 1}`, "megalodon", new THREE.Vector3(60 + i * 180, APEX.swimHeight, START_Z + 900 + i * 200), new THREE.Vector3(0, 0, -1), APEX.sharkHealth, 18 + i * 2);
+          s.radius = 24;
+          s.breachTime = 0;
+          s.breachCooldown = 0.6 + i * 2.5;
+          this.sharks.push(s);
+        }
+        this.shark = this.sharks[0] ?? null;
         this.defend = this.carrier;
-        if (this.defend) this.defend.hp = this.defend.maxHp = 1200;
+        if (this.defend) this.defend.hp = this.defend.maxHp = 2400;
         this.breachCd = 0.6;
       } else {
         for (let i = 0; i < m.air; i++) {
-          const e = this.spawnFighter(["su57"], diff, new THREE.Vector3(-400 + i * 200, 900, 2400));
+          const e = this.spawnFighter(["su57"], diff, this.player.pos.clone().add(new THREE.Vector3(-400 + i * 200, 450, 1400)));
           e.name = i === 0 ? "RAVEN LEAD" : "RAVEN";
           e.flares = 3;
           e.turn = 1.35;
+          e.target = this.player;
+          e.mslCd = 3 + i;
         }
       }
       this.totalTargets = this.ents.filter((e) => e.team === "enemy").length;
@@ -333,13 +349,14 @@ export class World {
       case "escort": this.objectiveText = `Protect HERMES · ${Math.round(((this.escort?.hp ?? 0) / (this.escort?.maxHp ?? 1)) * 100)}%`; break;
       case "defend": this.objectiveText = `Defend ${this.defend?.name} · ${Math.round(((this.defend?.hp ?? 0) / (this.defend?.maxHp ?? 1)) * 100)}%`; break;
       case "survival": this.objectiveText = `Survive · wave ${this.wave}/${m.waves}`; break;
-      case "apex": this.objectiveText = this.chapter === 1 ? `CH.1 THE BREACH · Megalodon ${Math.round(((this.shark?.hp ?? 0) / (this.shark?.maxHp ?? 1)) * 100)}% · Resolute ${Math.round(((this.carrier?.hp ?? 0) / (this.carrier?.maxHp ?? 1)) * 100)}%` : `CH.2 RIVAL INTRUSION · Ravens ${alive.filter((e) => e.kind === "air").length} · Megalodon ${Math.round(((this.shark?.hp ?? 0) / (this.shark?.maxHp ?? 1)) * 100)}%`; break;
+      case "apex": this.objectiveText = `CH.${this.chapter} ${this.chapter === 1 ? "THE BREACH" : "RIVAL INTRUSION"} · Megalodons ${this.sharks.filter((e) => e.alive).length}/3 · Ravens ${alive.filter((e) => e.kind === "air").length} · Resolute ${Math.round(((this.carrier?.hp ?? 0) / (this.carrier?.maxHp ?? 1)) * 100)}%`; break;
       case "boss": this.objectiveText = this.bossSpawned ? "Shoot down CRIMSON FANG" : `Clear the escort · ${alive.length} left`; break;
     }
   }
 
   // ---------------------------------------------------------------- step
   step(dtRaw: number) {
+    if (this.mission.type === "apex" && !this.assetsReady) return;
     const dt = Math.min(dtRaw, 0.05) * (this.status === "win" ? 0.5 : 1);
     this.t += dt;
     if (this.lightning > 0) this.lightning -= dt * 3;
@@ -362,8 +379,13 @@ export class World {
     }
 
     if (this.t < this.pre) {
-      if (this.shark) this.stepEnt(this.shark, dt);
+      for (const shark of this.sharks) this.stepEnt(shark, dt);
       fx.smoke.step(dt);
+      return;
+    }
+    if (this.status === "outro") {
+      this.stepApexEnding(dt);
+      fx.fire.step(dt); fx.smoke.step(dt);
       return;
     }
     this.stepPlayer(dt);
@@ -649,22 +671,22 @@ export class World {
     const goal = this.carrier?.alive ? this.carrier.pos : ORIGIN;
     const flat = tv3.copy(goal).sub(e.pos).setY(0);
     const dist = flat.length();
-    if (this.breachT > 0) {
-      this.breachT -= dt;
-      const ph = 1 - this.breachT / 3; // 0..1
-      e.pos.y = -8 + Math.sin(ph * Math.PI) * (this.chapter === 2 ? 70 : 50);
+    if ((e.breachTime ?? 0) > 0) {
+      e.breachTime = Math.max(0, (e.breachTime ?? 0) - dt);
+      const ph = 1 - e.breachTime / 3;
+      e.pos.y = APEX.swimHeight + Math.sin(ph * Math.PI) * (this.chapter === 2 ? 70 : 50);
       e.dir.y = Math.cos(ph * Math.PI) * 0.8;
-      if (this.breachT <= 0) {
-        explosion(e.pos.x, 2, e.pos.z, 1.6);
+      if (e.breachTime <= 0) {
+        this.splash(e.pos, 18);
         if (dist < 160 && this.carrier?.alive) this.damage(this.carrier, 90, "enemy");
       }
     } else {
-      e.pos.y += (-8 - e.pos.y) * dt * 2;
+      e.pos.y += (APEX.swimHeight - e.pos.y) * dt * 2;
       e.dir.y = 0;
-      this.breachCd -= dt;
-      if (this.breachCd <= 0) {
-        this.breachT = 3;
-        this.breachCd = this.chapter === 2 ? 6 : 8;
+      e.breachCooldown = (e.breachCooldown ?? 6) - dt;
+      if (e.breachCooldown <= 0) {
+        e.breachTime = 3;
+        e.breachCooldown = (this.chapter === 2 ? 6 : 8) + (e.id % 3);
         fx.smoke.emit(e.pos.x, 2, e.pos.z, 0, 18, 0, 14, 30, 60, 0.95, 0.97, 1, 0.8, 0.02);
         if (this.status === "play") { this.trigger("breach"); this.msg("MEGALODON BREACHING", "warn"); }
       }
@@ -678,7 +700,7 @@ export class World {
     this.orient(e);
     // wake foam
     if (Math.random() < 0.5) fx.smoke.emit(e.pos.x - e.dir.x * 20, 1, e.pos.z - e.dir.z * 20, 0, 2, 0, 5, 9, 4, 0.9, 0.93, 0.95, 0.4, 0);
-    if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
+    if (e.hp < e.maxHp * 0.5 && Math.random() < dt * 8) this.splash(e.pos, 2);
   }
 
   stepEnt(e: Ent, dt: number) {
@@ -691,7 +713,12 @@ export class World {
         e.bank += dt * 3;
         this.orient(e);
         if (e.deadT < 6) this.emitDamageSmoke(e);
-      } else if (e.kind === "ship" || e.kind === "shark") {
+      } else if (e.kind === "shark") {
+        e.pos.y -= dt * 3;
+        e.bank += (0.65 - e.bank) * dt;
+        this.orient(e);
+        if (e.deadT < 5 && Math.random() < dt * 12) this.splash(e.pos, 3);
+      } else if (e.kind === "ship") {
         e.pos.y -= dt * 2;
         if (e.deadT < 8) this.emitDamageSmoke(e);
       }
@@ -933,7 +960,8 @@ export class World {
       e.alive = false;
       e.hp = 0;
       this.version++;
-      explosion(e.pos.x, e.pos.y, e.pos.z, e.kind === "ship" || e.kind === "carrier" || e.kind === "tower" ? 2.4 : e.kind === "boss" ? 1.8 : 1.2);
+      if (e.kind === "shark") this.splash(e.pos, 28);
+      else explosion(e.pos.x, e.pos.y, e.pos.z, e.kind === "ship" || e.kind === "carrier" || e.kind === "tower" ? 2.4 : e.kind === "boss" ? 1.8 : 1.2);
       sfx.explosion(e.pos.distanceTo(this.player.pos));
       if (e.isPlayer) return this.fail(src === "crash" ? "Aircraft crashed" : "Aircraft destroyed");
       if (e === this.escort) return this.fail("HERMES was shot down");
@@ -968,7 +996,7 @@ export class World {
     }
     if (alive.length <= this.totalTargets / 2 && this.totalTargets > 1) this.trigger("half");
     // waves
-    const wantWave = m.type === "survival" || m.type === "defend" ? this.wave < m.waves && (alive.length === 0 || this.waveTimer > (m.timeLimit ?? 150) / m.waves) : this.wave < m.waves && alive.length === 0;
+    const wantWave = m.type !== "apex" && (m.type === "survival" || m.type === "defend" ? this.wave < m.waves && (alive.length === 0 || this.waveTimer > (m.timeLimit ?? 150) / m.waves) : this.wave < m.waves && alive.length === 0);
     this.waveTimer += dt;
     if (wantWave) {
       this.wave++;
@@ -994,15 +1022,16 @@ export class World {
     }
     if (m.type === "apex") {
       win = false;
-      const sh = this.shark;
-      if (this.chapter === 1 && sh && sh.hp <= sh.maxHp * 0.55) {
+      const health = this.sharks.reduce((sum, e) => sum + e.hp, 0);
+      const maximum = this.sharks.reduce((sum, e) => sum + e.maxHp, 0);
+      if (this.chapter === 1 && rivalArrival(this.t - this.introLen, health, maximum)) {
         this.chapter = 2;
         this.wave = 2;
         this.spawnWave(2);
         this.trigger("chapter2");
         this.msg("CHAPTER 2 · RIVAL INTRUSION", "warn");
       }
-      if (this.chapter === 2 && alive.length === 0) win = true;
+      if (this.chapter === 2 && this.sharks.every((e) => !e.alive)) this.beginApexEnding();
       if (this.carrier && !this.carrier.alive) this.fail("CVN RESOLUTE sunk");
     }
     if (m.type === "boss" && this.bossSpawned && !this.ents.find((e) => e.kind === "boss" && e.alive)) win = true;
@@ -1011,7 +1040,7 @@ export class World {
   }
 
   win() {
-    if (this.status !== "play") return;
+    if (this.status !== "play" && this.status !== "outro") return;
     this.status = "win";
     this.endT = this.t;
     this.trigger("win");
