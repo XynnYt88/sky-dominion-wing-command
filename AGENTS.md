@@ -14,3 +14,5 @@
 - Keep terrain clearance, bank measurement, and health recovery in browser-safe flight-rules.ts with regression tests so simulation and tests share the same rules.
 - Select only English device voices through voice-rules.ts; browser speech cannot guarantee studio voice quality or a Web Audio radio filter.
 - Development verification uses ?mission=N and window.__game.state / sim(seconds); the scene exposes data-scene-ready, and mission shortcuts are disabled in production.
+- Imported GLBs use skeleton-aware cloning and a corrective wrapper that preserves source root transforms; posed bounds normalize length and each animated instance owns its mixer.
+- Mission 21 encounter constants and chapter/ending decisions live in browser-safe apex-rules.ts; its world uses a submerged seabed without altering terrain in other missions and waits for shark asset readiness before advancing.
