@@ -1,26 +1,17 @@
 import { useGLTF } from "@react-three/drei";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
+import { normalizedModel } from "./model-rules";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
-export function GlbModel({ id, length = 16, tint }: { id: string; length?: number; tint?: string | undefined }) {
+export function GlbModel({ id, length = 16, tint, onReady }: { id: string; length?: number; tint?: string | undefined; onReady?: () => void }) {
   const gltf = useGLTF(MODEL_URLS[id] ?? "", false);
   const obj = useMemo(() => {
-    const root = new THREE.Group();
-    const inner = gltf.scene.clone(true);
     const fix = MODEL_FIX[id] ?? [0, 0, 0];
-    inner.rotation.set(fix[0], fix[1], fix[2]);
-    root.add(inner);
-    root.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(inner);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-    const s = length / Math.max(size.z, 1e-6);
-    inner.position.sub(center);
-    const wrap = new THREE.Group();
-    wrap.add(root);
-    wrap.scale.setScalar(s);
+    const { result: wrap, inner } = normalizedModel(gltf.scene, fix, length);
+    wrap.name = `model-${id}`;
     const tc = tint && tint !== "#ffffff" ? new THREE.Color(tint) : null;
     inner.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -39,6 +30,17 @@ export function GlbModel({ id, length = 16, tint }: { id: string; length?: numbe
     });
     return wrap;
   }, [gltf, id, length, tint]);
+  const mixer = useMemo(() => {
+    if (id !== "megalodon") return null;
+    const clip = gltf.animations.find((a) => a.name === "swimming");
+    if (!clip) return null;
+    const m = new THREE.AnimationMixer(obj);
+    m.clipAction(clip).play();
+    return m;
+  }, [gltf, id, obj]);
+  useEffect(() => { onReady?.(); }, [onReady]);
+  useEffect(() => () => { mixer?.stopAllAction(); mixer?.uncacheRoot(obj); }, [mixer, obj]);
+  useFrame((_, dt) => { mixer?.update(Math.min(dt, 0.05)); });
   return <primitive object={obj} />;
 }
 
