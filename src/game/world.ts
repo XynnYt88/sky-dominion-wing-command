@@ -1039,6 +1039,77 @@ export class World {
     this.updateObjective();
   }
 
+  splash(pos: THREE.Vector3, count: number) {
+    for (let i = 0; i < count; i++) {
+      const angle = i * Math.PI * 2 / count;
+      fx.smoke.emit(pos.x + Math.cos(angle) * 10, Math.max(2, pos.y), pos.z + Math.sin(angle) * 10, Math.cos(angle) * 16, 8 + Math.random() * 15, Math.sin(angle) * 16, 1.8, 4, 16, 0.9, 0.96, 1, 0.7, 8);
+    }
+  }
+
+  get endingStage() { return apexEndingStage(this.t - this.outroStart, this.returnAt); }
+
+  beginApexEnding() {
+    if (this.status !== "play") return;
+    this.status = "outro";
+    this.outroStart = this.t;
+    this.shark = this.sharks.reduce((last, e) => e.deadT < last.deadT ? e : last, this.sharks[0] ?? this.player);
+    this.lockTarget = null; this.locked = []; this.warn = false;
+    this.subs = []; this.sub = null;
+    this.say("SONAR", "All three contacts are sinking. The carrier is safe.");
+    for (const m of this.missiles) if (m.owner === "enemy") m.alive = false;
+  }
+
+  stepApexEnding(dt: number) {
+    const elapsed = this.t - this.outroStart;
+    const p = this.player;
+    const enemies = this.enemiesAlive().filter((e) => e.kind === "air");
+    for (const e of this.sharks) this.stepEnt(e, dt);
+    for (const e of this.ents) {
+      if (e.kind === "air" && !e.isPlayer) {
+        if (!e.alive) this.stepEnt(e, dt);
+        else { e.pos.addScaledVector(e.dir, e.speed * dt); this.orient(e); }
+      }
+    }
+    if (elapsed >= APEX.sinkingShot && this.returnAt === null) {
+      this.cinematicTarget = enemies[0] ?? null;
+      if (this.cinematicTarget) {
+        const enemy = this.cinematicTarget;
+        if (!this.fired.has("apex-final-pass")) {
+          this.fired.add("apex-final-pass");
+          p.pos.copy(enemy.pos).add(new THREE.Vector3(0, 15, -350));
+          this.say("TALON 1", "Raven fighters in sight. Fox two!");
+        }
+        p.dir.copy(enemy.pos).sub(p.pos).normalize(); this.orient(p);
+        this.outroShot -= dt;
+        if (this.outroShot <= 0) {
+          this.outroShot = 1.2;
+          this.missiles.push({ pos: p.pos.clone().add(new THREE.Vector3(3, -2, 0)), dir: p.dir.clone(), speed: 250, maxSpeed: 650, turn: 8, target: enemy, owner: "player", life: 10, dmg: enemy.maxHp + 1, model: "misil1", alive: true, trail: 0 });
+          sfx.missile();
+        }
+      } else {
+        this.returnAt = this.t;
+        this.say("HQ", "Airspace clear. Talon flight, return to Resolute.");
+        this.say("VIPER", "Forming on your wing. Let's go home.");
+        const carrier = this.carrier;
+        if (carrier) p.pos.copy(carrier.pos).add(new THREE.Vector3(0, 140, -1100));
+      }
+    }
+    if (this.returnAt !== null && this.carrier) {
+      const t = Math.min(1, (this.t - this.returnAt) / APEX.returnDuration);
+      p.pos.copy(this.carrier.pos).add(new THREE.Vector3(0, 140 - t * 60, -1100 + t * 850));
+      p.dir.set(0, -0.07, 1).normalize(); this.orient(p);
+      this.ab = false; this.throttle = 0.5;
+      for (const e of this.ents.filter((e) => e.wing && e.formation)) {
+        if (e.formation) e.pos.copy(p.pos).add(e.formation);
+        e.dir.copy(p.dir); this.orient(e);
+      }
+      if (t >= 1) this.win();
+    } else if (elapsed >= APEX.sinkingShot) {
+      p.pos.addScaledVector(p.dir, 110 * dt);
+    }
+    this.stepMissiles(dt);
+  }
+
   win() {
     if (this.status !== "play" && this.status !== "outro") return;
     this.status = "win";
