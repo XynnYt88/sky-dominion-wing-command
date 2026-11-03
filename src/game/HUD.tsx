@@ -141,6 +141,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
   const lockPct = tgt ? Math.min(1, world.lockT / wd.lockTime) : 0;
   const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play";
   const intro = world.status === "intro";
+  const outro = world.status === "outro";
   const ending = world.status === "win" || world.status === "fail";
   const mm = Math.floor(world.timeLeft / 60), ss = Math.floor(world.timeLeft % 60);
   const ticks = [];
@@ -153,18 +154,19 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
 
   return (
     <div className="hud-root">
-      {(intro || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
+      {(intro || outro || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
       {world.lightning > 0.6 && <div className="flash" />}
       {intro && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
-          <div className="intro-kicker">{world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
+          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
         </div>
       )}
       {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
+      {outro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
 
-      {!intro && !ending && (
+      {!intro && !outro && !ending && (
         <>
           <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
           <div className="hud-speed"><small>SPD</small>{spd}<small>km/h</small></div>
@@ -202,7 +204,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
 
       <button className="pause-btn" onClick={onPause} aria-label="Pause">II</button>
 
-      {!ending && (
+      {!intro && !outro && !ending && (
         <div className="controls">
           <Joystick />
           <div className="btn-cluster">

@@ -9,6 +9,7 @@ import { fbm, rng, START_Z, WORLD } from "./terrain";
 import { fx, type Pool } from "./particles";
 import type { Ent, World } from "./world";
 import { state } from "./store";
+import { APEX } from "./apex-rules";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -580,7 +581,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   else if (e.kind === "transport") body = <Transport />;
   else if (e.kind === "shark") body = (
     <Suspense fallback={null}>
-      <GlbModel id="megalodon" length={48} />
+      <GlbModel id="megalodon" length={APEX.sharkLength} onReady={() => { world.assetsReady = true; }} />
     </Suspense>
   );
   else body = (
@@ -685,11 +686,24 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
-    if (world.status === "intro" && world.shark && world.t < world.pre) {
+    if (world.status === "outro" && world.shark && world.endingStage === "sinking") {
+      const s = world.shark;
+      desired.copy(s.pos).setY(15).add(new THREE.Vector3(65, 0, 55));
+      target = s.pos.clone().setY(Math.max(-6, s.pos.y));
+      wantUp.set(0, 1, 0); fov = 48; k = 1;
+    } else if (world.status === "outro" && world.endingStage === "missiles") {
+      desired.copy(p.pos).addScaledVector(p.dir, -42).add(new THREE.Vector3(15, 12, 0));
+      if (world.cinematicTarget) target = p.pos.clone().lerp(world.cinematicTarget.pos, 0.45);
+      wantUp.set(0, 1, 0); fov = 58; k = 1;
+    } else if (world.status === "outro" && world.carrier) {
+      desired.copy(p.pos).add(new THREE.Vector3(65, 35, -85));
+      target = p.pos.clone().lerp(world.carrier.pos, 0.25);
+      wantUp.set(0, 1, 0); fov = 60; k = 1;
+    } else if (world.status === "intro" && world.shark && world.t < world.pre) {
       // Chapter 1 opening: low sea-level shot of the megalodon breaching
       const s = world.shark;
       const t = world.t / world.pre;
-      desired.copy(s.pos).setY(6 + t * 10).addScaledVector(tv.set(1, 0, 0.4).normalize(), 110 - t * 30);
+      desired.copy(s.pos).setY(Math.max(12, s.pos.y + 12)).addScaledVector(tv.set(1, 0, 0.4).normalize(), 90 - t * 15);
       target = s.pos.clone().setY(Math.max(0, s.pos.y));
       wantUp = new THREE.Vector3(0, 1, 0);
       k = init.current ? 1 - Math.exp(-3 * dt) : 1;
@@ -746,7 +760,7 @@ function Stepper({ world }: { world: World }) {
     if (state.paused) return;
     pollKeyboard(dt);
     world.step(dt);
-  });
+  }, -2);
   return null;
 }
 
