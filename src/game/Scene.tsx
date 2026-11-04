@@ -790,7 +790,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Vegetation world={world} count={q.trees} />
       {map.id === "city" && <City world={world} />}
       {(map.id === "base" || world.mission.type === "strike") && <Base />}
-      {world.mission.type === "strike" && <group position={[2100, 12, 2400]}>{[-180, -60, 60, 180].map((x) => <group key={x} position={[x, 0, 0]}><Tower /><SamSite /></group>)}</group>
+      {world.mission.type === "strike" && <group position={[2100, 12, 2400]}>{[-180, -60, 60, 180].map((x) => <group key={x} position={[x, 0, 0]}><Tower /><SamSite /></group>)}</group>}
       {map.id === "volcano" && <Volcano world={world} />}
       <Clouds world={world} count={q.clouds} />
       <Rain world={world} count={q.rain} />
