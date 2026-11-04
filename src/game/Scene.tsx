@@ -561,7 +561,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
       far.current.visible = isAir && dist >= 1600;
     }
     if (mk.current) {
-      const show = e.alive && (e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
+      const show = e.alive && (e.kind === "bomber" || e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
       mk.current.visible = show;
       if (show) {
         mk.current.position.copy(e.pos);
@@ -686,7 +686,12 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
-    if (world.status === "outro" && world.shark && world.endingStage === "sinking") {
+    if (world.duoActive && world.duoStart !== null) {
+      const t = world.t - world.duoStart;
+      desired.copy(p.pos).addScaledVector(fwd, t < 3 ? 18 : -45).addScaledVector(right, t < 3 ? 50 : 25).add(new THREE.Vector3(0, t < 3 ? 9 : 14, 0));
+      target = p.pos.clone().addScaledVector(fwd, t < 3 ? 5 : 110);
+      wantUp.set(0, 1, 0); fov = 55; k = 1;
+    } else if (world.status === "outro" && world.shark && world.endingStage === "sinking") {
       const s = world.shark;
       desired.copy(s.pos).setY(15).add(new THREE.Vector3(65, 0, 55));
       target = s.pos.clone().setY(Math.max(-6, s.pos.y));
@@ -784,7 +789,8 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Water world={world} />
       <Vegetation world={world} count={q.trees} />
       {map.id === "city" && <City world={world} />}
-      {map.id === "base" && <Base />}
+      {(map.id === "base" || world.mission.type === "strike") && <Base />}
+      {world.mission.type === "strike" && <group position={[2100, 12, 2400]}>{[-180, -60, 60, 180].map((x) => <group key={x} position={[x, 0, 0]}><Tower /><SamSite /></group>)}</group>
       {map.id === "volcano" && <Volcano world={world} />}
       <Clouds world={world} count={q.clouds} />
       <Rain world={world} count={q.rain} />

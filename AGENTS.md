@@ -16,3 +16,5 @@
 - Development verification uses ?mission=N and window.__game.state / sim(seconds); the scene exposes data-scene-ready, and mission shortcuts are disabled in production.
 - Imported GLBs use skeleton-aware cloning and a corrective wrapper that preserves source root transforms; posed bounds normalize length and each animated instance owns its mixer.
 - Mission 21 encounter constants and chapter/ending decisions live in browser-safe apex-rules.ts; its world uses a submerged seabed without altering terrain in other missions and waits for shark asset readiness before advancing.
+
+- Keep Cobra/brake constants in flight-rules.ts and Mission 22 route/terrain/timing in deep-strike-rules.ts; World owns simulation and Scene only follows cinematic state, so mission timing is testable without rendering.
