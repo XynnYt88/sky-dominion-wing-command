@@ -8,11 +8,12 @@ import misil1 from "@/assets/models/misil1.glb.asset.json";
 import megalodon from "@/assets/models/megalodon.glb.asset.json";
 
 export const MODEL_URLS: Record<string, string> = {
+  jet: su47.url,
+  su47: su47.url,
   f22: f22.url,
   su57: su57.url,
   su27: su27.url,
   j20: chengdu.url,
-  su47: su47.url,
   misil: misil.url,
   misil1: misil1.url,
   megalodon: megalodon.url,
@@ -20,17 +21,18 @@ export const MODEL_URLS: Record<string, string> = {
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */
 export const MODEL_FIX: Record<string, [number, number, number]> = {
+  jet: [0, -Math.PI / 2, 0],
+  su47: [0, -Math.PI / 2, 0],
   f22: [0, Math.PI / 2, 0],
   su57: [0, Math.PI / 2, 0],
   su27: [0, -Math.PI / 2, 0],
   j20: [0, -Math.PI / 2, 0],
-  su47: [0, -Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
   megalodon: [0, 0, 0],
 };
 
-export type AircraftId = "su47" | "su27" | "j20" | "f22" | "su57";
+export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57";
 
 export interface Aircraft {
   id: AircraftId;
@@ -48,7 +50,7 @@ export interface Aircraft {
 }
 
 export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
-  { id: "su47", name: "Su-47 Berkut", role: "Multirole", cost: 0, rank: 0, speed: 0.85, turn: 0.82, armor: 0.55, missiles: 40, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
+  { id: "jet", name: "Su-47 Berkut", role: "Multirole", cost: 0, rank: 0, speed: 0.85, turn: 0.82, armor: 0.55, missiles: 40, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
   { id: "su27", name: "Su-27 Flanker", role: "Air Superiority", cost: 18000, rank: 1, speed: 0.72, turn: 0.82, armor: 0.7, missiles: 52, gunAmmo: 1000, nozzles: [[0.75, 0.1, -7.6], [-0.75, 0.1, -7.6]], desc: "Long legs, huge missile load and brutal agility." },
   { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.86, turn: 0.7, armor: 0.72, missiles: 56, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
   { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.9, turn: 0.9, armor: 0.8, missiles: 60, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },
@@ -84,14 +86,14 @@ export interface GameMap {
   id: MapKind;
   name: string;
   seed: number;
-  low: string; // shore/lowland
-  mid: string; // grass/body
-  high: string; // rock
-  peak: string; // snow
+  low: string;
+  mid: string;
+  high: string;
+  peak: string;
   snowLine: number;
   water: string;
   veg: "palm" | "pine" | "broadleaf" | "cactus" | "snowpine" | "mixed";
-  trees: number; // multiplier
+  trees: number;
   rocks: number;
   carrier: boolean;
 }
@@ -149,6 +151,67 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     debrief: "Not a single bomb fell on the valley. The townspeople owe you.",
     lines: [["start", "HQ", "Bombers inbound through the passes! Do not let them through!"], [5, "VIPER", "Visibility is poor. Trust your radar."], ["kill1", "GHOST", "One bomber down. Keep pressure."], ["win", "GEN. HAYES", "Interception complete. Superb flying."], ["fail", "HQ", "Bombers have reached the base... mission failed."]] },
   { id: 4, title: "Canopy of Shadows", map: "forest", time: "day", weather: "rain", type: "escort", diff: 2, air: 6, ships: 0, ground: 2, waves: 2, timeLimit: 150, reward: 10000,
+    brief: "A transport carrying refugees must cross Greywood Forest. Protect it from enemy interceptors until it reaches the extraction zone.",
+    debrief: "Two hundred civilians are safe tonight because of Talon Squadron.",
+    lines: [["start", "TRANSPORT", "Hermes One here. We're slow and heavy, please keep them off us!"], [10, "BLAZE", "Nobody touches the bus on my watch."], ["wave", "HQ", "Second wave inbound from the north!"], ["win", "TRANSPORT", "We made it! Thank you, Talon!"], ["fail", "HQ", "Hermes One is down... God help them."]] },
+  { id: 5, title: "White Silence", map: "arctic", time: "day", weather: "fog", type: "naval", diff: 2, air: 3, ships: 5, ground: 0, waves: 1, reward: 11000,
+    brief: "An enemy fleet is hiding between the glaciers of Frostline. Sink every warship before they break out into open water.",
+    debrief: "The ice will keep their wrecks. The northern sea lanes are ours.",
+    lines: [["start", "HQ", "Destroyers are shielded by heavy AA. Use long range missiles."], [8, "GHOST", "Cold air... their missiles will fly far. Be careful."], ["half", "VIPER", "That's half their fleet on the bottom."], ["win", "GEN. HAYES", "Fleet eliminated. Excellent."]] },
+  { id: 6, title: "City of Lights", map: "city", time: "night", weather: "clear", type: "defend", diff: 3, air: 8, ships: 0, ground: 0, waves: 3, timeLimit: 180, reward: 13000,
+    brief: "Port Valen is under air attack. Defend the city's command tower for three minutes until our air defense network comes back online.",
+    debrief: "The city lights are still burning. You protected millions tonight.",
+    lines: [["start", "GEN. HAYES", "Hold the line over Port Valen. Every second counts."], [12, "BLAZE", "Night fight over a city. Now THIS is flying!"], ["wave", "HQ", "Another wave approaching from the sea!"], ["win", "HQ", "Air defense network is back online. Well done!"], ["fail", "HQ", "Command tower is destroyed..."]] },
+  { id: 7, title: "Ashfall", map: "volcano", time: "dusk", weather: "storm", type: "destroy", diff: 3, air: 7, ships: 2, ground: 4, waves: 1, reward: 14000,
+    brief: "The Dominion built a missile base inside Mount Ashkar's caldera. Fly through the storm, destroy the launchers and their defending fleet.",
+    debrief: "The caldera burns brighter than ever. Their missile program is finished.",
+    lines: [["start", "HQ", "Lightning and ash clouds in the area. Watch your instruments."], [7, "VIPER", "Stay above the crater, the heat will mess with seekers."], ["half", "GHOST", "Their launchers are falling. Keep going."], ["win", "GEN. HAYES", "Base neutralized. Impressive work in that storm."]] },
+  { id: 8, title: "Crimson Fang", map: "ocean", time: "day", weather: "clear", type: "boss", diff: 3, air: 4, ships: 2, ground: 0, waves: 1, boss: true, reward: 18000,
+    brief: "The enemy ace 'Crimson Fang' has been hunting our patrols over the Tethys Sea. Lure him out and shoot him down.",
+    debrief: "Crimson Fang ejected over the ocean. He'll be back, but today the sky is ours.",
+    lines: [["start", "HQ", "Unknown bogey closing fast. Red tail markings. It's him."], ["boss", "CRIMSON FANG", "So, you're the rookie they keep talking about. Show me."], [20, "BLAZE", "He's fast! Break, break!"], ["win", "CRIMSON FANG", "Impossible... ejecting!"], ["fail", "CRIMSON FANG", "Too slow, rookie."]] },
+  { id: 9, title: "Iron Fortress", map: "base", time: "day", weather: "clear", type: "defend", diff: 3, air: 9, ships: 0, ground: 0, waves: 3, timeLimit: 180, reward: 15000,
+    brief: "Fort Kessler is the coalition's last airbase in the region. Take off under fire and defend the hangars until reinforcements arrive.",
+    debrief: "Fort Kessler stands. Reinforcements have landed.",
+    lines: [["start", "HQ", "Scramble, scramble! Enemy aircraft over the base!"], [10, "VIPER", "Get airborne and stay close to the base."], ["wave", "GEN. HAYES", "Hold on, reinforcements are 2 minutes out."], ["win", "HQ", "Reinforcements on station. You did it."], ["fail", "HQ", "We've lost the base..."]] },
+  { id: 10, title: "Silver Tide", map: "coast", time: "dawn", weather: "clear", type: "naval", diff: 3, air: 4, ships: 6, ground: 2, waves: 1, reward: 16000,
+    brief: "An amphibious assault fleet is approaching the Silver Coast. Sink the landing ships before they reach the beaches.",
+    debrief: "The tide brought only wreckage to the beaches.",
+    lines: [["start", "HQ", "Landing ships spotted. Prioritize the big hulls."], [9, "GHOST", "Their AA is sloppy. Come in from the sun."], ["half", "BLAZE", "They're running! Chase them down!"], ["win", "GEN. HAYES", "Invasion stopped cold. Great work."]] },
+  { id: 11, title: "Monsoon", map: "islands", time: "dusk", weather: "heavyrain", type: "survival", diff: 3, air: 10, ships: 0, ground: 0, waves: 4, timeLimit: 150, reward: 17000,
+    brief: "Your squadron is cut off in a monsoon. Survive the enemy onslaught until the carrier group can recover you.",
+    debrief: "Pulled from the storm by the skin of your teeth.",
+    lines: [["start", "VIPER", "We're on our own for a while. Conserve missiles."], ["wave", "HQ", "More hostiles inbound. Hang on, Talon!"], [60, "BLAZE", "Is that all you've got?!"], ["win", "HQ", "Carrier group in range. Come home, Talon."], ["fail", "HQ", "Talon 1, respond! Talon 1!"]] },
+  { id: 12, title: "Sandfire", map: "desert", time: "night", weather: "clear", type: "intercept", diff: 4, air: 8, ships: 0, ground: 2, waves: 1, reward: 18000,
+    brief: "Night bombers are heading for the oil fields. Intercept them under the desert stars.",
+    debrief: "The oil fields still stand and the bombers lie in the sand.",
+    lines: [["start", "HQ", "Bombers flying low and dark. Use radar."], [8, "GHOST", "I love the night. They can't see us."], ["kill1", "VIPER", "Good kill. Keep scanning."], ["win", "GEN. HAYES", "Every bomber accounted for. Excellent."], ["fail", "HQ", "The oil fields are burning..."]] },
+  { id: 13, title: "Thunder Peaks", map: "mountains", time: "day", weather: "storm", type: "destroy", diff: 4, air: 9, ships: 0, ground: 5, waves: 2, reward: 20000,
+    brief: "Enemy radar stations in the Ironspine Range guide their entire air force. Destroy them in the middle of a thunderstorm.",
+    debrief: "They are blind now. Next stop: their front line.",
+    lines: [["start", "HQ", "Thunderstorm overhead. Lightning may interfere with your HUD."], ["wave", "BLAZE", "Fighters scrambling from the valley!"], ["half", "VIPER", "Good progress, stay sharp."], ["win", "GEN. HAYES", "Radar network down. Outstanding job."]] },
+  { id: 14, title: "Steel Armada", map: "ocean", time: "day", weather: "rain", type: "naval", diff: 4, air: 6, ships: 8, ground: 0, waves: 1, reward: 22000,
+    brief: "The Dominion's main battle fleet is moving to attack our carriers. Engage and destroy it in the open ocean.",
+    debrief: "The largest naval battle of the war, and you turned the tide.",
+    lines: [["start", "GEN. HAYES", "This is it. Their whole fleet. Make it count."], [10, "GHOST", "Their cruisers carry long range SAMs. Stay low."], ["half", "BLAZE", "Ships are sinking everywhere!"], ["win", "HQ", "Enemy fleet destroyed. Historic victory."]] },
+  { id: 15, title: "Last Convoy", map: "coast", time: "dusk", weather: "fog", type: "escort", diff: 4, air: 9, ships: 2, ground: 0, waves: 3, timeLimit: 160, reward: 22000,
+    brief: "Medical supplies must reach the coastal hospital. Escort the transport through enemy-held airspace.",
+    debrief: "Supplies delivered. Lives saved.",
+    lines: [["start", "TRANSPORT", "Hermes Two, holding course. Please hurry."], ["wave", "HQ", "Enemy interceptors converging on the transport!"], [40, "VIPER", "Keep them off the transport, ignore the rest."], ["win", "TRANSPORT", "Wheels down! Thank you!"], ["fail", "HQ", "Hermes Two is gone..."]] },
+  { id: 16, title: "Fang Returns", map: "volcano", time: "night", weather: "storm", type: "boss", diff: 5, air: 6, ships: 0, ground: 2, waves: 1, boss: true, reward: 28000,
+    brief: "Crimson Fang has returned with a new jet. He is waiting over the volcano. Finish what you started.",
+    debrief: "Crimson Fang is gone for good. His squadron has surrendered.",
+    lines: [["start", "CRIMSON FANG", "I've waited a long time for this, Talon."], ["boss", "HQ", "Bogey is Crimson Fang! Engage!"], [25, "BLAZE", "He's even faster than before!"], ["win", "CRIMSON FANG", "Well flown... Talon..."], ["fail", "CRIMSON FANG", "Now we're even."]] },
+  { id: 17, title: "Frozen Shield", map: "arctic", time: "night", weather: "heavyrain", type: "defend", diff: 4, air: 10, ships: 1, ground: 0, waves: 3, timeLimit: 180, reward: 24000,
+    brief: "Our carrier Resolute is trapped in the ice. Defend her from waves of anti-ship bombers.",
+    debrief: "The Resolute broke free of the ice. She owes you her life.",
+    lines: [["start", "GEN. HAYES", "The Resolute must survive. Everything depends on it."], ["wave", "HQ", "Anti-ship bombers inbound!"], [30, "GHOST", "Freezing rain... my canopy is icing."], ["win", "HQ", "Resolute is free! Great defense!"], ["fail", "HQ", "Resolute is sinking..."]] },
+  { id: 18, title: "Neon Siege", map: "city", time: "night", weather: "storm", type: "survival", diff: 5, air: 12, ships: 0, ground: 2, waves: 4, timeLimit: 170, reward: 26000,
+    brief: "The Dominion is throwing everything at Port Valen. Hold the skies until the counter-offensive begins.",
+    debrief: "The siege is broken. The counter-offensive has begun.",
+    lines: [["start", "HQ", "All squadrons, hold Port Valen at all costs."], ["wave", "BLAZE", "They just keep coming!"], [70, "VIPER", "Stay together, Talon. We're almost there."], ["win", "GEN. HAYES", "Counter-offensive launched. You held the line!"], ["fail", "HQ", "We've lost air control over the city..."]] },
+  { id: 19, title: "Dragon's Gate", map: "base", time: "dawn", weather: "clear", type: "destroy", diff: 5, air: 12, ships: 0, ground: 6, waves: 2, reward: 30000,
+    b150, reward: 10000,
     brief: "A transport carrying refugees must cross Greywood Forest. Protect it from enemy interceptors until it reaches the extraction zone.",
     debrief: "Two hundred civilians are safe tonight because of Talon Squadron.",
     lines: [["start", "TRANSPORT", "Hermes One here. We're slow and heavy, please keep them off us!"], [10, "BLAZE", "Nobody touches the bus on my watch."], ["wave", "HQ", "Second wave inbound from the north!"], ["win", "TRANSPORT", "We made it! Thank you, Talon!"], ["fail", "HQ", "Hermes One is down... God help them."]] },
