@@ -1,1 +1,11 @@
-{  "version": 1,  "asset_id": "1a05143f-fdc3-44a5-873b-7d676aa92be0",  "project_id": "eba118d9-aee1-404d-b016-998538449cec",  "url": "https://id-preview--7373d25f-c028-4827-82f8-15906bb9b8f1.lovable.app/__l5e/assets-v1/1a05143f-fdc3-44a5-873b-7d676aa92be0/su47.glb",  "r2_key": "a/v1/7373d25f-c028-4827-82f8-15906bb9b8f1/1a05143f-fdc3-44a5-873b-7d676aa92be0/su47.glb",  "original_filename": "su47.glb",  "size": 1757248,  "content_type": "model/gltf-binary",  "created_at": "2026-11-04T12:42:09Z"}
+{
+  "version": 1,
+  "asset_id": "1a05143f-fdc3-44a5-873b-7d676aa92be0",
+  "project_id": "eba118d9-aee1-404d-b016-998538449cec",
+  "url": "https://id-preview--7373d25f-c028-4827-82f8-15906bb9b8f1.lovable.app/__l5e/assets-v1/1a05143f-fdc3-44a5-873b-7d676aa92be0/su47.glb",
+  "r2_key": "a/v1/7373d25f-c028-4827-82f8-15906bb9b8f1/1a05143f-fdc3-44a5-873b-7d676aa92be0/su47.glb",
+  "original_filename": "su47.glb",
+  "size": 1757248,
+  "content_type": "model/gltf-binary",
+  "created_at": "2026-11-04T12:42:09Z"
+}
