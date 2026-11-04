@@ -38,7 +38,7 @@ export function MainMenu() {
         <div className="menu-brand">
           <div className="kicker">TALON SQUADRON</div>
           <h1>SKY ACES</h1>
-          <div className="kicker">OPERATION PHOENIX · {done}/20 MISSIONS</div>
+          <div className="kicker">OPERATION PHOENIX · {done}/{MISSIONS.length} MISSIONS</div>
         </div>
         <nav className="menu-nav">
           <button className="mil-btn primary big" onClick={() => { sfx.click(); update((s) => (s.missionId = nextMission.id)); go("briefing"); }}>{done ? "Continue Campaign" : "Start Campaign"}</button>
@@ -196,7 +196,7 @@ export function Hangar() {
   );
 }
 
-const TYPE_LABEL: Record<string, string> = { destroy: "Strike", intercept: "Interception", escort: "Escort", defend: "Defense", naval: "Naval Battle", survival: "Survival", boss: "Ace Battle" };
+const TYPE_LABEL: Record<string, string> = { destroy: "Strike", intercept: "Interception", escort: "Escort", defend: "Defense", naval: "Naval Battle", survival: "Survival", boss: "Ace Battle", apex: "Tidal Apex", strike: "Bomber Escort" };
 
 export function MissionSelect() {
   const g = useGame();
@@ -295,7 +295,7 @@ export function SettingsScreen() {
           </label>
         ))}
         <div className="kicker">Controls</div>
-        <small className="desc">Touch: left side = flight stick (drag down to pull up), right edge = throttle (top = afterburner, bottom = airbrake). Keyboard: WASD/arrows, Shift/Ctrl throttle, Space gun, F missile, Q weapon, E flares, T target, C camera, R wing orders, Esc pause.</small>
+        <small className="desc">Touch: left side = flight stick (drag down to pull up), right edge = throttle (top = afterburner, bottom = airbrake). Keyboard: V Cobra, hold B air brake, WASD/arrows, Shift/Ctrl throttle, Space gun, F missile, Q weapon, E flares, T target, C camera, R wing orders, Esc pause.</small>
         <button className="mil-btn danger" onClick={() => { if (confirm("Reset all progress?")) { localStorage.removeItem("fj_save"); location.reload(); } }}>Reset progress</button>
       </div>
     </div>

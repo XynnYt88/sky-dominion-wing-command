@@ -224,3 +224,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 .throttle-ab { position: absolute; top: 0; left: 0; right: 0; height: 15%; background: oklch(0.65 0.24 25 / .3); } .throttle-fill { position: absolute; bottom: 0; left: 0; right: 0; background: oklch(0.88 0.2 145 / .25); }
 .throttle-knob { position: absolute; left: -4px; right: -4px; height: 24px; background: var(--hud); } .throttle-label { position: absolute; top: -18px; width: 100%; text-align: center; font-size: 10px; }
 .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: oklch(0 0 0 / .55); pointer-events: auto; z-index: 20; } .overlay .pause { min-width: 280px; }
+
+.maneuver-cluster { position: absolute; right: 330px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; pointer-events: auto; }
+.hud-btn.maneuver { width: 64px; height: 64px; padding: 0; font-size: 11px; letter-spacing: 0; border-color: var(--amber); color: var(--amber); }
+.hud-btn.engaged { background: var(--amber); color: var(--background); }
+.hud-btn:disabled { opacity: .45; }
+.hud-warn.overload { top: 36%; font-size: 18px; }
+.bomber-hp { margin-top: 5px; font-size: 10px; }
+@media (max-height: 500px) { .maneuver-cluster { right: 315px; bottom: 18px; gap: 8px; } .hud-left { max-width: 30%; } .hud-right { width: 155px; } .subtitle { bottom: 122px; font-size: 12px; max-width: 40%; } }
+@media (max-width: 600px) and (orientation: portrait) { .maneuver-cluster { right: 70px; bottom: 224px; flex-direction: row; } .hud-left { max-width: 46%; } .hud-right { width: 135px; } }
+@media (prefers-reduced-motion: reduce) { .hud-warn { animation: none; } }

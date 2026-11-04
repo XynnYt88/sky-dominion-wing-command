@@ -1,6 +1,8 @@
 # Game update
-- [ ] Complete Mission 21: open sea, visible rigged Megalodons, three sharks, rival attack, sinking/missile/return cinematic, and regression verification.
-- [ ] Mission 22 and environment GLBs follow completion of Mission 21 (deferred by user).
+- [x] Complete Mission 21: open sea, visible rigged Megalodons, three sharks, rival attack, sinking/missile/return cinematic, and regression verification.
+- [ ] Add COBRA maneuver and held AIR BRAKE controls, vapor and overload warning; verify rules and touch release.
+- [ ] Add Mission 22: military runway, 5–10 minute island transit, bomber escort, allied duo missile cinematic, ten bases/SAMs, bombing and return; verify mission flow.
+- [ ] Environment GLBs follow Mission 22 (deferred; outside this update).
 - [x] English radio voice selection and reliable dialogue playback (device voice quality needs listening on user's phone).
 - [x] Correct jet roll, input release, and level forward flight.
 - [x] Terrain-safe spawn and intro, especially Mission 3.

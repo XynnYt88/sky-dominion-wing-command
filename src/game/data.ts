@@ -111,7 +111,7 @@ export const MAP_LIST = Object.values(MAPS);
 
 export type Weather = "clear" | "fog" | "rain" | "heavyrain" | "storm";
 export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
-export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex";
+export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex" | "strike";
 export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR";
 export type Trigger = "start" | "kill1" | "half" | "wave" | "boss" | "win" | "fail" | "chapter2" | "breach" | number;
 
@@ -220,6 +220,10 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     brief: "CHAPTER 1 - THE BREACH: Three giant megalodons are closing on CVN Resolute in the open ocean. Launch from the carrier and destroy the pack. CHAPTER 2 - RIVAL INTRUSION: Raven fighters arrive to seize the specimens and attack our squadron. Protect the carrier, defeat the sharks, clear the remaining fighters and return home.",
     debrief: "All three megalodons have sunk. Raven Squadron is eliminated and Talon has returned to Resolute.",
     lines: [["start", "SONAR", "Three massive contacts! They are closing on Resolute!"], [1, "GEN. HAYES", "Talon, protect the carrier. Weapons free."], [6, "VIPER", "Three of them. Hit their exposed backs and watch for a breach."], ["breach", "BLAZE", "It's jumping! Light it up!"], ["chapter2", "RAVEN LEAD", "Raven squadron, secure the specimens and wipe out the allied fighters."], ["chapter2", "HQ", "Unknown fighters inbound! Defend Resolute and engage!"], ["win", "GEN. HAYES", "All contacts neutralized. Welcome home, Talon."], ["fail", "HQ", "We've lost the Resolute..."]] },
+  { id: 22, title: "Operation Deep Strike", map: "islands", time: "day", weather: "clear", type: "strike", diff: 5, air: 18, ships: 0, ground: 10, waves: 1, timeLimit: 600, reward: 70000,
+    brief: "Launch from Fort Kessler and escort two heavy strike aircraft across the archipelago. Destroy ten island military bases and SAM launchers with your squadron. At mid-transit, Talon 1 and Viper intercept enemy fighters together. Protect the bombers until their strike on the military port, then return. Estimated flight: 5–10 minutes.",
+    debrief: "The island SAM network and enemy military port are destroyed. The bomber flight is returning safely with Talon Squadron.",
+    lines: [["start", "HQ", "Talon flight, runway clear. Escort Hammer flight across the islands."], [12, "TRANSPORT", "Hammer flight airborne. Heavy weapons aboard. Keep the interceptors off us."], [40, "GHOST", "Ten island defense sites. We will help suppress their SAMs."], [120, "VIPER", "Talon 1, with me. Two bandits ahead. Let's clear the path."], [240, "HQ", "Keep Hammer covered. Destroy the remaining launchers before the bombing run."], ["win", "GEN. HAYES", "Military port neutralized. Hammer and Talon, return to base."], ["fail", "HQ", "Deep Strike aborted. All aircraft withdraw."]] },
 ];
 
 export const WINGMEN = [

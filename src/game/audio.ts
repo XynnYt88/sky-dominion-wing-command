@@ -148,7 +148,7 @@ class Sfx {
       const voice = chooseEnglishVoice(speechSynthesis.getVoices(), who);
       if (voice) { u.voice = voice; u.lang = voice.lang; }
       // Keep human-range delivery; exaggerated pitch makes radio sound robotic.
-      u.pitch = 1;
+      u.pitch = who === "GPWS" ? 0.88 : 0.96;
       u.rate = who === "BLAZE" ? 1.04 : who === "GEN. HAYES" ? 0.96 : 1;
       u.volume = state.settings.volume;
       if (speechSynthesis.pending) speechSynthesis.cancel();

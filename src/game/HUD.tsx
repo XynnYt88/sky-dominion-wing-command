@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { QUALITY, type Quality } from "./data";
-import { input, setTouchGun } from "./input";
+import { input, setTouchGun, setTouchBrake } from "./input";
+import { Button } from "@/components/ui/button";
+import { MANEUVER } from "./flight-rules";
 import { sfx } from "./audio";
 import { state, update } from "./store";
 import type { World } from "./world";
@@ -19,7 +21,8 @@ function Radar({ world }: { world: World }) {
     const id = setInterval(() => {
       const c = ref.current;
       if (!c) return;
-      const g = c.getContext("2d")!;
+      const g = c.getContext("2d");
+      if (!g) return;
       const S = c.width, R = S / 2;
       g.clearRect(0, 0, S, S);
       g.fillStyle = "rgba(10,30,20,0.55)";
@@ -103,7 +106,9 @@ function Throttle() {
   const [v, setV] = useState(input.throttle);
   useTick(150);
   const set = (e: React.PointerEvent) => {
-    const r = ref.current!.getBoundingClientRect();
+    const element = ref.current;
+    if (!element) return;
+    const r = element.getBoundingClientRect();
     const t = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height));
     input.throttle = t;
     setV(t);
@@ -119,11 +124,11 @@ function Throttle() {
   );
 }
 
-function Btn({ label, onDown, onUp, className = "" }: { label: string; onDown: () => void; onUp?: () => void; className?: string }) {
+function Btn({ label, onDown, onUp, className = "", disabled = false, title }: { label: string; onDown: () => void; onUp?: () => void; className?: string; disabled?: boolean; title?: string }) {
   return (
-    <button className={`hud-btn ${className}`} onPointerDown={(e) => { e.preventDefault(); onDown(); }} onPointerUp={onUp} onPointerLeave={onUp} onPointerCancel={onUp} onContextMenu={(e) => e.preventDefault()}>
+    <Button variant="ghost" disabled={disabled} title={title} aria-label={title ?? label} className={`hud-btn ${className}`} onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); onDown(); }} onPointerUp={onUp} onPointerLeave={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) onDown(); } }} onKeyUp={onUp} onBlur={onUp} onContextMenu={(e) => e.preventDefault()}>
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -142,6 +147,8 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
   const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play";
   const intro = world.status === "intro";
   const outro = world.status === "outro";
+  const duo = world.duoActive;
+  const cinematic = intro || outro || duo;
   const ending = world.status === "win" || world.status === "fail";
   const mm = Math.floor(world.timeLeft / 60), ss = Math.floor(world.timeLeft % 60);
   const ticks = [];
@@ -154,7 +161,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
 
   return (
     <div className="hud-root">
-      {(intro || outro || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
+      {(cinematic || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
       {world.lightning > 0.6 && <div className="flash" />}
       {intro && (
         <div className="intro-title">
@@ -164,9 +171,10 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
         </div>
       )}
       {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
+      {duo && <div className="intro-title"><div className="intro-kicker">TALON 1 · VIPER</div><div className="intro-name">DUO INTERCEPT</div></div>}
       {outro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
 
-      {!intro && !outro && !ending && (
+      {!cinematic && !ending && (
         <>
           <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
           <div className="hud-speed"><small>SPD</small>{spd}<small>km/h</small></div>
@@ -179,6 +187,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
           </div>
           <div className="hud-right">
             <div className="hud-hp"><span>HULL</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div></div>
+            {world.bombers.map(b => <div className="hud-hp bomber-hp" key={b.id}><span>{b.name}</span><div className="bar"><div className={b.hp < b.maxHp * 0.3 ? "crit" : ""} style={{ width: `${b.hp / b.maxHp * 100}%` }} /></div><span>{Math.round(b.hp / b.maxHp * 100)}%</span></div>)}
             <div className="hud-small">GUN {world.gunAmmo}</div>
             <div className="hud-small"><b className={world.weapon === 1 ? "hl" : ""}>{wd.name}</b> ×{ammo}</div>
             <div className="hud-small">FLR ×{world.flares}</div>
@@ -191,6 +200,7 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
             </div>
           )}
           {world.warn && <div className="hud-warn">MISSILE ALERT</div>}
+          {world.g >= 7 && <div className="hud-warn overload">OVERLOAD {world.g.toFixed(0)}G</div>}
           {lowAlt && <div className="hud-warn pull">PULL UP</div>}
           <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
           <Radar world={world} />
@@ -204,9 +214,13 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
 
       <button className="pause-btn" onClick={onPause} aria-label="Pause">II</button>
 
-      {!intro && !outro && !ending && (
+      {!cinematic && !ending && (
         <div className="controls">
           <Joystick />
+          <div className="maneuver-cluster">
+            <Btn label={world.cobraCooldown > 0 ? `${Math.ceil(world.cobraCooldown)}s` : "COBRA"} title="Cobra maneuver" disabled={world.cobraCooldown > 0 || p.speed < MANEUVER.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < MANEUVER.clearance} onDown={() => { input.cobra = true; }} className="maneuver" />
+            <Btn label="BRAKE" title="Air brake" onDown={() => setTouchBrake(true)} onUp={() => setTouchBrake(false)} className={`maneuver ${input.brake ? "engaged" : ""}`} />
+          </div>
           <div className="btn-cluster">
             <Btn label="WPN" onDown={() => (input.weapon = true)} className="sm" />
             <Btn label="TGT" onDown={() => (input.target = true)} className="sm" />
