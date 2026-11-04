@@ -227,7 +227,7 @@ export const MISSIONS: [Mission, ...Mission[]] = [
 ];
 
 export const WINGMEN = [
-  { id: "viper", call: "VIPER" as Speaker, name: "Lt. Cmdr. Rhea 'Viper' Kane", aircraft: "f16" as AircraftId, trait: "Calm veteran. Covers your six and picks targets threatening you.", color: "#7fd1ff" },
+  { id: "viper", call: "VIPER" as Speaker, name: "Lt. Cmdr. Rhea 'Viper' Kane", aircraft: "su47" as AircraftId, trait: "Calm veteran. Covers your six and picks targets threatening you.", color: "#7fd1ff" },
   { id: "blaze", call: "BLAZE" as Speaker, name: "Lt. Marco 'Blaze' Ortiz", aircraft: "su27" as AircraftId, trait: "Hot-headed. Charges the nearest enemy, loves dogfights.", color: "#ffb24a" },
   { id: "ghost", call: "GHOST" as Speaker, name: "Capt. Yuki 'Ghost' Sato", aircraft: "j20" as AircraftId, trait: "Silent sniper. Hunts distant targets with surgical accuracy.", color: "#c6b8ff" },
 ] as const;
