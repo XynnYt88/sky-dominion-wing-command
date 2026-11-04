@@ -22,12 +22,12 @@ export const MODEL_URLS: Record<string, string> = {
 export const MODEL_FIX: Record<string, [number, number, number]> = {
   f22: [0, Math.PI / 2, 0],
   su57: [0, Math.PI / 2, 0],
-  su27: [0, Math.PI / 2, 0],
+  su27: [0, -Math.PI / 2, 0],
   j20: [0, -Math.PI / 2, 0],
   f16: [0, -Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
-  megalodon: [0, Math.PI, 0],
+  megalodon: [0, 0, 0],
 };
 
 export type AircraftId = "f16" | "su27" | "j20" | "f22" | "su57";
