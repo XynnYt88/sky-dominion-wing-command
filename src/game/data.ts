@@ -2,7 +2,7 @@ import f22 from "@/assets/models/f22.glb.asset.json";
 import su57 from "@/assets/models/su57.glb.asset.json";
 import su27 from "@/assets/models/su27.glb.asset.json";
 import chengdu from "@/assets/models/Chengdu.glb.asset.json";
-import su47 from "@/assets/models/su47.glb";
+import su47 from "@/assets/models/su47.glb.asset.json";
 import misil from "@/assets/models/misil.glb.asset.json";
 import misil1 from "@/assets/models/misil1.glb.asset.json";
 import megalodon from "@/assets/models/megalodon.glb.asset.json";
