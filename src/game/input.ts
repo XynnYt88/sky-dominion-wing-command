@@ -1,5 +1,7 @@
 // Shared mutable input written by touch controls and keyboard, read by the sim.
 export const input = {
+  cobra: false, // edge
+  brake: false, // held
   pitch: 0, // + = pull up
   roll: 0, // + = roll right
   yaw: 0,
@@ -20,6 +22,7 @@ export function bindKeyboard(onPause: () => void) {
     if (e.repeat) return;
     keys.add(e.code);
     if (e.code === "KeyF" || e.code === "Enter") input.missile = true;
+    if (e.code === "KeyV") input.cobra = true;
     if (e.code === "KeyQ") input.weapon = true;
     if (e.code === "KeyE") input.flare = true;
     if (e.code === "KeyC") input.cam = true;
@@ -31,8 +34,8 @@ export function bindKeyboard(onPause: () => void) {
   const up = (e: KeyboardEvent) => keys.delete(e.code);
   const reset = () => {
     keys.clear();
-    Object.assign(input, { pitch: 0, roll: 0, yaw: 0, gun: false, joyActive: false });
-    touchGun = false;
+    Object.assign(input, { pitch: 0, roll: 0, yaw: 0, gun: false, joyActive: false, cobra: false, brake: false });
+    touchGun = false; touchBrake = false;
   };
   window.addEventListener("keydown", down);
   window.addEventListener("keyup", up);
@@ -55,9 +58,13 @@ export function pollKeyboard(dt: number) {
   if (k("ShiftLeft") || k("ShiftRight")) input.throttle = Math.min(1, input.throttle + dt * 0.7);
   if (k("ControlLeft") || k("ControlRight") || k("KeyX")) input.throttle = Math.max(0, input.throttle - dt * 0.7);
   input.gun = k("Space") || touchGun;
+  input.brake = k("KeyB") || touchBrake;
 }
 let touchGun = false;
 export function setTouchGun(v: boolean) {
   touchGun = v;
   input.gun = v;
 }
+
+let touchBrake = false;
+export function setTouchBrake(value: boolean) { touchBrake = value; input.brake = value; }
