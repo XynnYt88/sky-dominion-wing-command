@@ -227,7 +227,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   }, [data, a, b]);
   return (
     <>
-      {map.veg === "palm" && <Suspense fallback={null}><EnvironmentModels id="palm" size={22} placements={data.trees.map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))} /></Suspense>}
+      {map.veg === "palm" && <Suspense fallback={null}><EnvironmentModels id="palm" size={50} placements={data.trees.slice(0, 60).map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))} /></Suspense>}
       {map.veg !== "palm" && trunkH > 1 && (
         <instancedMesh ref={trunks} args={[trunkGeo, undefined, data.trees.length]} castShadow frustumCulled={false}>
           <meshStandardMaterial color="#5a4330" roughness={1} />
