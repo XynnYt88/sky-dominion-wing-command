@@ -39,7 +39,7 @@ export interface Result {
 }
 
 const defSave: Save = {
-  credits: 5000, xp: 0, owned: ["f16"], selected: "f16", paint: {}, special: "qaam", specialsOwned: ["qaam"],
+  credits: 5000, xp: 0, owned: ["jet"], selected: "jet", paint: {}, special: "qaam", specialsOwned: ["qaam"],
   upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, completed: {}, achievements: [],
   stats: { kills: 0, ships: 0, gunKills: 0, missions: 0 },
 };

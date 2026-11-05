@@ -6,7 +6,7 @@ import { chooseEnglishVoice } from "../game/voice-rules";
 import { World } from "../game/world";
 import { MODEL_FIX } from "../game/data";
 
-const loadout = { aircraft: "f16" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
+const loadout = { aircraft: "jet" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
 afterEach(() => Object.assign(input, { pitch: 0, roll: 0, joyActive: false }));
 
 describe("Flight regressions", () => {
@@ -18,7 +18,7 @@ describe("Flight regressions", () => {
     pollKeyboard(1 / 60); expect(input.roll).toBe(0); unbind();
   });
   it("rotates jet.glb's measured +X nose onto flight +Z without bank", () => {
-    const fix = MODEL_FIX["f16"];
+    const fix = MODEL_FIX["jet"];
     if (!fix) throw new Error("Missing jet orientation");
     const nose = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(...fix));
     const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...fix));

@@ -250,7 +250,7 @@ export class World {
     const m = this.mission;
     const diff = m.diff;
     const nAir = Math.round(m.air / m.waves) + (w === m.waves ? m.air % m.waves : 0);
-    const models = ["su27", "j20", "su27", "f16"];
+    const models = ["su27", "j20", "su27", "jet"];
     const enemyModels = diff >= 4 ? ["su27", "j20", "su57"] : models;
     if (m.type === "strike") {
       if (w !== 1) return;

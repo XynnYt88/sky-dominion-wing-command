@@ -4,7 +4,7 @@ import { APEX } from "../game/apex-rules";
 import { World } from "../game/world";
 import { normalizedModel } from "../game/model-rules";
 
-const loadout = { aircraft: "f16" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
+const loadout = { aircraft: "jet" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
 function mission() { const w = new World(21, loadout); w.assetsReady = true; return w; }
 
 describe("Mission 21", () => {
