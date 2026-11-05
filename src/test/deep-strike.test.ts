@@ -5,7 +5,7 @@ import { MANEUVER, cobraAngle } from "../game/flight-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, strikeCanBomb, strikeHeight } from "../game/deep-strike-rules";
 import { chooseEnglishVoice } from "../game/voice-rules";
 
-const loadout = { aircraft: "f16" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
+const loadout = { aircraft: "jet" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
 afterEach(() => { setTouchBrake(false); Object.assign(input, { cobra: false, brake: false, pitch: 0, roll: 0 }); });
 function airborne() { const w = new World(22, loadout); w.status = "play"; w.player.pos.set(0, 650, -1600); w.player.q.identity(); w.player.dir.set(0, 0, 1); w.player.speed = 160; return w; }
 
