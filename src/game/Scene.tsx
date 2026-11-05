@@ -232,7 +232,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
     <EnvironmentModels
       id="palm"
       size={150}
-      placements={data.trees.filter((_, i) => i % 6 === 0).map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))}
+      placements={data.trees.filter((_, i) => i % 6 === 0).map(t => ({ x: t[0], y: t[150], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))}
     />
   </Suspense>
 )}
