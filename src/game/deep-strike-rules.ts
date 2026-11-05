@@ -1,4 +1,4 @@
-export const DEEP_STRIKE = { minimumDuration: 300, deadline: 600, duoAt: 120, duoDuration: 10, baseCount: 10, bomberHealth: 600, bomberSpeed: 68, returnDuration: 15, worldSize: 14000, waypointRadius: 160, islandRadiusX: 650, islandRadiusZ: 600 } as const;
+export const DEEP_STRIKE = { minimumDuration: 300, deadline: 600, duoAt: 120, duoDuration: 10, baseCount: 10, bomberHealth: 600, bomberSpeed: 300, returnDuration: 15, worldSize: 14000, waypointRadius: 160, islandRadiusX: 650, islandRadiusZ: 600 } as const;
 export const STRIKE_PORT = { x: 0, z: 5200, y: 12 } as const;
 export const STRIKE_BASES = Array.from({ length: 10 }, (_, i) => ({ x: (i % 2 ? 1 : -1) * (3200 + (i % 3) * 120), z: -3000 + Math.floor(i / 2) * 2000 }));
 export const STRIKE_ROUTE = [
