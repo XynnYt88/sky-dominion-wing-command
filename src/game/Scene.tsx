@@ -808,7 +808,7 @@ function HudProjection({ world }: { world: World }) {
 
 function StrikeCity() {
   const placements: PropPlacement[] = useMemo(() => [{ x: STRIKE_PORT.x, y: STRIKE_PORT.y, z: STRIKE_PORT.z }], []);
-  return <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={placements} /></Suspense>;
+  return <Suspense fallback={null}><EnvironmentModels id="city" size={4500} placements={placements} /></Suspense>;
 }
 
 export function GameScene({ world, quality, paint }: { world: World; quality: Quality; paint: string }) {
