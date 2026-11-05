@@ -55,10 +55,18 @@ function load<T>(key: string, def: T): T {
   }
 }
 
+function fixSave(s: Save): Save {
+  const ids = AIRCRAFT.map((a) => a.id);
+  s.owned = (s.owned ?? []).filter((id) => ids.includes(id));
+  if (!s.owned.includes("jet")) s.owned.unshift("jet");
+  if (!s.owned.includes(s.selected)) s.selected = "jet";
+  return s;
+}
+
 export const state = {
   screen: "menu" as Screen,
   missionId: 1,
-  save: load("fj_save", defSave),
+  save: fixSave(load("fj_save", defSave)),
   settings: load("fj_settings", defSettings),
   result: null as Result | null,
   paused: false,
