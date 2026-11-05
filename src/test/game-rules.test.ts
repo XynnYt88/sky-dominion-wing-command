@@ -18,7 +18,7 @@ describe("Flight regressions", () => {
     pollKeyboard(1 / 60); expect(input.roll).toBe(0); unbind();
   });
   it("rotates jet.glb's measured +X nose onto flight +Z without bank", () => {
-    const fix = MODEL_FIX["f16"];
+    const fix = MODEL_FIX["jet"];
     if (!fix) throw new Error("Missing jet orientation");
     const nose = new THREE.Vector3(1, 0, 0).applyEuler(new THREE.Euler(...fix));
     const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...fix));
