@@ -6,8 +6,14 @@ import su47 from "@/assets/models/su47.glb.asset.json";
 import misil from "@/assets/models/misil.glb.asset.json";
 import misil1 from "@/assets/models/misil1.glb.asset.json";
 import megalodon from "@/assets/models/megalodon.glb.asset.json";
+import gd55 from "@/assets/models/gd55.glb.asset.json";
+import palm from "@/assets/models/coconut-palm.glb.asset.json";
+import city from "@/assets/models/island-city.glb.asset.json";
 
 export const MODEL_URLS: Record<string, string> = {
+  gd55: gd55.url,
+  palm: palm.url,
+  city: city.url,
   jet: su47.url,
   su47: su47.url,
   f22: f22.url,
@@ -21,8 +27,9 @@ export const MODEL_URLS: Record<string, string> = {
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */
 export const MODEL_FIX: Record<string, [number, number, number]> = {
-  jet: [0, -Math.PI / 2, 0],
-  su47: [0, -Math.PI / 2, 0],
+  jet: [0, 0, 0],
+  su47: [0, 0, 0],
+  gd55: [0, 0, 0],
   f22: [0, Math.PI / 2, 0],
   su57: [0, Math.PI / 2, 0],
   su27: [0, -Math.PI / 2, 0],
@@ -32,7 +39,7 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   megalodon: [0, 0, 0],
 };
 
-export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57";
+export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57" | "gd55";
 
 export interface Aircraft {
   id: AircraftId;
@@ -51,6 +58,7 @@ export interface Aircraft {
 
 export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
   { id: "jet", name: "Su-47 Berkut", role: "Multirole", cost: 0, rank: 0, speed: 0.85, turn: 0.82, armor: 0.55, missiles: 40, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
+  { id: "gd55", name: "GD-55", role: "Experimental Multirole", cost: 0, rank: 0, speed: 0.88, turn: 0.9, armor: 0.65, missiles: 48, gunAmmo: 1000, nozzles: [[0.85, 0, -6.6], [-0.85, 0, -6.6]], desc: "Experimental fighter with retractable landing gear and internal missile bays." },
   { id: "su27", name: "Su-27 Flanker", role: "Air Superiority", cost: 18000, rank: 1, speed: 0.72, turn: 0.82, armor: 0.7, missiles: 52, gunAmmo: 1000, nozzles: [[0.75, 0.1, -7.6], [-0.75, 0.1, -7.6]], desc: "Long legs, huge missile load and brutal agility." },
   { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.86, turn: 0.7, armor: 0.72, missiles: 56, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
   { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.9, turn: 0.9, armor: 0.8, missiles: 60, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },

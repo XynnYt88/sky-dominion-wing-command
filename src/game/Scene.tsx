@@ -10,6 +10,8 @@ import { fx, type Pool } from "./particles";
 import type { Ent, World } from "./world";
 import { state } from "./store";
 import { APEX } from "./apex-rules";
+import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
+import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -69,7 +71,8 @@ function Lights({ world, shadows }: { world: World; shadows: boolean }) {
 function Terrain({ world, seg }: { world: World; seg: number }) {
   const map = MAPS[world.mission.map];
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(WORLD, WORLD, seg, seg);
+    const worldSize = world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD;
+    const g = new THREE.PlaneGeometry(worldSize, worldSize, world.mission.type === "strike" ? Math.max(seg, 180) : seg, world.mission.type === "strike" ? Math.max(seg, 180) : seg);
     g.rotateX(-Math.PI / 2);
     const pos = g.getAttribute("position");
     for (let i = 0; i < pos.count; i++) pos.setY(i, world.height(pos.getX(i), pos.getZ(i)));
@@ -148,7 +151,10 @@ function Vegetation({ world, count }: { world: World; count: number }) {
     const rocks: [number, number, number, number][] = [];
     let tries = 0;
     while (trees.length < n && tries++ < n * 8) {
-      const x = (r() - 0.5) * WORLD * 0.95, z = (r() - 0.5) * WORLD * 0.95;
+      const strike = world.mission.type === "strike";
+      const island = STRIKE_BASES[trees.length % STRIKE_BASES.length];
+      const x = strike && island ? island.x + (r() - 0.5) * 640 : (r() - 0.5) * WORLD * 0.95;
+      const z = strike && island ? island.z + (r() - 0.5) * 580 : (r() - 0.5) * WORLD * 0.95;
       const h = world.height(x, z);
       if (h < 4 || h > Math.min(map.snowLine - 30, 760)) continue;
       if (Math.abs(world.height(x + 10, z) - h) > 7 || Math.abs(world.height(x, z + 10) - h) > 7) continue;
@@ -221,17 +227,18 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   }, [data, a, b]);
   return (
     <>
-      {trunkH > 1 && (
+      {map.veg === "palm" && <Suspense fallback={null}><EnvironmentModels id="palm" size={22} placements={data.trees.map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))} /></Suspense>}
+      {map.veg !== "palm" && trunkH > 1 && (
         <instancedMesh ref={trunks} args={[trunkGeo, undefined, data.trees.length]} castShadow frustumCulled={false}>
           <meshStandardMaterial color="#5a4330" roughness={1} />
         </instancedMesh>
       )}
-      <instancedMesh ref={crowns} args={[crownGeo, undefined, Math.max(1, a.length)]} castShadow frustumCulled={false}>
+      {map.veg !== "palm" && <><instancedMesh ref={crowns} args={[crownGeo, undefined, Math.max(1, a.length)]} castShadow frustumCulled={false}>
         <meshStandardMaterial color={crownColor} roughness={0.9} flatShading />
       </instancedMesh>
       <instancedMesh ref={crowns2} args={[crownGeo2, undefined, Math.max(1, b.length)]} castShadow frustumCulled={false}>
         <meshStandardMaterial color={crownColor2} roughness={0.9} flatShading />
-      </instancedMesh>
+      </instancedMesh></>}
       <instancedMesh ref={rocksRef} args={[undefined, undefined, Math.max(1, data.rocks.length)]} castShadow frustumCulled={false}>
         <dodecahedronGeometry args={[1, 0]} />
         <meshStandardMaterial color={map.high} roughness={1} flatShading />
@@ -517,7 +524,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
   return (
     <group ref={ref}>
       <Suspense fallback={<ProxyJet color="#9aa" />}>
-        <GlbModel id={world.lo.aircraft} tint={paint} />
+        <GlbModel id={world.lo.aircraft} tint={paint} world={world} />
       </Suspense>
       <Afterburner world={world} nozzles={world.ac.nozzles} />
     </group>
@@ -731,6 +738,9 @@ function CameraRig({ world }: { world: World }) {
       wantUp = new THREE.Vector3(0, 1, 0);
       k = 1 - Math.exp(-2 * dt);
       fov = 60;
+    } else if ((world.psmTime >= 0 || world.cobraTime >= 0) && world.cam !== "cockpit") {
+      desired.copy(p.pos).addScaledVector(world.cobraVelocity, -38).add(new THREE.Vector3(0, 10, 0));
+      target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;
     } else if (world.cam === "cockpit") {
       cam.position.copy(p.pos).addScaledVector(fwd, 4).addScaledVector(pu, 1.3);
       cam.quaternion.copy(p.q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
@@ -769,6 +779,30 @@ function Stepper({ world }: { world: World }) {
   return null;
 }
 
+function HudProjection({ world }: { world: World }) {
+  const point = useMemo(() => new THREE.Vector3(), []);
+  const forward = useMemo(() => new THREE.Vector3(), []);
+  useFrame(({ camera }) => {
+    camera.updateMatrixWorld();
+    camera.getWorldDirection(forward);
+    const project = (p: THREE.Vector3) => {
+      const visible = point.copy(p).sub(camera.position).dot(forward) > 0;
+      point.copy(p).project(camera);
+      return { x: (point.x + 1) * 50, y: (1 - point.y) * 50, visible: visible && Math.abs(point.x) < 0.96 && Math.abs(point.y) < 0.96 };
+    };
+    const nose = project(world.player.pos.clone().addScaledVector(world.player.dir, 1200));
+    const flight = project(world.player.pos.clone().addScaledVector(world.psmTime >= 0 || world.cobraTime >= 0 ? world.cobraVelocity : world.player.dir, 1200));
+    const target = world.lockTarget ? project(world.lockTarget.pos) : { x: 50, y: 50, visible: false };
+    Object.assign(world.hudProjection, nose, { flightX: flight.x, flightY: flight.y, flightVisible: flight.visible, targetX: target.x, targetY: target.y, targetVisible: target.visible });
+  });
+  return null;
+}
+
+function StrikeCity() {
+  const placements: PropPlacement[] = useMemo(() => [{ x: STRIKE_PORT.x, y: STRIKE_PORT.y, z: STRIKE_PORT.z }], []);
+  return <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={placements} /></Suspense>;
+}
+
 export function GameScene({ world, quality, paint }: { world: World; quality: Quality; paint: string }) {
   const q = QUALITY[quality];
   const map = MAPS[world.mission.map];
@@ -790,7 +824,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Vegetation world={world} count={q.trees} />
       {map.id === "city" && <City world={world} />}
       {(map.id === "base" || world.mission.type === "strike") && <Base />}
-      {world.mission.type === "strike" && <group position={[2100, 12, 2400]}>{[-180, -60, 60, 180].map((x) => <group key={x} position={[x, 0, 0]}><Tower /><SamSite /></group>)}</group>}
+      {world.mission.type === "strike" && <StrikeCity />}
       {map.id === "volcano" && <Volcano world={world} />}
       <Clouds world={world} count={q.clouds} />
       <Rain world={world} count={q.rain} />
@@ -802,6 +836,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
       <CameraRig world={world} />
+      <HudProjection world={world} />
     </>
   );
 }

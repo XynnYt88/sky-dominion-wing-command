@@ -4,9 +4,11 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
 import { normalizedModel } from "./model-rules";
+import type { World } from "./world";
+import { state } from "./store";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
-export function GlbModel({ id, length = 16, tint, onReady }: { id: string; length?: number; tint?: string | undefined; onReady?: () => void }) {
+export function GlbModel({ id, length = 16, tint, onReady, world }: { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World }) {
   const gltf = useGLTF(MODEL_URLS[id] ?? "", false);
   const obj = useMemo(() => {
     const fix = MODEL_FIX[id] ?? [0, 0, 0];
@@ -31,18 +33,40 @@ export function GlbModel({ id, length = 16, tint, onReady }: { id: string; lengt
     return wrap;
   }, [gltf, id, length, tint]);
   const mixer = useMemo(() => {
+    if (id === "gd55") {
+      const source = gltf.animations[0];
+      if (!source) return null;
+      const m = new THREE.AnimationMixer(obj);
+      const gearTracks = source.tracks.filter(t => /Gear|Wheel/i.test(t.name));
+      const doorTracks = source.tracks.filter(t => /MissileDoor/i.test(t.name));
+      const gear = gearTracks.length ? m.clipAction(new THREE.AnimationClip("gear", source.duration, gearTracks)) : null;
+      const doors = doorTracks.length ? m.clipAction(new THREE.AnimationClip("bays", source.duration, doorTracks)) : null;
+      gear?.play(); doors?.play();
+      if (gear) gear.paused = true;
+      if (doors) doors.paused = true;
+      return { mixer: m, gear, doors };
+    }
     if (id !== "megalodon") return null;
     const clip = gltf.animations.find((a) => a.name === "swimming");
     if (!clip) return null;
     const m = new THREE.AnimationMixer(obj);
     m.clipAction(clip).play();
-    return m;
+    return { mixer: m, gear: null, doors: null };
   }, [gltf, id, obj]);
   useEffect(() => { onReady?.(); }, [onReady]);
-  useEffect(() => () => { mixer?.stopAllAction(); mixer?.uncacheRoot(obj); }, [mixer, obj]);
-  useFrame((_, dt) => { mixer?.update(Math.min(dt, 0.05)); });
+  useEffect(() => () => { mixer?.mixer.stopAllAction(); mixer?.mixer.uncacheRoot(obj); }, [mixer, obj]);
+  useFrame((_, dt) => {
+    if (!mixer || (world && state.paused)) return;
+    if (mixer.gear) mixer.gear.time = world ? Math.max(0.042, Math.min(8.333, (world.t - 2) * 2)) : 0.042;
+    if (mixer.doors) {
+      const elapsed = world ? world.t - world.missileFiredAt : 100;
+      mixer.doors.time = elapsed < 2.5 ? 16.25 + Math.max(0, elapsed) : 16.25;
+    }
+    mixer.mixer.update(Math.min(dt, 0.05));
+  });
   return <primitive object={obj} />;
 }
+
 
 const hullMat = new THREE.MeshStandardMaterial({ color: "#5d6670", roughness: 0.6, metalness: 0.4 });
 const deckMat = new THREE.MeshStandardMaterial({ color: "#3a3f45", roughness: 0.9 });

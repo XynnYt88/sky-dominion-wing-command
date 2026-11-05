@@ -1,4 +1,5 @@
 # Game update
+- [ ] Complete combined update: animated GD55 jet, PSM Kulbit/Spin, nose-following HUD, expanded Mission 22 islands, uploaded city and palm models; verify.
 - [x] Complete Mission 21: open sea, visible rigged Megalodons, three sharks, rival attack, sinking/missile/return cinematic, and regression verification.
 - [ ] Add COBRA maneuver and held AIR BRAKE controls, vapor and overload warning; verify rules and touch release.
 - [ ] Add Mission 22: military runway, 5–10 minute island transit, bomber escort, allied duo missile cinematic, ten bases/SAMs, bombing and return; verify mission flow.

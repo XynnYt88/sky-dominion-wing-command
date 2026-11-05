@@ -1,5 +1,6 @@
 // Shared mutable input written by touch controls and keyboard, read by the sim.
 export const input = {
+  psm: false, // edge; cycles Kulbit / flat spin
   cobra: false, // edge
   brake: false, // held
   pitch: 0, // + = pull up
@@ -23,6 +24,7 @@ export function bindKeyboard(onPause: () => void) {
     keys.add(e.code);
     if (e.code === "KeyF" || e.code === "Enter") input.missile = true;
     if (e.code === "KeyV") input.cobra = true;
+    if (e.code === "KeyN") input.psm = true;
     if (e.code === "KeyQ") input.weapon = true;
     if (e.code === "KeyE") input.flare = true;
     if (e.code === "KeyC") input.cam = true;
@@ -34,7 +36,7 @@ export function bindKeyboard(onPause: () => void) {
   const up = (e: KeyboardEvent) => keys.delete(e.code);
   const reset = () => {
     keys.clear();
-    Object.assign(input, { pitch: 0, roll: 0, yaw: 0, gun: false, joyActive: false, cobra: false, brake: false });
+    Object.assign(input, { pitch: 0, roll: 0, yaw: 0, gun: false, joyActive: false, cobra: false, psm: false, brake: false });
     touchGun = false; touchBrake = false;
   };
   window.addEventListener("keydown", down);

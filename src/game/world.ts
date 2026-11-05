@@ -5,7 +5,8 @@ import { explosion, fx } from "./particles";
 import { sfx } from "./audio";
 import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
-import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
+import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
+import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark";
@@ -100,6 +101,12 @@ export class World {
   rollRate = 0;
   pitchRate = 0;
   cobraTime = -1;
+  psmTime = -1;
+  psmCooldown = 0;
+  psmMode: PsmMode = "kulbit";
+  nextPsmMode: PsmMode = "kulbit";
+  missileFiredAt = -100;
+  hudProjection = { x: 50, y: 45, visible: false, flightX: 50, flightY: 45, flightVisible: false, targetX: 50, targetY: 50, targetVisible: false };
   cobraCooldown = 0;
   cobraStartSpeed = 0;
   cobraAttitude = new THREE.Quaternion();
@@ -194,7 +201,7 @@ export class World {
       this.player.pos.y = safeFlightAltitude(this.height, 0, START_Z);
       this.player.speed = 120;
     }
-    Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, brake: false, missile: false, weapon: false, flare: false });
+    Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
 
     // wingmen
     const offs = [new THREE.Vector3(-30, 0, -25), new THREE.Vector3(30, 0, -25), new THREE.Vector3(0, 8, -50)];
@@ -469,16 +476,26 @@ export class World {
     this.throttle += (thr - this.throttle) * (1 - Math.exp(-3 * dt));
     this.ab = this.throttle > 0.85;
     this.cobraCooldown = Math.max(0, this.cobraCooldown - dt);
-    const wasCobra = this.cobraTime >= 0;
+    this.psmCooldown = Math.max(0, this.psmCooldown - dt);
+    const wasCobra = this.cobraTime >= 0 || this.psmTime >= 0;
+    if (input.psm) {
+      input.psm = false;
+      if (this.status === "play" && !wasCobra && this.psmCooldown <= 0 && p.speed >= PSM.minimumSpeed && p.pos.y - Math.max(0, this.height(p.pos.x, p.pos.z)) >= PSM.clearance) {
+        this.psmMode = this.nextPsmMode; this.nextPsmMode = nextPsm(this.psmMode);
+        this.psmTime = 0; this.psmCooldown = PSM.cooldown;
+        this.cobraAttitude.copy(p.q); this.cobraVelocity.copy(p.dir); this.cobraStartSpeed = p.speed;
+        this.rollRate = 0; this.pitchRate = 0; this.msg(this.psmMode === "kulbit" ? "PSM · KULBIT" : "PSM · FLAT SPIN", "hud");
+      } else this.msg("PSM NOT READY", "warn");
+    }
     if (input.cobra) {
       input.cobra = false;
-      if (this.status === "play" && !wasCobra && this.cobraCooldown <= 0 && p.speed >= MANEUVER.minimumSpeed && p.pos.y - Math.max(0, this.height(p.pos.x, p.pos.z)) >= MANEUVER.clearance) {
+      if (this.status === "play" && !wasCobra && this.psmTime < 0 && this.cobraCooldown <= 0 && p.speed >= MANEUVER.minimumSpeed && p.pos.y - Math.max(0, this.height(p.pos.x, p.pos.z)) >= MANEUVER.clearance) {
         this.cobraTime = 0; this.cobraCooldown = MANEUVER.cooldown;
         this.cobraAttitude.copy(p.q); this.cobraVelocity.copy(p.dir); this.cobraStartSpeed = p.speed;
         this.rollRate = 0; this.pitchRate = 0;
       } else this.msg("COBRA NOT READY", "warn");
     }
-    const maneuvering = this.cobraTime >= 0;
+    const maneuvering = this.cobraTime >= 0 || this.psmTime >= 0;
     if (maneuvering) { rollIn = 0; pitchIn = 0; }
     const sens = this.lo.sensitivity;
     const turnStat = 0.7 + ac.turn * 0.5;
@@ -515,7 +532,16 @@ export class World {
     if (!intro || !this.takeoff) p.speed = Math.max(this.takeoff && intro ? 0 : 38, p.speed);
     if (intro && this.takeoff) p.speed = Math.min(p.speed + 32 * dt, 160);
     if (input.brake && this.status === "play" && !maneuvering) { p.speed = brakedSpeed(p.speed, dt); this.ab = false; }
-    if (maneuvering) {
+    if (this.psmTime >= 0) {
+      this.psmTime = Math.min(PSM.duration, this.psmTime + dt);
+      const pose = psmPose(this.psmMode, this.psmTime);
+      p.q.copy(this.cobraAttitude).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw)).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -pose.pitch));
+      p.dir.set(0, 0, 1).applyQuaternion(p.q);
+      p.speed = Math.max(38, this.cobraStartSpeed * (1 - (1 - PSM.speedRetention) * Math.min(1, this.psmTime / 1.3)));
+      p.pos.addScaledVector(this.cobraVelocity, p.speed * dt).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(this.cobraAttitude), pose.drift * dt);
+      this.g = this.psmTime < 2.5 ? 9 : 3; this.ab = false;
+      if (this.psmTime >= PSM.duration) { this.psmTime = -1; p.q.copy(this.cobraAttitude); p.dir.copy(this.cobraVelocity); }
+    } else if (this.cobraTime >= 0) {
       this.cobraTime = Math.min(MANEUVER.duration, this.cobraTime + dt);
       p.q.copy(this.cobraAttitude).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -cobraAngle(this.cobraTime)));
       p.dir.set(0, 0, 1).applyQuaternion(p.q);
@@ -534,7 +560,7 @@ export class World {
       p.q.multiply(tmpQ);
     }
     // boundary
-    const lim = WORLD / 2 - 400;
+    const lim = (this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
     if (Math.abs(p.pos.x) > lim || Math.abs(p.pos.z) > lim) {
       if (Math.floor(this.t * 2) % 4 === 0) this.msg("RETURN TO MISSION AREA", "warn");
       const toC = tv.set(-p.pos.x, 0, -p.pos.z).normalize();
@@ -662,6 +688,7 @@ export class World {
     if (this.weapon === 0) this.stdMsl -= n;
     else this.spcMsl -= n;
     this.shotsFired += n;
+    this.missileFiredAt = this.t;
     this.mslCd = wd.multi > 1 ? 1.2 : 0.45;
     sfx.missile();
     this.msg("FOX TWO", "hud");
@@ -1131,7 +1158,7 @@ export class World {
     if (!this.escort?.alive) { this.fail("Hammer flight destroyed"); return; }
     if (this.timeLeft <= 0) { this.fail("Strike window expired"); return; }
     const waypoint = STRIKE_ROUTE[this.routeIndex];
-    if (waypoint && Math.hypot(this.escort.pos.x - waypoint.x, this.escort.pos.z - waypoint.z) < 160) this.routeIndex++;
+    if (waypoint && Math.hypot(this.escort.pos.x - waypoint.x, this.escort.pos.z - waypoint.z) < DEEP_STRIKE.waypointRadius) this.routeIndex++;
     if (elapsed >= DEEP_STRIKE.duoAt && this.duoStart === null) {
       this.duoStart = this.t; this.duoOrigin.copy(this.player.pos); this.duoAttitude.copy(this.player.q);
       for (let i = 0; i < 2; i++) {
@@ -1139,6 +1166,7 @@ export class World {
         target.pos.y = this.player.pos.y; target.dir.copy(this.player.dir); target.speed = 90; this.orient(target); this.duoTargets.push(target);
       }
       this.cobraTime = -1;
+      this.psmTime = -1;
       return;
     }
     if (elapsed >= this.nextStrikeWave && elapsed < 470 && this.enemiesAlive().filter(e => e.kind === "air").length < 6) {
@@ -1152,7 +1180,7 @@ export class World {
     }
     if (this.bombingAt !== null && this.t - this.bombingAt < 12 && Math.floor((this.t - this.bombingAt) * 2) > Math.floor((this.t - this.bombingAt - dt) * 2)) {
       const i = Math.floor((this.t - this.bombingAt) * 2);
-      explosion(1800 + (i % 5) * 120, 18, 2150 + Math.floor(i / 5) * 100, 2);
+      explosion(STRIKE_PORT.x - 300 + (i % 5) * 120, STRIKE_PORT.y + 6, STRIKE_PORT.z - 250 + Math.floor(i / 5) * 100, 2);
       sfx.explosion(1800);
     }
     if (this.bombingAt !== null && this.t - this.bombingAt >= 12 && this.returnFlightAt === null) {

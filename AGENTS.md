@@ -18,3 +18,6 @@
 - Mission 21 encounter constants and chapter/ending decisions live in browser-safe apex-rules.ts; its world uses a submerged seabed without altering terrain in other missions and waits for shark asset readiness before advancing.
 
 - Keep Cobra/brake constants in flight-rules.ts and Mission 22 route/terrain/timing in deep-strike-rules.ts; World owns simulation and Scene only follows cinematic state, so mission timing is testable without rendering.
+- PSM Kulbit/spin pose and limits live in psm-rules.ts; one edge-triggered input alternates modes after accepted maneuvers, keeping touch and keyboard behavior identical.
+- HUD boresight/flight-path projection runs after the camera and updates DOM refs without React frame updates; marker math follows the flight quaternion rather than model transforms.
+- Uploaded environment models use shared instanced geometry and materials, normalized once with ground-level origins; animated jet clips are separated into gear and weapon tracks on per-instance mixers.

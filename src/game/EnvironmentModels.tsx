@@ -1,0 +1,51 @@
+import { useGLTF } from "@react-three/drei";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { MODEL_URLS } from "./data";
+
+export type PropPlacement = { x: number; y: number; z: number; scale?: number; yaw?: number };
+
+function Batch({ geometry, material, placements }: { geometry: THREE.BufferGeometry; material: THREE.Material; placements: PropPlacement[] }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const transform = new THREE.Object3D();
+    placements.forEach((p, i) => {
+      transform.position.set(p.x, p.y, p.z); transform.rotation.set(0, p.yaw ?? 0, 0); transform.scale.setScalar(p.scale ?? 1); transform.updateMatrix();
+      mesh.setMatrixAt(i, transform.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere();
+  }, [placements]);
+  return <instancedMesh ref={ref} args={[geometry, material, placements.length]} receiveShadow dispose={null} />;
+}
+
+/** Bake source-root corrections once and instance material batches instead of cloning every tree. */
+export function EnvironmentModels({ id, size, placements }: { id: "palm" | "city"; size: number; placements: PropPlacement[] }) {
+  const gltf = useGLTF(MODEL_URLS[id] ?? "", false);
+  const batches = useMemo(() => {
+    gltf.scene.updateMatrixWorld(true);
+    const root = id === "palm" ? gltf.scene.getObjectByName("Tree_0") ?? gltf.scene : gltf.scene;
+    const box = new THREE.Box3().setFromObject(root, true);
+    const dimensions = box.getSize(new THREE.Vector3());
+    const scale = size / Math.max(0.001, id === "palm" ? dimensions.y : Math.max(dimensions.x, dimensions.z));
+    const center = box.getCenter(new THREE.Vector3());
+    const normalize = new THREE.Matrix4().makeScale(scale, scale, scale).multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
+    const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || Array.isArray(node.material)) return;
+      const geometry = node.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(normalize, node.matrixWorld));
+      const group = groups.get(node.material) ?? []; group.push(geometry); groups.set(node.material, group);
+    });
+    return [...groups].flatMap(([material, geometries]) => {
+      const merged = mergeGeometries(geometries, false);
+      if (!merged) return geometries.map(geometry => ({ geometry, material }));
+      geometries.forEach(g => g.dispose());
+      return [{ geometry: merged, material }];
+    });
+  }, [gltf, id, size]);
+  useLayoutEffect(() => () => { batches.forEach(b => b.geometry.dispose()); }, [batches]);
+  if (!placements.length) return null;
+  return <group name={`environment-${id}`}>{batches.map((b, i) => <Batch key={i} {...b} placements={placements} />)}</group>;
+}
