@@ -54,7 +54,7 @@ function Lights({ world, shadows }: { world: World; shadows: boolean }) {
   });
   return (
     <>
-      {!a.overcast && !a.night && <Sky distance={9000} sunPosition={a.sunDir.clone().multiplyScalar(100).toArray()} turbidity={a.overcast ? 12 : 6} rayleigh={world.mission.time === "day" ? 1.2 : 3} mieCoefficient={0.006} mieDirectionalG={0.85} />}
+      {!a.overcast && !a.night && <Sky distance={45000} sunPosition={a.sunDir.clone().multiplyScalar(100).toArray()} turbidity={a.overcast ? 12 : 6} rayleigh={world.mission.time === "day" ? 1.2 : 3} mieCoefficient={0.006} mieDirectionalG={0.85} />}
       {a.night && <Stars radius={5000} depth={500} count={3000} factor={60} fade />}
       <hemisphereLight ref={hemi} args={[a.night ? "#5a6c90" : "#dfeaff", a.night ? "#1a1a20" : "#5a5040", 0.9]} />
       <directionalLight ref={sun} color={a.sunColor} intensity={a.sunI} castShadow={shadows} shadow-mapSize={[1024, 1024]} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} shadow-camera-far={2000} />
@@ -227,8 +227,16 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   }, [data, a, b]);
   return (
     <>
-      {map.veg === "palm" && <Suspense fallback={null}><EnvironmentModels id="palm" size={50} placements={data.trees.slice(0, 60).map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))} /></Suspense>}
-      {map.veg !== "palm" && trunkH > 1 && (
+      {map.veg === "palm" && (
+  <Suspense fallback={null}>
+    <EnvironmentModels
+      id="palm"
+      size={150}
+      placements={data.trees.filter((_, i) => i % 6 === 0).map(t => ({ x: t[0], y: t[1], z: t[2], scale: t[3], yaw: t[4] * Math.PI * 2 }))}
+    />
+  </Suspense>
+)}
+        {map.veg !== "palm" && trunkH > 1 && (
         <instancedMesh ref={trunks} args={[trunkGeo, undefined, data.trees.length]} castShadow frustumCulled={false}>
           <meshStandardMaterial color="#5a4330" roughness={1} />
         </instancedMesh>
