@@ -354,9 +354,9 @@ export const ACHIEVEMENTS = [
 
 export const QUALITY = {
   low: { dpr: 0.75, shadows: false, seg: 90, trees: 500, clouds: 14, particles: 600, rain: 600, aa: false },
-  medium: { dpr: 1, shadows: false, seg: 140, trees: 1400, clouds: 26, particles: 1200, rain: 1200, aa: false },
-  high: { dpr: 1.4, shadows: true, seg: 200, trees: 2800, clouds: 40, particles: 2000, rain: 2000, aa: true },
-  ultra: { dpr: 2, shadows: true, seg: 256, trees: 4500, clouds: 60, particles: 3000, rain: 3000, aa: true },
+  medium: { dpr: 1, shadows: false, seg: 140, trees: 600, clouds: 20, particles: 1200, rain: 1300, aa: false },
+  high: { dpr: 1.4, shadows: true, seg: 200, trees: 700, clouds: 40, particles: 2000, rain: 2000, aa: true },
+  ultra: { dpr: 2, shadows: true, seg: 256, trees: 800, clouds: 60, particles: 3000, rain: 3000, aa: true },
 };
 export type Quality = keyof typeof QUALITY;
 
