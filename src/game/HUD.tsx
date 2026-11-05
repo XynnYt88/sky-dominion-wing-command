@@ -6,6 +6,7 @@ import { MANEUVER } from "./flight-rules";
 import { sfx } from "./audio";
 import { state, update } from "./store";
 import type { World } from "./world";
+import { PSM } from "./psm-rules";
 
 function useTick(ms: number) {
   const [, set] = useState(0);
@@ -133,6 +134,20 @@ function Btn({ label, onDown, onUp, className = "", disabled = false, title }: {
 }
 
 export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
+  const aim = useRef<HTMLDivElement>(null);
+  const flightPath = useRef<HTMLDivElement>(null);
+  const targetMarker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let id = 0;
+    const tick = () => {
+      const p = world.hudProjection;
+      for (const [element, x, y, visible] of [[aim.current, p.x, p.y, p.visible], [flightPath.current, p.flightX, p.flightY, p.flightVisible], [targetMarker.current, p.targetX, p.targetY, p.targetVisible]] as const) {
+        if (element) { element.style.left = `${x}%`; element.style.top = `${y}%`; element.style.visibility = visible ? "visible" : "hidden"; }
+      }
+      id = requestAnimationFrame(tick);
+    };
+    tick(); return () => cancelAnimationFrame(id);
+  }, [world]);
   useTick(100);
   const p = world.player;
   const heading = ((Math.atan2(-p.dir.x, p.dir.z) * 180) / Math.PI + 360) % 360;
@@ -177,10 +192,14 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
       {!cinematic && !ending && (
         <>
           <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
-          <div className="hud-speed"><small>SPD</small>{spd}<small>km/h</small></div>
-          <div className="hud-alt"><small>ALT</small>{alt}<small>ft</small></div>
-          <div className="crosshair" />
+           <div className="hud-speed"><small>SPEED</small><b>{spd}</b></div>
+           <div className="hud-alt"><small>ALT</small><b>{alt}</b></div>
+           <div ref={aim} className="crosshair boresight" data-testid="boresight"><span /></div>
+           <div ref={flightPath} className="flight-path" />
+           <div ref={targetMarker} className={`target-data ${world.locked.length ? "locked" : ""}`}><span>{world.locked.length ? "LOCK" : "TGT"}</span><b>{tgt?.name}</b><small>{dist} ft</small></div>
           <div className="hud-left">
+             <div>TIME {world.mission.timeLimit ? `${mm}:${String(ss).padStart(2, "0")}` : `${Math.floor(world.t / 60)}:${String(Math.floor(world.t % 60)).padStart(2, "0")}`}</div>
+             <div>SCORE {world.kills * 100}</div>
             <div className="hud-obj">{world.objectiveText}</div>
             {world.mission.timeLimit ? <div className="hud-timer">{mm}:{String(ss).padStart(2, "0")}</div> : null}
             <div className="hud-small">G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}</div>
@@ -191,6 +210,8 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
             <div className="hud-small">GUN {world.gunAmmo}</div>
             <div className="hud-small"><b className={world.weapon === 1 ? "hl" : ""}>{wd.name}</b> ×{ammo}</div>
             <div className="hud-small">FLR ×{world.flares}</div>
+             <div className="hud-small">DMG {Math.round((1 - hpPct) * 100)}%</div>
+             <svg className="loadout-jet" viewBox="0 0 120 100" fill="none" stroke="currentColor" aria-hidden="true"><path d="M60 3 65 30 94 63 94 70 65 61 65 80 75 89 75 94 60 90 45 94 45 89 55 80 55 61 26 70 26 63 55 30Z M60 3V90 M55 38H65 M55 60H65 M55 78H65" /><path d="M18 45V80M14 52H22M14 73H22 M102 45V80M98 52H106M98 73H106" /></svg>
           </div>
           {tgt && (
             <div className={`hud-lock ${world.locked.length ? "on" : ""}`}>
@@ -209,15 +230,16 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
       )}
 
       {state.settings.subtitles && world.sub && (
-        <div className="subtitle"><b>{world.sub.who}</b> {world.sub.text}</div>
+         <div className="subtitle"><b>{world.sub.who}</b><span> &lt;&lt; {world.sub.text} &gt;&gt;</span></div>
       )}
 
-      <button className="pause-btn" onClick={onPause} aria-label="Pause">II</button>
+       <Button variant="ghost" className="pause-btn" onClick={onPause} aria-label="Pause">II</Button>
 
       {!cinematic && !ending && (
         <div className="controls">
           <Joystick />
           <div className="maneuver-cluster">
+             <Btn label={world.psmCooldown > 0 ? `${Math.ceil(world.psmCooldown)}s` : "PSM"} title={`PSM ${world.nextPsmMode === "kulbit" ? "Kulbit" : "Flat spin"}`} disabled={world.psmTime >= 0 || world.cobraTime >= 0 || world.psmCooldown > 0 || p.speed < PSM.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < PSM.clearance} onDown={() => { input.psm = true; }} className="maneuver" />
             <Btn label={world.cobraCooldown > 0 ? `${Math.ceil(world.cobraCooldown)}s` : "COBRA"} title="Cobra maneuver" disabled={world.cobraCooldown > 0 || p.speed < MANEUVER.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < MANEUVER.clearance} onDown={() => { input.cobra = true; }} className="maneuver" />
             <Btn label="BRAKE" title="Air brake" onDown={() => setTouchBrake(true)} onUp={() => setTouchBrake(false)} className={`maneuver ${input.brake ? "engaged" : ""}`} />
           </div>

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
 import { normalizedModel } from "./model-rules";
 import type { World } from "./world";
+import { state } from "./store";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
 export function GlbModel({ id, length = 16, tint, onReady, world }: { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World }) {
@@ -55,7 +56,7 @@ export function GlbModel({ id, length = 16, tint, onReady, world }: { id: string
   useEffect(() => { onReady?.(); }, [onReady]);
   useEffect(() => () => { mixer?.mixer.stopAllAction(); mixer?.mixer.uncacheRoot(obj); }, [mixer, obj]);
   useFrame((_, dt) => {
-    if (!mixer || (world && statePaused(world))) return;
+    if (!mixer || (world && state.paused)) return;
     if (mixer.gear) mixer.gear.time = world ? Math.max(0.042, Math.min(8.333, (world.t - 2) * 2)) : 0.042;
     if (mixer.doors) {
       const elapsed = world ? world.t - world.missileFiredAt : 100;
@@ -66,7 +67,6 @@ export function GlbModel({ id, length = 16, tint, onReady, world }: { id: string
   return <primitive object={obj} />;
 }
 
-function statePaused(_world: World) { return false; }
 
 const hullMat = new THREE.MeshStandardMaterial({ color: "#5d6670", roughness: 0.6, metalness: 0.4 });
 const deckMat = new THREE.MeshStandardMaterial({ color: "#3a3f45", roughness: 0.9 });

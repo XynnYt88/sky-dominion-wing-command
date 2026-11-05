@@ -40,7 +40,7 @@ function GameView() {
       unbind();
       sfx.stopLoops();
       if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
-      Object.assign(input, { pitch: 0, roll: 0, gun: false, cobra: false, brake: false, missile: false, weapon: false, flare: false, cam: false, target: false, wing: false });
+      Object.assign(input, { pitch: 0, roll: 0, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false, cam: false, target: false, wing: false });
     };
   }, [world, g.save.selected]);
   useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
@@ -49,7 +49,7 @@ function GameView() {
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     const debug = {
-      get state() { return { mission: world.mission.id, status: world.status, time: world.t, hp: world.player.hp, position: world.player.pos.toArray(), direction: world.player.dir.toArray(), quaternion: world.player.q.toArray(), clearance: world.player.pos.y - Math.max(0, world.height(world.player.pos.x, world.player.pos.z)), roll: input.roll, speed: world.player.speed, cobraTime: world.cobraTime, brake: input.brake, routeIndex: world.routeIndex, duoActive: world.duoActive, bombers: world.bombers.map(b => ({ hp: b.hp, alive: b.alive })), basesLeft: world.strikeBases.filter(b => b.alive).length }; },
+      get state() { return { mission: world.mission.id, status: world.status, time: world.t, hp: world.player.hp, position: world.player.pos.toArray(), direction: world.player.dir.toArray(), quaternion: world.player.q.toArray(), clearance: world.player.pos.y - Math.max(0, world.height(world.player.pos.x, world.player.pos.z)), roll: input.roll, speed: world.player.speed, cobraTime: world.cobraTime, psmTime: world.psmTime, psmMode: world.psmMode, brake: input.brake, routeIndex: world.routeIndex, duoActive: world.duoActive, bombers: world.bombers.map(b => ({ hp: b.hp, alive: b.alive })), basesLeft: world.strikeBases.filter(b => b.alive).length }; },
       world,
       sim(seconds: number) { for (let t = 0; t < seconds; t += 1 / 60) world.step(1 / 60); },
     };
