@@ -497,7 +497,7 @@ export class World {
         input.throttle = 0.7;
       }
     }
-    if (this.status === "win" || this.status === "fail") { pitchIn = 0; rollIn = 0; thr = 0.6; p.pos.y = Math.max(p.pos.y, safeFlightAltitude(this.height, p.pos.x, p.pos.z, 1200)); }
+    if (this.status === "win" || this.status === "fail") { pitchIn = 0; rollIn = 0; thr = 0.6; }
     this.throttle += (thr - this.throttle) * (1 - Math.exp(-3 * dt));
     this.ab = this.throttle > 0.85;
     this.cobraCooldown = Math.max(0, this.cobraCooldown - dt);
