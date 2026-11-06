@@ -151,16 +151,18 @@ function Vegetation({ world, count }: { world: World; count: number }) {
     const r = rng(map.seed * 7);
     const out: PropPlacement[] = [];
     const range = world.mission.id === 23 ? BASTION.worldSize : WORLD;
-    for (let tries = 0; out.length < count && tries < count * 100; tries++) {
+        const maxTrees = world.mission.type === "strike" ? 90 : count;
+    for (let tries = 0; out.length < maxTrees && tries < maxTrees * 100; tries++) {
       const island = STRIKE_BASES[out.length % STRIKE_BASES.length];
-      const x = world.mission.type === "strike" && island ? island.x + (r() - 0.5) * 650 : (r() - 0.5) * range * 0.9;
-      const z = world.mission.type === "strike" && island ? island.z + (r() - 0.5) * 650 : (r() - 0.5) * range * 0.9;
+      const x = world.mission.type === "strike" && island ? island.x + (r() - 0.5) * 550 : (r() - 0.5) * range * 0.9;
+      const z = world.mission.type === "strike" && island ? island.z + (r() - 0.5) * 550 : (r() - 0.5) * range * 0.9;
       const y = world.height(x, z);
       if (y < 4 || (kind === "palm" && y > 180)) continue;
       if (map.id === "city" && Math.abs(x) < 1300 && Math.abs(z) < 1300) continue;
       if (map.id === "base" && Math.abs(x) < 180 && Math.abs(z - START_Z) < 1100) continue;
-      out.push({ x, y, z, scale: 0.9 + r() * 0.3, yaw: r() * Math.PI * 2 });
+      out.push({ x, y, z, scale: 1.1 + r() * 0.4, yaw: r() * Math.PI * 2 });
     }
+
     return out;
   }, [world, count, map, kind]);
   const mixed = map.veg === "mixed";
