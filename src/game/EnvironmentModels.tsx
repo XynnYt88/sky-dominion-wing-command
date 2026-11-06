@@ -80,9 +80,12 @@ export function EnvironmentModels({
       .multiply(new THREE.Matrix4().makeTranslation(-center.x, -box.min.y, -center.z));
 
     const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    root.traverse((node) => {
+        root.traverse((node) => {
       if (!(node instanceof THREE.Mesh) || Array.isArray(node.material)) return;
       const geometry = node.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(normalize, node.matrixWorld));
+      if (geometry.attributes.uv && !(geometry.attributes.uv.array instanceof Float32Array)) {
+        geometry.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.uv.array), 2));
+      }
       const group = groups.get(node.material) ?? [];
       group.push(geometry);
       groups.set(node.material, group);
