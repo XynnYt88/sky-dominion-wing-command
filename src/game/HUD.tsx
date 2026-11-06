@@ -6,6 +6,7 @@ import { MANEUVER } from "./flight-rules";
 import { sfx } from "./audio";
 import { state, update } from "./store";
 import type { World } from "./world";
+import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
 
 function useTick(ms: number) {
@@ -133,7 +134,24 @@ function Btn({ label, onDown, onUp, className = "", disabled = false, title }: {
   );
 }
 
-export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
+function LookControls({ world }: { world: World }) {
+  const [open, setOpen] = useState(false);
+  const hold = (x: number, y: number) => { input.looking = true; input.lookX = x; input.lookY = y; };
+  const release = () => { input.looking = false; input.lookX = 0; input.lookY = 0; };
+  return <div className="camera-tools">
+    <Button variant="ghost" title="Look around" aria-label="Look around" className={open ? "camera-tool active" : "camera-tool"} onClick={() => { setOpen(!open); release(); }}><Eye size={20} /></Button>
+    <Button variant="ghost" title="Cinematic camera" aria-label="Cinematic camera" className={`camera-tool ${world.cam === "cinematic" ? "active" : ""}`} onClick={() => { release(); world.lookYaw = 0; world.lookPitch = 0; world.cam = world.cam === "cinematic" ? "chase" : "cinematic"; }}><Camera size={20} /></Button>
+    {open && <div className="look-pad">
+      {[[0, 1, ChevronUp, "Look up"], [-1, 0, ChevronLeft, "Look left"], [1, 0, ChevronRight, "Look right"], [0, -1, ChevronDown, "Look down"]].map(([x, y, Icon, label], i) => {
+        const Symbol = Icon as typeof ChevronUp;
+        return <Button key={i} variant="ghost" className={`look-direction direction-${i}`} aria-label={String(label)} title={String(label)} onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); hold(Number(x), Number(y)); }} onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release}><Symbol size={18}/></Button>;
+      })}
+      <Button variant="ghost" className="look-reset" aria-label="Reset camera" title="Reset camera" onClick={() => { world.lookYaw = 0; world.lookPitch = 0; release(); }}><RotateCcw size={16}/></Button>
+    </div>}
+  </div>;
+}
+
+export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordingUrl, recordingError, onContinue }: { world: World; onPause: () => void; onRecord: () => void; onStopRecord: () => void; recording: boolean; recordingUrl: string | null; recordingError: string; onContinue: () => void }) {
   const aim = useRef<HTMLDivElement>(null);
   const flightPath = useRef<HTMLDivElement>(null);
   const targetMarker = useRef<HTMLDivElement>(null);
@@ -185,6 +203,12 @@ export function HUD({ world, onPause }: { world: World; onPause: () => void }) {
           <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
         </div>
       )}
+      {world.status === "win" && <div className="cinematic-actions">
+        <Button variant="ghost" className="cinematic-action" onClick={recording ? onStopRecord : onRecord}>{recording ? <Square size={16}/> : <Circle size={16}/>} {recording ? "STOP" : "RECORD"}</Button>
+        {recordingUrl && <a className="cinematic-action" href={recordingUrl} download={`talon-mission-${world.mission.id}.webm`}><Download size={16}/> SAVE VIDEO</a>}
+        <Button variant="ghost" className="cinematic-action" disabled={recording} onClick={onContinue}>CONTINUE →</Button>
+        {recordingError && <span role="alert">{recordingError}</span>}
+      </div>}
       {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
       {duo && <div className="intro-title"><div className="intro-kicker">TALON 1 · VIPER</div><div className="intro-name">DUO INTERCEPT</div></div>}
       {outro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}

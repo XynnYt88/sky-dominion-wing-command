@@ -4,6 +4,12 @@ import { chooseEnglishVoice } from "./voice-rules";
 
 class Sfx {
   ctx: AudioContext | null = null;
+  recordingAudio: MediaStreamAudioDestinationNode | null = null;
+  captureAudio() {
+    if (!this.ctx) return undefined;
+    if (!this.recordingAudio) { this.recordingAudio = this.ctx.createMediaStreamDestination(); this.master.connect(this.recordingAudio); }
+    return this.recordingAudio.stream;
+  }
   master!: GainNode;
   noise!: AudioBuffer;
   engOsc?: OscillatorNode;
@@ -148,7 +154,7 @@ class Sfx {
       const voice = chooseEnglishVoice(speechSynthesis.getVoices(), who);
       if (voice) { u.voice = voice; u.lang = voice.lang; }
       // Keep human-range delivery; exaggerated pitch makes radio sound robotic.
-      u.pitch = who === "GPWS" ? 0.88 : 0.96;
+      u.pitch = who === "GPWS" ? 0.88 : 0.92;
       u.rate = who === "BLAZE" ? 1.04 : who === "GEN. HAYES" ? 0.96 : 1;
       u.volume = state.settings.volume;
       if (speechSynthesis.pending) speechSynthesis.cancel();

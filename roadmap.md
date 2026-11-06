@@ -1,4 +1,7 @@
 # Game update
+- [ ] Fix palm/city visibility and integrate uploaded pine, oak, shrubs and daisies with mobile instance budgets.
+- [ ] Improve maneuver motion, look-around and cinematic camera, end-of-mission recording, male English voice and HUD.
+- [ ] Add Mission 23 long approach to a regular green mountain stronghold with many SAMs and fighters; verify.
 - [ ] Complete combined update: animated GD55 jet, PSM Kulbit/Spin, nose-following HUD, expanded Mission 22 islands, uploaded city and palm models; verify.
 - [x] Complete Mission 21: open sea, visible rigged Megalodons, three sharks, rival attack, sinking/missile/return cinematic, and regression verification.
 - [ ] Add COBRA maneuver and held AIR BRAKE controls, vapor and overload warning; verify rules and touch release.

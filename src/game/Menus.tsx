@@ -314,7 +314,7 @@ export function Achievements() {
           <span>KILLS <b>{s.stats.kills}</b></span>
           <span>SHIPS SUNK <b>{s.stats.ships}</b></span>
           <span>GUN KILLS <b>{s.stats.gunKills}</b></span>
-          <span>MISSIONS <b>{Object.keys(s.completed).length}/20</b></span>
+          <span>MISSIONS <b>{Object.keys(s.completed).length}/{MISSIONS.length}</b></span>
         </div>
         <div className="ach-grid">
           {ACHIEVEMENTS.map((a) => (

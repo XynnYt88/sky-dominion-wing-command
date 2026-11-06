@@ -1,5 +1,5 @@
 import { Canvas } from "@react-three/fiber";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
 import { GameScene } from "./Scene";
 import { HUD, PauseMenu } from "./HUD";
@@ -9,6 +9,7 @@ import { World } from "./world";
 import { bindKeyboard, input } from "./input";
 import { sfx } from "./audio";
 import { preloadModels } from "./Models";
+import { CinematicRecorder } from "./recording";
 import * as THREE from "three";
 
 function GameView() {
@@ -18,6 +19,15 @@ function GameView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [g.runKey],
   );
+  const recorder = useRef(new CinematicRecorder());
+  const [recording, setRecording] = useState(false);
+  const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState("");
+  const finish = () => {
+    applyResult({ missionId: world.mission.id, win: world.status === "win", kills: world.kills, time: world.endT, dmgTaken: world.dmgTaken, accuracy: world.shotsFired ? Math.min(1, world.shotsHit / world.shotsFired) : 0, ships: world.shipKills, gunKills: world.gunKills, boss: !!world.mission.boss });
+    go("debrief");
+  };
+  useEffect(() => () => recorder.current.dispose(), []);
   useEffect(() => {
     preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1"]);
     sfx.init();
@@ -26,7 +36,7 @@ function GameView() {
     let done = false;
     const id = setInterval(() => {
       world.lo.sensitivity = state.settings.sensitivity;
-      if (!done && (world.status === "win" || world.status === "fail") && world.t - world.endT > 6) {
+      if (!done && (world.status === "fail") && world.t - world.endT > 6) {
         done = true;
         applyResult({
           missionId: world.mission.id, win: world.status === "win", kills: world.kills, time: world.t, dmgTaken: world.dmgTaken,
@@ -67,11 +77,19 @@ function GameView() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 14000 }}>
+        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 45000 }}>
           <GameScene world={world} quality={g.settings.quality} paint={paint} />
         </Canvas>
       </div>
-      <HUD world={world} onPause={() => update((s) => (s.paused = true))} />
+      <HUD world={world} onPause={() => update((s) => (s.paused = true))} recording={recording} recordingUrl={recordingUrl} recordingError={recordingError} onContinue={finish} onStopRecord={() => recorder.current.stop()} onRecord={() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(".game-canvas canvas");
+        if (!canvas) return;
+        try {
+          setRecordingError(""); setRecordingUrl(null); world.cinematicHold = true;
+          recorder.current.start(canvas, url => { setRecordingUrl(url); setRecording(false); world.cinematicHold = false; }, sfx.captureAudio());
+          setRecording(true);
+        } catch (error) { setRecordingError(error instanceof Error ? error.message : "Recording failed."); setRecording(false); }
+      }} />
       {g.paused && (
         <PauseMenu
           onResume={() => { update((s) => (s.paused = false)); }}

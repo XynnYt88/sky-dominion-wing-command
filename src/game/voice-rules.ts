@@ -1,5 +1,5 @@
 export function chooseEnglishVoice<T extends { lang: string; name: string; localService: boolean }>(voices: T[], speaker: string): T | undefined {
-  const english = voices.filter((v) => /^en(?:[-_]|$)/i.test(v.lang));
+  const english = voices.filter((v) => /^en(?:[-_]|$)/i.test(v.lang) && !/female|zira|samantha|victoria|karen|susan|hazel|aria|jenny|sonia/i.test(v.name));
   const score = (v: T) => (/male|david|mark|daniel|james|george|guy|ryan|christopher|eric|andrew|brian|sean/i.test(v.name) && !/female/i.test(v.name) ? 30 : 0) + (/natural|enhanced|premium|neural/i.test(v.name) ? 8 : 0) + (/^en[-_]US$/i.test(v.lang) ? 4 : 0) + (v.localService ? 1 : 0);
   const sorted = [...english].sort((a, b) => score(b) - score(a));
   const best = sorted[0];

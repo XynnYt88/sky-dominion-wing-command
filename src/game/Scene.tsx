@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Suspense, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { MAPS, QUALITY, type Quality } from "./data";
-import { pollKeyboard } from "./input";
+import { pollKeyboard, input } from "./input";
 import { Carrier, GlbModel, SamSite, Tower, Transport, Warship } from "./Models";
 import { fbm, rng, START_Z, WORLD } from "./terrain";
 import { fx, type Pool } from "./particles";
@@ -11,6 +11,8 @@ import type { Ent, World } from "./world";
 import { state } from "./store";
 import { APEX } from "./apex-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
+import { BASTION, bastionHeight } from "./bastion-rules";
+import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 
 const tv = new THREE.Vector3();
@@ -69,10 +71,10 @@ function Lights({ world, shadows }: { world: World; shadows: boolean }) {
 
 // ------------------------------------------------------------------ terrain
 function Terrain({ world, seg }: { world: World; seg: number }) {
-  const map = MAPS[world.mission.map];
+  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const geo = useMemo(() => {
-    const worldSize = world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD;
-    const g = new THREE.PlaneGeometry(worldSize, worldSize, world.mission.type === "strike" ? Math.max(seg, 180) : seg, world.mission.type === "strike" ? Math.max(seg, 180) : seg);
+    const worldSize = world.mission.id === 23 ? BASTION.worldSize : world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD;
+    const g = new THREE.PlaneGeometry(worldSize, worldSize, seg, seg);
     g.rotateX(-Math.PI / 2);
     const pos = g.getAttribute("position");
     for (let i = 0; i < pos.count; i++) pos.setY(i, world.height(pos.getX(i), pos.getZ(i)));
@@ -103,7 +105,7 @@ function Terrain({ world, seg }: { world: World; seg: number }) {
 }
 
 function Water({ world }: { world: World }) {
-  const map = MAPS[world.mission.map];
+  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const w = world.mission.weather;
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAmp: { value: w === "storm" ? 2.4 : w === "heavyrain" ? 1.8 : 1 } }), [w]);
   const mat = useMemo(() => {
@@ -136,7 +138,7 @@ function Water({ world }: { world: World }) {
   });
   return (
     <mesh ref={ref} rotation-x={-Math.PI / 2} material={mat} receiveShadow>
-      <planeGeometry args={[WORLD * 1.8, WORLD * 1.8, 160, 160]} />
+      <planeGeometry args={[30000, 30000, 60, 60]} />
     </mesh>
   );
 }
@@ -144,165 +146,34 @@ function Water({ world }: { world: World }) {
 // ------------------------------------------------------------------ props: trees, rocks, city, base
 function Vegetation({ world, count }: { world: World; count: number }) {
   const map = MAPS[world.mission.map];
-  const data = useMemo(() => {
+  const kind = map.veg === "palm" ? "palm" : map.veg === "cactus" ? "shrubs" : map.veg === "broadleaf" ? "oak" : "pine";
+  const placements = useMemo(() => {
     const r = rng(map.seed * 7);
-    const n = Math.round(count * map.trees);
-    const trees: [number, number, number, number, number][] = [];
-    const rocks: [number, number, number, number][] = [];
-    let tries = 0;
-    while (trees.length < n && tries++ < n * 8) {
-      const strike = world.mission.type === "strike";
-      const island = STRIKE_BASES[trees.length % STRIKE_BASES.length];
-      const x = strike && island ? island.x + (r() - 0.5) * 640 : (r() - 0.5) * WORLD * 0.95;
-      const z = strike && island ? island.z + (r() - 0.5) * 580 : (r() - 0.5) * WORLD * 0.95;
-      const h = world.height(x, z);
-      if (h < 4 || h > Math.min(map.snowLine - 30, 760)) continue;
-      if (Math.abs(world.height(x + 10, z) - h) > 7 || Math.abs(world.height(x, z + 10) - h) > 7) continue;
-      if (map.id === "city" && Math.max(Math.abs(x), Math.abs(z)) < 1750) continue;
-      if (map.id === "base" && Math.abs(x) < 160 && Math.abs(z - START_Z - 200) < 1000) continue;
-      // clustering via noise
-      if (fbm(x / 500, z / 500, map.seed + 2, 3) < 0.45 && r() < 0.7) continue;
-      trees.push([x, h, z, 0.7 + r() * 0.8, r()]);
+    const out: PropPlacement[] = [];
+    const range = world.mission.id === 23 ? BASTION.worldSize : WORLD;
+    for (let tries = 0; out.length < count && tries < count * 100; tries++) {
+      const island = STRIKE_BASES[out.length % STRIKE_BASES.length];
+      const x = world.mission.type === "strike" && island ? island.x + (r() - 0.5) * 650 : (r() - 0.5) * range * 0.9;
+      const z = world.mission.type === "strike" && island ? island.z + (r() - 0.5) * 650 : (r() - 0.5) * range * 0.9;
+      const y = world.height(x, z);
+      if (y < 4 || (kind === "palm" && y > 180)) continue;
+      if (map.id === "city" && Math.abs(x) < 1300 && Math.abs(z) < 1300) continue;
+      if (map.id === "base" && Math.abs(x) < 180 && Math.abs(z - START_Z) < 1100) continue;
+      out.push({ x, y, z, scale: 0.9 + r() * 0.3, yaw: r() * Math.PI * 2 });
     }
-    const nr = Math.round(count * 0.15 * map.rocks);
-    for (let i = 0; i < nr * 4 && rocks.length < nr; i++) {
-      const x = (r() - 0.5) * WORLD * 0.95, z = (r() - 0.5) * WORLD * 0.95;
-      const h = world.height(x, z);
-      if (h < 1) continue;
-      rocks.push([x, h, z, 4 + r() * 18]);
-    }
-    return { trees, rocks };
-  }, [world, count, map]);
-
-  const { trunkGeo, crownGeo, crownGeo2, crownColor, crownColor2, trunkH } = useMemo(() => {
-    const v = map.veg;
-    const trunkH = v === "palm" ? 16 : v === "cactus" ? 0.1 : 6;
-    const trunk = new THREE.CylinderGeometry(v === "palm" ? 0.5 : 0.8, v === "palm" ? 0.8 : 1.1, trunkH, 5);
-    trunk.translate(0, trunkH / 2, 0);
-    let crown: THREE.BufferGeometry, crown2: THREE.BufferGeometry;
-    if (v === "palm") {
-      crown = new THREE.ConeGeometry(7, 3, 7);
-      crown.translate(0, trunkH + 0.5, 0);
-      crown2 = crown.clone();
-    } else if (v === "cactus") {
-      crown = new THREE.CylinderGeometry(1, 1.2, 9, 6);
-      crown.translate(0, 4.5, 0);
-      crown2 = new THREE.DodecahedronGeometry(3, 0);
-      crown2.translate(0, 1.5, 0);
-    } else if (v === "broadleaf") {
-      crown = new THREE.IcosahedronGeometry(6, 0);
-      crown.translate(0, trunkH + 4, 0);
-      crown2 = new THREE.DodecahedronGeometry(5, 0);
-      crown2.translate(0, trunkH + 3, 0);
-    } else {
-      crown = new THREE.ConeGeometry(4.5, 16, 6);
-      crown.translate(0, trunkH + 7, 0);
-      crown2 = v === "mixed" ? new THREE.IcosahedronGeometry(5.5, 0).translate(0, trunkH + 4, 0) : new THREE.ConeGeometry(3.6, 12, 6).translate(0, trunkH + 5, 0);
-    }
-    const colors: Record<string, [string, string]> = { palm: ["#3f8a2f", "#5a9a35"], cactus: ["#4f7a3a", "#8a7a6a"], broadleaf: ["#2f5f22", "#3e7029"], pine: ["#24452a", "#2d5432"], snowpine: ["#dce6e8", "#3a5a44"], mixed: ["#2f4d2c", "#5a6d2c"] };
-    return { trunkGeo: trunk, crownGeo: crown, crownGeo2: crown2, crownColor: (colors[v] ?? ["#24452a", "#2d5432"])[0], crownColor2: (colors[v] ?? ["#24452a", "#2d5432"])[1], trunkH };
-  }, [map]);
-
-  const trunks = useRef<THREE.InstancedMesh>(null);
-  const crowns = useRef<THREE.InstancedMesh>(null);
-  const crowns2 = useRef<THREE.InstancedMesh>(null);
-  const rocksRef = useRef<THREE.InstancedMesh>(null);
-  const a = data.trees.filter((t) => t[4] < 0.6);
-  const b = data.trees.filter((t) => t[4] >= 0.6);
-  useMemo(() => {
-    queueMicrotask(() => {
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      data.trees.forEach((t, i) => {
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t[4] * 6.28);
-        m.compose(new THREE.Vector3(t[0], t[1] - 0.5, t[2]), q, s.setScalar(t[3]));
-        trunks.current?.setMatrixAt(i, m);
-      });
-      a.forEach((t, i) => { m.compose(new THREE.Vector3(t[0], t[1] - 0.5, t[2]), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t[4] * 9), s.setScalar(t[3])); crowns.current?.setMatrixAt(i, m); });
-      b.forEach((t, i) => { m.compose(new THREE.Vector3(t[0], t[1] - 0.5, t[2]), q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t[4] * 9), s.setScalar(t[3])); crowns2.current?.setMatrixAt(i, m); });
-      data.rocks.forEach((r, i) => { m.compose(new THREE.Vector3(r[0], r[1], r[2]), q.setFromEuler(new THREE.Euler(r[3], r[3] * 2, 0)), s.set(r[3], r[3] * 0.6, r[3] * 1.2)); rocksRef.current?.setMatrixAt(i, m); });
-      [trunks, crowns, crowns2, rocksRef].forEach((r) => { if (r.current) { r.current.instanceMatrix.needsUpdate = true; r.current.computeBoundingSphere(); } });
-    });
-  }, [data, a, b]);
-  return (
-    <>
-      {map.veg === "palm" && (
-  <Suspense fallback={null}>
-    <EnvironmentModels
-      id="palm"
-      size={1000}
-      placements={data.trees.filter((_, i) => i % 6 === 0).map(t => ({ x: t[0], y: t[1500], z: t[2], scale: t[20], yaw: t[4] * Math.PI * 2 }))}
-    />
-  </Suspense>
-)}
-        {map.veg !== "palm" && trunkH > 1 && (
-        <instancedMesh ref={trunks} args={[trunkGeo, undefined, data.trees.length]} castShadow frustumCulled={false}>
-          <meshStandardMaterial color="#5a4330" roughness={1} />
-        </instancedMesh>
-      )}
-      {map.veg !== "palm" && <><instancedMesh ref={crowns} args={[crownGeo, undefined, Math.max(1, a.length)]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color={crownColor} roughness={0.9} flatShading />
-      </instancedMesh>
-      <instancedMesh ref={crowns2} args={[crownGeo2, undefined, Math.max(1, b.length)]} castShadow frustumCulled={false}>
-        <meshStandardMaterial color={crownColor2} roughness={0.9} flatShading />
-      </instancedMesh></>}
-      <instancedMesh ref={rocksRef} args={[undefined, undefined, Math.max(1, data.rocks.length)]} castShadow frustumCulled={false}>
-        <dodecahedronGeometry args={[1, 0]} />
-        <meshStandardMaterial color={map.high} roughness={1} flatShading />
-      </instancedMesh>
-    </>
-  );
-}
-
-function windowTexture(night: boolean) {
-  const c = document.createElement("canvas");
-  c.width = 64; c.height = 128;
-  const g = c.getContext("2d")!;
-  g.fillStyle = night ? "#0a0d14" : "#6e7680";
-  g.fillRect(0, 0, 64, 128);
-  for (let y = 4; y < 128; y += 10) for (let x = 4; x < 64; x += 10) {
-    g.fillStyle = night ? (Math.random() < 0.55 ? "#ffd38a" : "#1a2030") : Math.random() < 0.5 ? "#9fb6c8" : "#4e5864";
-    g.fillRect(x, y, 6, 6);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+    return out;
+  }, [world, count, map, kind]);
+  const mixed = map.veg === "mixed";
+  return <>
+    <Suspense fallback={null}><EnvironmentModels id={kind} size={propHeight(kind)} placements={mixed ? placements.filter((_, i) => i % 2 === 0) : placements} /></Suspense>
+    {mixed && <Suspense fallback={null}><EnvironmentModels id="oak" size={65} placements={placements.filter((_, i) => i % 2 !== 0)} /></Suspense>}
+    {(kind === "oak" || world.mission.id === 23) && <Suspense fallback={null}><EnvironmentModels id="daisies" size={3} placements={placements.slice(0, 8)} /></Suspense>}
+  </>;
 }
 
 function City({ world }: { world: World }) {
-  const night = world.mission.time === "night";
-  const blds = useMemo(() => {
-    const r = rng(99);
-    const out: [number, number, number, number, number][] = [];
-    for (let x = -1600; x <= 1600; x += 80) for (let z = -1600; z <= 1600; z += 80) {
-      if (Math.abs(x) < 90 && Math.abs(z) < 90) continue;
-      if (Math.abs(x % 400) < 1 || Math.abs(z % 400) < 1) continue;
-      const d = Math.hypot(x, z) / 1700;
-      if (r() < 0.15) continue;
-      const h = (20 + r() * 60) * (1 + (1 - d) * 3 * r());
-      out.push([x + (r() - 0.5) * 20, world.height(x, z), z + (r() - 0.5) * 20, 30 + r() * 30, h]);
-    }
-    return out;
-  }, [world]);
-  const tex = useMemo(() => windowTexture(night), [night]);
-  const ref = useRef<THREE.InstancedMesh>(null);
-  useMemo(() => {
-    queueMicrotask(() => {
-      const m = new THREE.Matrix4();
-      blds.forEach((b, i) => {
-        m.compose(new THREE.Vector3(b[0], b[1] + b[4] / 2, b[2]), new THREE.Quaternion(), new THREE.Vector3(b[3], b[4], b[3]));
-        ref.current?.setMatrixAt(i, m);
-      });
-      if (ref.current) { ref.current.instanceMatrix.needsUpdate = true; ref.current.computeBoundingSphere(); }
-    });
-  }, [blds]);
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, blds.length]} castShadow receiveShadow frustumCulled={false}>
-      <boxGeometry />
-      <meshStandardMaterial map={tex} emissiveMap={night ? tex : null} emissive={night ? "#ffffff" : "#000000"} emissiveIntensity={night ? 1.2 : 0} roughness={0.6} metalness={0.3} />
-    </instancedMesh>
-  );
+  const placements = useMemo(() => [{ x: 0, y: world.height(0, 0), z: 0 }], [world]);
+  return <Suspense fallback={null}><EnvironmentModels id="city" size={2400} placements={placements} /></Suspense>;
 }
 
 function Base() {
@@ -383,7 +254,7 @@ function Clouds({ world, count }: { world: World; count: number }) {
     if (!ref.current) return;
     pts.forEach((p, i) => {
       m.compose(tv.set(p[0], p[1], p[2]), camera.quaternion, s.set(p[3], p[3] * 0.6, 1));
-      ref.current!.setMatrixAt(i, m);
+      ref.current?.setMatrixAt(i, m);
     });
     ref.current.instanceMatrix.needsUpdate = true;
   });
@@ -554,7 +425,7 @@ function ProxyJet({ color }: { color: string }) {
   );
 }
 
-const markerGeo = new THREE.RingGeometry(0.85, 1, 4, 1);
+const markerGeo = new THREE.RingGeometry(0.85, 1, 6, 1);
 markerGeo.rotateZ(Math.PI / 4);
 function EntityView({ e, world }: { e: Ent; world: World }) {
   const ref = useRef<THREE.Group>(null);
@@ -701,6 +572,8 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
+    world.lookYaw += input.lookX * dt * 1.8;
+    world.lookPitch = Math.max(-0.8, Math.min(0.8, world.lookPitch + input.lookY * dt * 1.4));
     if (world.duoActive && world.duoStart !== null) {
       const t = world.t - world.duoStart;
       desired.copy(p.pos).addScaledVector(fwd, t < 3 ? 18 : -45).addScaledVector(right, t < 3 ? 50 : 25).add(new THREE.Vector3(0, t < 3 ? 9 : 14, 0));
@@ -749,6 +622,11 @@ function CameraRig({ world }: { world: World }) {
     } else if ((world.psmTime >= 0 || world.cobraTime >= 0) && world.cam !== "cockpit") {
       desired.copy(p.pos).addScaledVector(world.cobraVelocity, -38).add(new THREE.Vector3(0, 10, 0));
       target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;
+    } else if (world.cam === "cinematic" || input.looking || Math.abs(world.lookYaw) > 0.01 || Math.abs(world.lookPitch) > 0.01) {
+      const angle = world.cam === "cinematic" ? world.t * 0.22 : world.lookYaw;
+      const distance = world.cam === "cinematic" ? 52 : 32;
+      desired.copy(p.pos).addScaledVector(fwd, -Math.cos(angle) * distance).addScaledVector(right, Math.sin(angle) * distance).addScaledVector(pu, 9 + Math.sin(world.lookPitch) * 25);
+      target = p.pos.clone().addScaledVector(fwd, 3); wantUp.set(0, 1, 0); fov = 55;
     } else if (world.cam === "cockpit") {
       cam.position.copy(p.pos).addScaledVector(fwd, 4).addScaledVector(pu, 1.3);
       cam.quaternion.copy(p.q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
@@ -808,15 +686,15 @@ function HudProjection({ world }: { world: World }) {
 
 function StrikeCity() {
   const placements: PropPlacement[] = useMemo(
-    () => [{ x: STRIKE_PORT.x, y: STRIKE_PORT.y, z: STRIKE_PORT.z, scale: 50 }],
+    () => [{ x: STRIKE_PORT.x, y: STRIKE_PORT.y, z: STRIKE_PORT.z }],
     []
   );
-  return <Suspense fallback={null}><EnvironmentModels id="city" size={4500} placements={placements} /></Suspense>;
+  return <Suspense fallback={null}><EnvironmentModels id="city" size={1100} placements={placements} /></Suspense>;
 }
 
 export function GameScene({ world, quality, paint }: { world: World; quality: Quality; paint: string }) {
   const q = QUALITY[quality];
-  const map = MAPS[world.mission.map];
+  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const atm = useMemo(() => atmosphere(world), [world]);
   useMemo(() => { fx.fire.clear(); fx.smoke.clear(); }, [world]);
   const readyRef = useRef(false);
@@ -832,10 +710,11 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Lights world={world} shadows={q.shadows} />
       <Terrain world={world} seg={q.seg} />
       <Water world={world} />
-      <Vegetation world={world} count={q.trees} />
+      <Vegetation world={world} count={PROP_BUDGET[quality]} />
       {map.id === "city" && <City world={world} />}
       {(map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.mission.type === "strike" && <StrikeCity />}
+      {world.mission.id === 23 && <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={[{ x: 0, y: bastionHeight(0, BASTION.targetZ), z: BASTION.targetZ }]} /></Suspense>}
       {map.id === "volcano" && <Volcano world={world} />}
       <Clouds world={world} count={q.clouds} />
       <Rain world={world} count={q.rain} />

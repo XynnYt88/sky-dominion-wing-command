@@ -9,6 +9,8 @@ import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, str
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
+import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
+
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark";
 export interface Ent {
   id: number;
@@ -140,7 +142,12 @@ export class World {
   flareActive = 0;
   warn = false;
   wingOrder: "attack" | "cover" = "attack";
-  cam: "chase" | "cockpit" | "far" = "chase";
+  cam: "chase" | "cockpit" | "far" | "cinematic" = "chase";
+  lookYaw = 0;
+  lookPitch = 0;
+  bastionArrived = false;
+  cinematicHold = false;
+  maneuverOrigin = new THREE.Vector3();
   // stats
   kills = 0;
   gunKills = 0;
@@ -167,11 +174,13 @@ export class World {
   totalTargets = 0;
 
   constructor(missionId: number, lo: Loadout) {
-    this.mission = MISSIONS.find((m) => m.id === missionId)!;
+    const mission = MISSIONS.find((m) => m.id === missionId);
+    if (!mission) throw new Error("Unknown mission");
+    this.mission = mission;
     const map = MAPS[this.mission.map];
-    this.height = this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed);
+    this.height = missionId === 23 ? bastionHeight : this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed);
     this.lo = lo;
-    this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft)!;
+    this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft) ?? AIRCRAFT[0];
     const up = lo.upgrades;
     const hp = 100 * (0.6 + this.ac.armor * 0.6) * (1 + up.armor * 0.15);
     this.gunAmmo = this.ac.gunAmmo;
@@ -202,6 +211,8 @@ export class World {
       this.player.speed = 120;
     }
     Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
+
+    if (missionId === 23) { this.player.pos.set(0, 650, BASTION.startZ); this.player.speed = 160; this.wingOrder = "cover"; }
 
     // wingmen
     const offs = [new THREE.Vector3(-30, 0, -25), new THREE.Vector3(30, 0, -25), new THREE.Vector3(0, 8, -50)];
@@ -259,6 +270,16 @@ export class World {
     const nAir = Math.round(m.air / m.waves) + (w === m.waves ? m.air % m.waves : 0);
     const models = ["su27", "j20", "su27", "jet"];
     const enemyModels = diff >= 4 ? ["su27", "j20", "su57"] : models;
+    if (m.id === 23) {
+      if (!this.bastionArrived) return;
+      for (let i = 0; i < BASTION.waveSize; i++) this.spawnFighter(enemyModels, diff, new THREE.Vector3((i - 2.5) * 320, 900, BASTION.targetZ + 1200));
+      if (w === 1) {
+        BASTION_SITES.forEach((at, i) => this.makeEnt("sam", "enemy", `BASTION SAM ${i + 1}`, "sam", new THREE.Vector3(at.x, this.height(at.x, at.z), at.z), new THREE.Vector3(0, 0, 1), 110, 0));
+        this.makeEnt("tower", "enemy", "BASTION COMMAND", "tower", new THREE.Vector3(0, this.height(0, BASTION.targetZ), BASTION.targetZ), new THREE.Vector3(0, 0, 1), 300, 0);
+      }
+      this.totalTargets = this.ents.filter(e => e.team === "enemy").length;
+      return;
+    }
     if (m.type === "strike") {
       if (w !== 1) return;
       for (let i = 0; i < 2; i++) {
@@ -381,6 +402,10 @@ export class World {
   updateObjective() {
     const m = this.mission;
     const alive = this.enemiesAlive();
+    if (m.id === 23) {
+      this.objectiveText = !this.bastionArrived ? `TRANSIT TO IRON BASTION · ${(Math.hypot(this.player.pos.x, this.player.pos.z - BASTION.targetZ) / 1000).toFixed(1)} km` : `IRON BASTION · SAM ${alive.filter(e => e.kind === "sam").length} · AIR ${alive.filter(e => e.kind === "air").length} · WAVE ${this.wave}/3`;
+      return;
+    }
     switch (m.type) {
       case "destroy": this.objectiveText = `Destroy all targets · ${alive.length} left`; break;
       case "naval": this.objectiveText = `Sink enemy fleet · ${alive.filter((e) => e.kind === "ship").length} ships left`; break;
@@ -472,7 +497,7 @@ export class World {
         input.throttle = 0.7;
       }
     }
-    if (this.status === "win" || this.status === "fail") { pitchIn = 0.05; rollIn = 0.15; thr = 0.6; }
+    if (this.status === "win" || this.status === "fail") { pitchIn = 0; rollIn = 0; thr = 0.6; p.pos.y = Math.max(p.pos.y, safeFlightAltitude(this.height, p.pos.x, p.pos.z, 1200)); }
     this.throttle += (thr - this.throttle) * (1 - Math.exp(-3 * dt));
     this.ab = this.throttle > 0.85;
     this.cobraCooldown = Math.max(0, this.cobraCooldown - dt);
@@ -482,6 +507,7 @@ export class World {
       input.psm = false;
       if (this.status === "play" && !wasCobra && this.psmCooldown <= 0 && p.speed >= PSM.minimumSpeed && p.pos.y - Math.max(0, this.height(p.pos.x, p.pos.z)) >= PSM.clearance) {
         this.psmMode = this.nextPsmMode; this.nextPsmMode = nextPsm(this.psmMode);
+        this.maneuverOrigin.copy(p.pos);
         this.psmTime = 0; this.psmCooldown = PSM.cooldown;
         this.cobraAttitude.copy(p.q); this.cobraVelocity.copy(p.dir); this.cobraStartSpeed = p.speed;
         this.rollRate = 0; this.pitchRate = 0; this.msg(this.psmMode === "kulbit" ? "PSM · KULBIT" : "PSM · FLAT SPIN", "hud");
@@ -539,6 +565,7 @@ export class World {
       p.dir.set(0, 0, 1).applyQuaternion(p.q);
       p.speed = Math.max(38, this.cobraStartSpeed * (1 - (1 - PSM.speedRetention) * Math.min(1, this.psmTime / 1.3)));
       p.pos.addScaledVector(this.cobraVelocity, p.speed * dt).addScaledVector(new THREE.Vector3(1, 0, 0).applyQuaternion(this.cobraAttitude), pose.drift * dt);
+      if (this.psmMode === "kulbit") p.pos.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.cobraAttitude), pose.liftVelocity * dt);
       this.g = this.psmTime < 2.5 ? 9 : 3; this.ab = false;
       if (this.psmTime >= PSM.duration) { this.psmTime = -1; p.q.copy(this.cobraAttitude); p.dir.copy(this.cobraVelocity); }
     } else if (this.cobraTime >= 0) {
@@ -560,7 +587,7 @@ export class World {
       p.q.multiply(tmpQ);
     }
     // boundary
-    const lim = (this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
+    const lim = (this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
     if (Math.abs(p.pos.x) > lim || Math.abs(p.pos.z) > lim) {
       if (Math.floor(this.t * 2) % 4 === 0) this.msg("RETURN TO MISSION AREA", "warn");
       const toC = tv.set(-p.pos.x, 0, -p.pos.z).normalize();
@@ -1101,12 +1128,19 @@ export class World {
   stepObjectives(dt: number) {
     const m = this.mission;
     const alive = this.enemiesAlive();
+    if (m.id === 23 && !this.bastionArrived) {
+      if (reachedBastion(this.player.pos.x, this.player.pos.z)) {
+        this.bastionArrived = true; this.wingOrder = "attack"; this.spawnWave(1);
+        this.say("HQ", "Iron Bastion in sight. Multiple SAM sites and fighters. Weapons free!");
+      }
+      this.updateObjective(); return;
+    }
     if (m.timeLimit) {
       this.timeLeft = Math.max(0, this.timeLeft - dt);
     }
     if (alive.length <= this.totalTargets / 2 && this.totalTargets > 1) this.trigger("half");
     // waves
-    const wantWave = m.type !== "apex" && (m.type === "survival" || m.type === "defend" ? this.wave < m.waves && (alive.length === 0 || this.waveTimer > (m.timeLimit ?? 150) / m.waves) : this.wave < m.waves && alive.length === 0);
+    const wantWave = m.type !== "apex" && (m.type === "survival" || m.type === "defend" ? this.wave < m.waves && (alive.length === 0 || this.waveTimer > (m.timeLimit ?? 150) / m.waves) : this.wave < m.waves && (m.id === 23 ? !alive.some(e => e.kind === "air") : alive.length === 0));
     this.waveTimer += dt;
     if (wantWave) {
       this.wave++;

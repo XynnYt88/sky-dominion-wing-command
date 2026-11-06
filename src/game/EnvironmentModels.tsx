@@ -2,6 +2,7 @@ import { useGLTF } from "@react-three/drei";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { normalizeScale } from "./environment-rules";
 import { MODEL_URLS } from "./data";
 
 export type PropPlacement = { 
@@ -71,11 +72,7 @@ export function EnvironmentModels({
     const box = new THREE.Box3().setFromObject(root, true);
     const dimensions = box.getSize(new THREE.Vector3());
 
-    // Hitung skala dasar
-    const baseScale = size / Math.max(0.001, id === "palm" ? dimensions.y : Math.max(dimensions.x, dimensions.z));
-    
-    // Khusus city dikalikan 8x lipat agar proporsional dengan skala jet tempur
-    const scale = id === "city" ? baseScale * 8 : baseScale;
+    const scale = normalizeScale(id, size, dimensions);
 
     const center = box.getCenter(new THREE.Vector3());
     const normalize = new THREE.Matrix4()
