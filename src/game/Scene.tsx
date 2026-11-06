@@ -611,14 +611,6 @@ function CameraRig({ world }: { world: World }) {
       wantUp = new THREE.Vector3(0, 1, 0);
       k = init.current ? 1 - Math.exp(-4 * dt) : 1;
       fov = 55 + t * 15;
-    } else if (world.status === "win" || world.status === "fail") {
-      const t = world.t - world.endT;
-      const a = t * 0.35;
-      desired.copy(p.pos).add(new THREE.Vector3(Math.sin(a) * 60, 18, Math.cos(a) * 60));
-      target = p.pos.clone();
-      wantUp = new THREE.Vector3(0, 1, 0);
-      k = 1 - Math.exp(-2 * dt);
-      fov = 60;
     } else if ((world.psmTime >= 0 || world.cobraTime >= 0) && world.cam !== "cockpit") {
       desired.copy(p.pos).addScaledVector(world.cobraVelocity, -38).add(new THREE.Vector3(0, 10, 0));
       target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;
