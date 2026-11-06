@@ -36,7 +36,7 @@ function GameView() {
     let done = false;
     const id = setInterval(() => {
       world.lo.sensitivity = state.settings.sensitivity;
-      if (!done && (world.status === "fail") && world.t - world.endT > 6) {
+      if (!done && (world.status === "win" || world.status === "fail") && world.t - world.endT > 5) { 
         done = true;
         applyResult({
           missionId: world.mission.id, win: world.status === "win", kills: world.kills, time: world.t, dmgTaken: world.dmgTaken,
