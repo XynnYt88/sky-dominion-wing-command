@@ -63,12 +63,12 @@ export interface Aircraft {
 }
 
 export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
-  { id: "jet", name: "Su-47 Berkut", role: "Multirole", cost: 0, rank: 0, speed: 0.85, turn: 0.82, armor: 0.55, missiles: 40, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
-  { id: "gd55", name: "GD-55", role: "Experimental Multirole", cost: 0, rank: 0, speed: 0.88, turn: 0.9, armor: 0.65, missiles: 48, gunAmmo: 1000, nozzles: [[0.85, 0, -6.6], [-0.85, 0, -6.6]], desc: "Experimental fighter with retractable landing gear and internal missile bays." },
-  { id: "su27", name: "Su-27 Flanker", role: "Air Superiority", cost: 18000, rank: 1, speed: 0.72, turn: 0.82, armor: 0.7, missiles: 52, gunAmmo: 1000, nozzles: [[0.75, 0.1, -7.6], [-0.75, 0.1, -7.6]], desc: "Long legs, huge missile load and brutal agility." },
-  { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.86, turn: 0.7, armor: 0.72, missiles: 56, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
-  { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.9, turn: 0.9, armor: 0.8, missiles: 60, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },
-  { id: "su57", name: "Su-57 Felon", role: "5th Gen Superiority", cost: 95000, rank: 4, speed: 0.95, turn: 0.95, armor: 0.85, missiles: 64, gunAmmo: 1100, nozzles: [[1.0, 0.1, -7.5], [-1.0, 0.1, -7.5]], desc: "Supermaneuverable flagship. Reserved for aces." },
+  { id: "jet", name: "Su-47 Berkut", role: "Multirole", cost: 0, rank: 0, speed: 0.90, turn: 0.82, armor: 0.80, missiles: 45, gunAmmo: 900, nozzles: [[0, 0.2, -7.6]], desc: "Light, agile and forgiving. The perfect first jet." },
+  { id: "gd55", name: "GD-55", role: "Experimental Multirole", cost: 0, rank: 0, speed: 0.95, turn: 0.9, armor: 0.81, missiles: 49, gunAmmo: 1000, nozzles: [[0.85, 0, -6.6], [-0.85, 0, -6.6]], desc: "Experimental fighter with retractable landing gear and internal missile bays." },
+  { id: "su27", name: "Su-27 Flanker", role: "Air Superiority", cost: 18000, rank: 1, speed: 0.80, turn: 0.82, armor: 0.82, missiles: 57, gunAmmo: 1000, nozzles: [[0.75, 0.1, -7.6], [-0.75, 0.1, -7.6]], desc: "Long legs, huge missile load and brutal agility." },
+  { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.96, turn: 0.7, armor: 0.82, missiles: 67, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
+  { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.97, turn: 0.9, armor: 0.88, missiles: 80, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },
+  { id: "su57", name: "Su-57 Felon", role: "5th Gen Superiority", cost: 95000, rank: 4, speed: 0.99, turn: 0.9, armor: 0.9, missiles: 90, gunAmmo: 1100, nozzles: [[1.0, 0.1, -7.5], [-1.0, 0.1, -7.5]], desc: "Supermaneuverable flagship. Reserved for aces." },
 ];
 
 export type WeaponId = "aam" | "qaam" | "lraam" | "4aam";
@@ -88,10 +88,10 @@ export interface Weapon {
   desc: string;
 }
 export const WEAPONS: Record<WeaponId, Weapon> = {
-  aam: { id: "aam", name: "AAM-7 Standard", model: "misil1", range: 1500, cone: 28, lockTime: 0.7, turn: 2.2, speed: 380, dmg: 60, multi: 1, count: 0, cost: 0, desc: "Reliable all-aspect missile." },
-  qaam: { id: "qaam", name: "QAAM Quick Maneuver", model: "misil1", range: 1100, cone: 40, lockTime: 0.5, turn: 3.6, speed: 360, dmg: 75, multi: 1, count: 16, cost: 0, desc: "Insane agility. Dogfight killer." },
-  lraam: { id: "lraam", name: "LRAAM Long Range", model: "misil", range: 3200, cone: 14, lockTime: 1.4, turn: 1.4, speed: 470, dmg: 110, multi: 1, count: 12, cost: 15000, desc: "Long range, heavy warhead. Great vs ships." },
-  "4aam": { id: "4aam", name: "4AAM Multi-Lock", model: "misil1", range: 1800, cone: 30, lockTime: 1.0, turn: 2.0, speed: 400, dmg: 70, multi: 4, count: 24, cost: 30000, desc: "Locks and fires on 4 targets at once." },
+  aam: { id: "aam", name: "AAM-7 Standard", model: "misil1", range: 4000, cone: 28, lockTime: 0.7, turn: 2.2, speed: 390, dmg: 124, multi: 1, count: 20, cost: 0, desc: "Reliable all-aspect missile." },
+  qaam: { id: "qaam", name: "QAAM Quick Maneuver", model: "misil1", range: 1100, cone: 40, lockTime: 0.8, turn: 3.6, speed: 400, dmg: 110, multi: 1, count: 16, cost: 0, desc: "Insane agility. Dogfight killer." },
+  lraam: { id: "lraam", name: "LRAAM Long Range", model: "misil", range: 3200, cone: 14, lockTime: 0.9, turn: 1.4, speed: 470, dmg: 140, multi: 1, count: 12, cost: 15000, desc: "Long range, heavy warhead. Great vs ships." },
+  "4aam": { id: "4aam", name: "4AAM Multi-Lock", model: "misil1", range: 1800, cone: 30, lockTime: 1.1, turn: 2.0, speed: 510, dmg: 120, multi: 4, count: 24, cost: 30000, desc: "Locks and fires on 4 targets at once." },
 };
 export const SPECIALS: WeaponId[] = ["qaam", "lraam", "4aam"];
 
@@ -308,10 +308,10 @@ export const ACHIEVEMENTS = [
 ];
 
 export const QUALITY = {
-  low: { dpr: 1, shadows: false, seg: 80, trees: 500, clouds: 14, particles: 600, rain: 600, aa: false },
-  medium: { dpr: 1, shadows: false, seg: 110, trees: 600, clouds: 20, particles: 1200, rain: 1300, aa: false },
-  high: { dpr: 1.8, shadows: true, seg: 200, trees: 700, clouds: 40, particles: 2000, rain: 2000, aa: true },
-  ultra: { dpr: 2.2, shadows: true, seg: 256, trees: 800, clouds: 60, particles: 3000, rain: 3000, aa: true },
+  low: { dpr: 1, shadows: false, seg: 80, trees: 500, clouds: 30, particles: 900, rain: 800, aa: false },
+  medium: { dpr: 2.1, shadows: false, seg: 120, trees: 600, clouds: 220, particles: 2500, rain: 2000, aa: false },
+  high: { dpr: 2.2, shadows: true, seg: 200, trees: 700, clouds: 350, particles: 3000, rain: 3000, aa: true },
+  ultra: { dpr: 3.0, shadows: true, seg: 256, trees: 800, clouds: 550, particles: 4500, rain: 4000, aa: true },
 };
 export type Quality = keyof typeof QUALITY;
 
