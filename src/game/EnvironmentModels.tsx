@@ -39,6 +39,7 @@ function Batch({
 
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
+    mesh.frustumCulled = false;
   }, [placements]);
 
   return (
@@ -47,9 +48,9 @@ function Batch({
       args={[geometry, material, placements.length]} 
       receiveShadow 
       dispose={null} 
+      frustumCulled={false}
     />
   );
-}
 
 /** Bake source-root corrections once and instance material batches instead of cloning every tree. */
 export function EnvironmentModels({ 
