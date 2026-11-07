@@ -51,6 +51,7 @@ function Batch({
       frustumCulled={false}
     />
   );
+}
 
 /** Bake source-root corrections once and instance material batches instead of cloning every tree. */
 export function EnvironmentModels({ 
