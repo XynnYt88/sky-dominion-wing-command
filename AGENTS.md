@@ -10,6 +10,7 @@
 <!-- LOVABLE:END -->
 
 ## Game conventions
+- The game uses Three.js with the `3d-game` skill; read it before changes to the game, rendering or performance because rendering issues need cause-aware fixes.
 - Aircraft physics uses +Z forward, +Y up, and local +X screen-left; measured GLB corrections live in MODEL_FIX so visual transforms never alter flight attitude.
 - Keep terrain clearance, bank measurement, and health recovery in browser-safe flight-rules.ts with regression tests so simulation and tests share the same rules.
 - Select only English device voices through voice-rules.ts; browser speech cannot guarantee studio voice quality or a Web Audio radio filter.

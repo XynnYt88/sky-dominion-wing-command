@@ -13,4 +13,4 @@
 - [x] Health recovery per player kill (10% maximum hull, capped at full).
 - [x] Small graphics quality improvement without increasing mobile defaults.
 - [x] Verify simulation, mission flow, and visible scene (8 tests passed; Mission 3 mobile/desktop renders, live bank release and pause checked without runtime errors).
-- [ ] Integrate replacement jet, sea/tank models, and kill texture when supplied (blocked: user assets).
+- [ ] Integrate Jet Grezy-345 and the uploaded kill/nozzle effects; confirm which GLB is the aircraft. Sea/tank models remain pending.
