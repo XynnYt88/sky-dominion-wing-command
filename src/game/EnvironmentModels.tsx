@@ -52,7 +52,6 @@ function Batch({
     />
   );
 }
-}
 
 /** Bake source-root corrections once and instance material batches instead of cloning every tree. */
 export function EnvironmentModels({ 

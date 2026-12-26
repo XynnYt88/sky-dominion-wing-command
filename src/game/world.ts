@@ -116,6 +116,9 @@ export class World {
   bombers: Ent[] = [];
   strikeBases: Ent[] = [];
   routeIndex = 0;
+  /** Increments on every player kill so the HUD can play the violet kill overlay without React renders. */
+  killFxSerial = 0;
+  killFxAt = -99;
   duoStart: number | null = null;
   duoDone = false;
   duoOrigin = new THREE.Vector3();
@@ -618,7 +621,10 @@ export class World {
     // engine heat/smoke trail
     for (const n of this.ac.nozzles) {
       const nx = tv.set(n[0], n[1], n[2] - 1).applyQuaternion(p.q).add(p.pos);
-      if (this.ab) fx.fire.emit(nx.x, nx.y, nx.z, -p.dir.x * 60, -p.dir.y * 60, -p.dir.z * 60, 0.12, 2.2, 0.8, 1, 0.55, 0.25, 0.7, 0);
+      if (this.ab) {
+        if (this.ac.fx === "violet") fx.fire.emit(nx.x, nx.y, nx.z, -p.dir.x * 60, -p.dir.y * 60, -p.dir.z * 60, 0.12, 2.2, 0.8, 0.72, 0.35, 1, 0.7, 0);
+        else fx.fire.emit(nx.x, nx.y, nx.z, -p.dir.x * 60, -p.dir.y * 60, -p.dir.z * 60, 0.12, 2.2, 0.8, 1, 0.55, 0.25, 0.7, 0);
+      }
       if (Math.random() < 0.5) fx.smoke.emit(nx.x, nx.y, nx.z, 0, 0, 0, this.ab ? 2.5 : 1.4, 1.5, this.ab ? 7 : 5, 0.75, 0.75, 0.78, this.ab ? 0.22 : 0.12, 0.3);
     }
     if (p.hp < p.maxHp * 0.4) this.emitDamageSmoke(p);
@@ -1106,6 +1112,8 @@ export class World {
       if (e.team === "enemy") {
         if (src === "gun" || src === "missile") {
           this.kills++;
+          this.killFxSerial++; this.killFxAt = this.t;
+          for (let i = 0; i < 18; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, 0.5 + Math.random() * 0.4, 8, 30, 0.62, 0.25, 1, 0.9, 2);
           if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           if (src === "gun") this.gunKills++;
           if (e.kind === "ship") this.shipKills++;

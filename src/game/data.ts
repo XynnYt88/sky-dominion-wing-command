@@ -14,6 +14,8 @@ import pine from "@/assets/models/pine.glb.asset.json";
 import oak from "@/assets/models/oak.glb.asset.json";
 import shrubs from "@/assets/models/shrubs.glb.asset.json";
 import daisies from "@/assets/models/daisies.glb.asset.json";
+// Violet Starblade, optimized for mobile GPUs: 17k tris, 1024px WebP textures, quantized (525 KB).
+import grezy345Url from "@/assets/models/grezy345.glb?url";
 
 export const MODEL_URLS: Record<string, string> = {
   pine: pine.url, oak: oak.url, shrubs: shrubs.url, daisies: daisies.url,
@@ -25,6 +27,7 @@ export const MODEL_URLS: Record<string, string> = {
   f22: f22.url,
   su57: su57.url,
   su27: su27.url,
+  grezy345: grezy345Url,
   j20: chengdu.url,
   misil: misil.url,
   misil1: misil1.url,
@@ -40,12 +43,14 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   su57: [0, Math.PI / 2, 0],
   su27: [0, -Math.PI / 2, 0],
   j20: [0, -Math.PI / 2, 0],
+  // Measured from the GLB vertices: nose at -X, fins at +Y. Ry(+90°) maps -X onto +Z.
+  grezy345: [0, Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
   megalodon: [0, 0, 0],
 };
 
-export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57" | "gd55";
+export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57" | "gd55" | "grezy345";
 
 export interface Aircraft {
   id: AircraftId;
@@ -59,6 +64,7 @@ export interface Aircraft {
   missiles: number;
   gunAmmo: number;
   nozzles: [number, number, number][]; // in normalized model space (length 16, +Z nose)
+  fx?: "violet"; // signature engine flame and kill effect
   desc: string;
 }
 
@@ -69,6 +75,7 @@ export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
   { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.96, turn: 0.7, armor: 0.82, missiles: 67, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
   { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.97, turn: 0.9, armor: 0.88, missiles: 80, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },
   { id: "su57", name: "Su-57 Felon", role: "5th Gen Superiority", cost: 95000, rank: 4, speed: 0.99, turn: 0.9, armor: 0.9, missiles: 90, gunAmmo: 1100, nozzles: [[1.0, 0.1, -7.5], [-1.0, 0.1, -7.5]], desc: "Supermaneuverable flagship. Reserved for aces." },
+  { id: "grezy345", name: "Jet Grezy-345", role: "Void Striker", cost: 0, rank: 0, speed: 0.97, turn: 0.9, armor: 0.84, missiles: 64, gunAmmo: 1000, nozzles: [[0.79, -0.67, -7.45], [-0.79, -0.67, -7.45]], fx: "violet", desc: "Violet-winged striker with twin void-fire afterburners." },
 ];
 
 export type WeaponId = "aam" | "qaam" | "lraam" | "4aam";

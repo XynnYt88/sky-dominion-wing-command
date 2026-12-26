@@ -8,6 +8,7 @@ import { state, update } from "./store";
 import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
+import { KillOverlay } from "./fx/KillOverlay";
 
 function useTick(ms: number) {
   const [, set] = useState(0);
@@ -194,6 +195,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
 
   return (
     <div className="hud-root">
+      <KillOverlay world={world} />
       {(cinematic || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
       {world.lightning > 0.6 && <div className="flash" />}
       {intro && (

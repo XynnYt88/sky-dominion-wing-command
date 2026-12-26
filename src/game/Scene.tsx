@@ -14,6 +14,7 @@ import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
 import { BASTION, bastionHeight } from "./bastion-rules";
 import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
+import { VioletAfterburner } from "./fx/VioletAfterburner";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -407,7 +408,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
       <Suspense fallback={<ProxyJet color="#9aa" />}>
         <GlbModel id={world.lo.aircraft} tint={paint} world={world} />
       </Suspense>
-      <Afterburner world={world} nozzles={world.ac.nozzles} />
+      {world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
 }

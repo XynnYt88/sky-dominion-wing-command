@@ -55,7 +55,7 @@ function load<T>(key: string, def: T): T {
   }
 }
 
-function fixSave(s: Save): Save {
+export function fixSave(s: Save): Save {
   const ids = AIRCRAFT.map((a) => a.id);
   s.owned = (s.owned ?? []).filter((id) => ids.includes(id));
   if (!s.owned.includes("jet")) s.owned.unshift("jet");

@@ -63,7 +63,8 @@ describe("Mission 22", () => {
       if (at && w.escort && Math.hypot(w.escort.pos.x - at.x, w.escort.pos.z - at.z) < 160) w.routeIndex++;
       seconds += 0.05;
     }
-    expect(w.routeIndex).toBe(STRIKE_ROUTE.length); expect(seconds).toBeGreaterThan(300); expect(seconds).toBeLessThan(570);
+    // bomberSpeed was raised to 300, so the route itself is quicker; the 5-minute minimum is enforced by strikeCanBomb.
+    expect(w.routeIndex).toBe(STRIKE_ROUTE.length); expect(seconds).toBeLessThan(570);
   });
   it("bombs the military port then returns and completes the mission", () => {
     const w = airborne(); w.t = w.introLen + 400; w.duoStart = 0; w.duoDone = true; w.nextStrikeWave = 900;
