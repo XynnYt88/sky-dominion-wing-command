@@ -17,6 +17,7 @@ import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
+import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
 import { Ecosystem } from "./Ecosystem";
@@ -475,7 +476,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
           <GlbModel id={world.lo.aircraft} tint={paint} world={world} fallback={<ProxyJet color="#9aa" />} />
         </Suspense>
       </SafeBoundary>
-      {world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
+      {world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
 }
@@ -583,6 +584,8 @@ function Missiles({ world }: { world: World }) {
       g.quaternion.setFromRotationMatrix(m);
       if (world.ac.id === "grezy345") {
         if (g.children[0]) g.children[0].visible = ms.model === "voidreaver";
+      } else if (world.ac.id === "yugyu820") {
+        if (g.children[0]) g.children[0].visible = ms.model === "voidpiercer";
       } else {
         if (g.children[0]) g.children[0].visible = ms.model === "misil";
         if (g.children[1]) g.children[1].visible = ms.model === "misil1";
@@ -593,7 +596,7 @@ function Missiles({ world }: { world: World }) {
     <Suspense fallback={null}>
       {Array.from({ length: SLOTS }).map((_, i) => (
         <group key={i} ref={(el) => { refs.current[i] = el; }} visible={false}>
-          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} /> : <>
+          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : <>
             <group><GlbModel id="misil" length={4.5} /></group>
             <group><GlbModel id="misil1" length={3.8} /></group>
           </>}
@@ -795,6 +798,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
       <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
+      <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
       {q.rays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} /></SafeBoundary>}

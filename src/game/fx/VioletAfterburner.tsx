@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import flameSheetUrl from "@/assets/fx/grezy-flame-sheet.webp";
+import yugyuSheetUrl from "@/assets/fx/yugyu-flame-sheet.webp";
 import type { World } from "../world";
 import { ShockDiamonds, updateShockDiamonds } from "./ShockDiamonds";
 
@@ -24,15 +25,19 @@ void main() {
   gl_FragColor = vec4(c * uIntensity, 1.0);
 }`;
 
-let sharedTex: THREE.Texture | null = null;
-function flameTexture() {
-  if (!sharedTex) {
-    sharedTex = new THREE.TextureLoader().load(flameSheetUrl);
-    sharedTex.colorSpace = THREE.SRGBColorSpace;
-    sharedTex.generateMipmaps = false;
-    sharedTex.minFilter = THREE.LinearFilter;
+export type FlameSheet = "grezy" | "yugyu";
+const SHEET_URLS: Record<FlameSheet, string> = { grezy: flameSheetUrl, yugyu: yugyuSheetUrl };
+const sharedTex: Partial<Record<FlameSheet, THREE.Texture>> = {};
+function flameTexture(sheet: FlameSheet) {
+  let tex = sharedTex[sheet];
+  if (!tex) {
+    tex = new THREE.TextureLoader().load(SHEET_URLS[sheet]);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    sharedTex[sheet] = tex;
   }
-  return sharedTex;
+  return tex;
 }
 
 let glowTex: THREE.Texture | null = null;
@@ -58,9 +63,11 @@ function glowTexture() {
 export function VioletAfterburner({
   world,
   nozzles,
+  sheet = "grezy",
 }: {
   world: World;
   nozzles: [number, number, number][];
+  sheet?: FlameSheet;
 }) {
   const refs = useRef<THREE.Group[]>([]);
   const { geo, mat, glow } = useMemo(() => {
@@ -88,7 +95,7 @@ export function VioletAfterburner({
     const m = new THREE.ShaderMaterial({
       vertexShader: vert,
       fragmentShader: frag,
-      uniforms: { uMap: { value: flameTexture() }, uFrame: { value: 0 }, uIntensity: { value: 1 } },
+      uniforms: { uMap: { value: flameTexture(sheet) }, uFrame: { value: 0 }, uIntensity: { value: 1 } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -104,7 +111,7 @@ export function VioletAfterburner({
       fog: false,
     });
     return { geo: merged, mat: m, glow: gm };
-  }, []);
+  }, [sheet]);
   useFrame(() => {
     const th = world.throttle,
       ab = world.ab ? 1 : 0;
