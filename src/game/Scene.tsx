@@ -19,6 +19,7 @@ import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
+import { Ecosystem } from "./Ecosystem";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -778,6 +779,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Terrain world={world} seg={q.seg} />
       <Water world={world} />
       <Vegetation world={world} count={PROP_BUDGET[quality]} />
+      <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={quality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {(map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.mission.type === "strike" && <StrikeCity />}
