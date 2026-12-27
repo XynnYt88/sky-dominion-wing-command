@@ -16,6 +16,8 @@ import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
+import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
+import { SunShafts } from "./fx/SunShafts";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -99,11 +101,68 @@ function Terrain({ world, seg }: { world: World; seg: number }) {
     g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
     return g;
   }, [world, seg, map]);
-  return (
-    <mesh geometry={geo} receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.95} metalness={0} />
-    </mesh>
-  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- map is derived from world
+  const mat = useMemo(() => terrainSplatMaterial(map), [world]);
+  return <mesh geometry={geo} material={mat} receiveShadow />;
+}
+
+// Texture splatting: grass, sand, layered rock and snow blended per pixel from world height,
+// slope and procedural noise, with the baked vertex colours kept as macro variation.
+const SPLAT_GLSL = /* glsl */ `
+varying vec3 vSplatPos; varying vec3 vSplatNrm;
+uniform vec3 uGrass; uniform vec3 uGrassAlt; uniform vec3 uSand; uniform vec3 uRock; uniform vec3 uSnow; uniform float uSnowLine;
+float sHash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+float sNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
+  return mix(mix(sHash(i), sHash(i+vec2(1,0)), u.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), u.x), u.y); }
+float sFbm(vec2 p){ float t=0.0, a=0.5; for(int i=0;i<4;i++){ t+=sNoise(p)*a; p*=2.07; a*=0.5; } return t/0.9375; }
+`;
+function terrainSplatMaterial(map: { mid: string; low: string; high: string; peak: string; snowLine: number }) {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
+  const grass = new THREE.Color(map.mid), sand = new THREE.Color(map.low);
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms["uGrass"] = { value: grass };
+    sh.uniforms["uGrassAlt"] = { value: grass.clone().lerp(sand, 0.35).offsetHSL(0.02, 0.05, 0.04) };
+    sh.uniforms["uSand"] = { value: sand };
+    sh.uniforms["uRock"] = { value: new THREE.Color(map.high) };
+    sh.uniforms["uSnow"] = { value: new THREE.Color(map.peak) };
+    sh.uniforms["uSnowLine"] = { value: map.snowLine };
+    sh.vertexShader = "varying vec3 vSplatPos; varying vec3 vSplatNrm;\n" + sh.vertexShader.replace(
+      "#include <fog_vertex>",
+      "#include <fog_vertex>\n vSplatPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSplatNrm = normalize(mat3(modelMatrix) * objectNormal);",
+    );
+    sh.fragmentShader = SPLAT_GLSL + sh.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>
+      {
+        vec2 xz = vSplatPos.xz; float h = vSplatPos.y;
+        float slope = 1.0 - clamp(normalize(vSplatNrm).y, 0.0, 1.0);
+        float dist = length(cameraPosition - vSplatPos);
+        float fine = mix(1.0, 0.0, smoothstep(600.0, 2500.0, dist));
+        float big = sFbm(xz * 0.0022), mid = sFbm(xz * 0.018), small = sNoise(xz * 0.16);
+        vec3 grass = mix(uGrass * vec3(0.62, 0.7, 0.6), uGrass, smoothstep(0.3, 0.62, big));
+        grass = mix(grass, uGrassAlt, smoothstep(0.62, 0.85, big) * 0.8);
+        grass *= 0.72 + 0.5 * mid;
+        float dirt = smoothstep(0.66, 0.8, sFbm(xz * 0.009 + 17.0)) * (1.0 - smoothstep(0.25, 0.4, slope));
+        grass = mix(grass, mix(uSand, uRock, 0.55) * 0.85, dirt * 0.7);
+        grass *= 1.0 - smoothstep(0.08, 0.25, slope) * 0.18;
+        grass *= 1.0 + (small - 0.5) * 0.25 * fine;
+        float strata = 0.5 + 0.5 * sin(h * 0.11 + mid * 7.0);
+        vec3 rock = uRock * (0.7 + 0.35 * strata) * (0.85 + 0.3 * sNoise(xz * 0.05 + h * 0.02));
+        rock *= 1.0 + (small - 0.5) * 0.3 * fine;
+        vec3 col = grass;
+        float sandW = 1.0 - smoothstep(6.0, 18.0 + big * 14.0, h);
+        col = mix(col, uSand * (0.9 + 0.2 * mid), sandW);
+        float rockW = smoothstep(0.2, 0.42, slope + (mid - 0.5) * 0.18);
+        col = mix(col, rock, rockW);
+        float snowW = smoothstep(uSnowLine - 80.0, uSnowLine + 60.0, h + (big - 0.5) * 220.0) * (1.0 - smoothstep(0.42, 0.68, slope));
+        col = mix(col, uSnow * (0.94 + 0.08 * mid), snowW);
+        if (h < -2.0) col = mix(uSand * 0.55, col * 0.6, 0.35);
+        vec3 macro = diffuseColor.rgb / max(0.001, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
+        diffuseColor.rgb = col * mix(vec3(1.0), macro, 0.15);
+      }`,
+    );
+  };
+  return m;
 }
 
 function Water({ world }: { world: World }) {
@@ -381,6 +440,8 @@ function Afterburner({ world, nozzles }: { world: World; nozzles: [number, numbe
       g.children[1].scale.set(0.6, 0.6, len * 0.45);
       (g.children[0] as THREE.Mesh).visible = th > 0.25;
       ((g.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.25 + ab * 0.45;
+      const diamonds = g.children[2];
+      if (diamonds) updateShockDiamonds(diamonds, world, len);
     });
   });
   return (
@@ -389,6 +450,7 @@ function Afterburner({ world, nozzles }: { world: World; nozzles: [number, numbe
         <group key={i} position={n} ref={(el) => { if (el) refs.current[i] = el; }}>
           <mesh geometry={outer.g} material={outer.m} />
           <mesh geometry={inner.g} material={inner.m} />
+          <ShockDiamonds color="#ffe9c4" />
         </group>
       ))}
     </>
@@ -730,6 +792,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <GrezyKillBlasts world={world} />
       <CameraRig world={world} />
       <HudProjection world={world} />
+      {q.rays && !atm.overcast && !atm.night && <SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} />}
     </>
   );
 }

@@ -22,3 +22,5 @@
 - PSM Kulbit/spin pose and limits live in psm-rules.ts; one edge-triggered input alternates modes after accepted maneuvers, keeping touch and keyboard behavior identical.
 - HUD boresight/flight-path projection runs after the camera and updates DOM refs without React frame updates; marker math follows the flight quaternion rather than model transforms.
 - Uploaded environment models use shared instanced geometry and materials, normalized once with ground-level origins; animated jet clips are separated into gear and weapon tracks on per-instance mixers.
+- Hydraulic erosion is baked once per map in terrain.ts as a delta grid added to the analytic height, so physics, props and the rendered mesh share the same carved terrain; terrain colour is per-pixel texture splatting in Scene.tsx's terrainSplatMaterial.
+- SunShafts (god rays) takes over the frame render with useFrame priority 1 and is mounted only on high/ultra quality in clear day/dawn/dusk; shock diamonds live in fx/ShockDiamonds.tsx and show only in afterburner.

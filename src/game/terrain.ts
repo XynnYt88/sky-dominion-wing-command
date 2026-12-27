@@ -35,7 +35,114 @@ export function riverDist(x: number, z: number) {
   return Math.abs(z - 700 * Math.sin(x / 1100) - 300);
 }
 
+// ------------------------------------------------------------------ hydraulic erosion
+// Droplet erosion baked once per map into a delta grid. The delta is added to the
+// analytic height so physics, props and the rendered mesh all share the same carved
+// valleys, gullies and sediment fans.
+const ERODE_KINDS: Partial<Record<MapKind, number>> = { mountains: 1, forest: 0.7, arctic: 0.8, volcano: 0.9, islands: 0.6 };
+const ERODE_N = 257;
+const erosionCache = new Map<string, Float32Array>();
+
+export function erodeGrid(h: Float32Array, n: number, cell: number, drops: number, seed: number) {
+  const r = rng(seed * 131 + 7);
+  const inertia = 0.06, capacityK = 5, minSlope = 0.01, deposit = 0.3, erode = 0.35, evap = 0.015, gravity = 4, maxLife = 40;
+  const radius = 3;
+  const brush: [number, number, number][] = [];
+  let wsum = 0;
+  for (let y = -radius; y <= radius; y++) for (let x = -radius; x <= radius; x++) {
+    const d = Math.hypot(x, y);
+    if (d <= radius) { const w = 1 - d / radius; brush.push([x, y, w]); wsum += w; }
+  }
+  for (const b of brush) b[2] /= wsum;
+  const sample = (px: number, py: number) => {
+    const xi = Math.floor(px), yi = Math.floor(py), u = px - xi, v = py - yi;
+    const i = yi * n + xi;
+    const a = h[i]!, b = h[i + 1]!, c = h[i + n]!, d = h[i + n + 1]!;
+    return { h: a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v, gx: (b - a) * (1 - v) + (d - c) * v, gy: (c - a) * (1 - u) + (d - b) * u };
+  };
+  for (let k = 0; k < drops; k++) {
+    let px = 2 + r() * (n - 5), py = 2 + r() * (n - 5), dx = 0, dy = 0, speed = 1, water = 1, sed = 0;
+    for (let life = 0; life < maxLife; life++) {
+      const xi = Math.floor(px), yi = Math.floor(py), u = px - xi, v = py - yi;
+      const s0 = sample(px, py);
+      dx = dx * inertia - s0.gx * (1 - inertia);
+      dy = dy * inertia - s0.gy * (1 - inertia);
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-6) break;
+      dx /= len; dy /= len;
+      px += dx; py += dy;
+      if (px < 2 || py < 2 || px > n - 3 || py > n - 3) break;
+      const dh = sample(px, py).h - s0.h;
+      const cap = Math.max(-dh / cell, minSlope) * speed * water * capacityK * cell;
+      const i = yi * n + xi;
+      if (sed > cap || dh > 0) {
+        const amt = dh > 0 ? Math.min(dh, sed) : (sed - cap) * deposit;
+        sed -= amt;
+        h[i] = h[i]! + amt * (1 - u) * (1 - v);
+        h[i + 1] = h[i + 1]! + amt * u * (1 - v);
+        h[i + n] = h[i + n]! + amt * (1 - u) * v;
+        h[i + n + 1] = h[i + n + 1]! + amt * u * v;
+      } else {
+        const amt = Math.min((cap - sed) * erode, -dh);
+        for (const [bx, by, w] of brush) {
+          const j = (yi + by) * n + (xi + bx);
+          if (j < 0 || j >= h.length) continue;
+          const take = Math.min(amt * w, Math.max(0, h[j]! - (h[j]! - amt * w)));
+          h[j] = h[j]! - take;
+        }
+        sed += amt;
+      }
+      speed = Math.sqrt(Math.max(0, speed * speed + (-dh / cell) * gravity * cell));
+      water *= 1 - evap;
+    }
+  }
+}
+
+function erosionDelta(kind: MapKind, seed: number, base: (x: number, z: number) => number) {
+  const key = kind + ":" + seed;
+  const cached = erosionCache.get(key);
+  if (cached) return cached;
+  const n = ERODE_N, cell = WORLD / (n - 1);
+  const src = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) src[j * n + i] = base(-WORLD / 2 + i * cell, -WORLD / 2 + j * cell);
+  const h = src.slice();
+  erodeGrid(h, n, cell, Math.round(n * n * 0.45), seed);
+  const strength = ERODE_KINDS[kind] ?? 0;
+  const delta = new Float32Array(n * n);
+  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    // light 5x5 smoothing keeps the carved channels while removing droplet speckle
+    let acc = 0, wt = 0;
+    for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) {
+      const jj = Math.min(n - 1, Math.max(0, j + b)), ii = Math.min(n - 1, Math.max(0, i + a));
+      const q = jj * n + ii, w = 3 - Math.max(Math.abs(a), Math.abs(b));
+      acc += (h[q]! - src[q]!) * w; wt += w;
+    }
+    const edge = Math.min(i, j, n - 1 - i, n - 1 - j) / 12;
+    const land = ss(4, 40, src[j * n + i]!);
+    delta[j * n + i] = (acc / wt) * strength * Math.min(1, edge) * land;
+  }
+  erosionCache.set(key, delta);
+  return delta;
+}
+
+function withErosion(kind: MapKind, seed: number, base: (x: number, z: number) => number) {
+  if (!ERODE_KINDS[kind]) return base;
+  const delta = erosionDelta(kind, seed, base);
+  const n = ERODE_N, cell = WORLD / (n - 1);
+  return (x: number, z: number) => {
+    const gx = (x + WORLD / 2) / cell, gz = (z + WORLD / 2) / cell;
+    const h = base(x, z);
+    if (gx < 0 || gz < 0 || gx >= n - 1 || gz >= n - 1) return h;
+    const xi = Math.floor(gx), zi = Math.floor(gz), u = gx - xi, v = gz - zi, i = zi * n + xi;
+    return h + delta[i]! * (1 - u) * (1 - v) + delta[i + 1]! * u * (1 - v) + delta[i + n]! * (1 - u) * v + delta[i + n + 1]! * u * v;
+  };
+}
+
 export function makeHeight(kind: MapKind, seed: number) {
+  return withErosion(kind, seed, makeBaseHeight(kind, seed));
+}
+
+function makeBaseHeight(kind: MapKind, seed: number) {
   const startSea = (x: number, z: number, h: number) => {
     const d = Math.hypot(x / 900, (z - START_Z) / 1100);
     return lerp(Math.min(h, -40), h, ss(0.8, 1.4, d));

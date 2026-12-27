@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import flameSheetUrl from "@/assets/fx/grezy-flame-sheet.webp";
 import type { World } from "../world";
+import { ShockDiamonds, updateShockDiamonds } from "./ShockDiamonds";
 
 /** 4x4 sprite sheet sampled from efek_jet_ungu.gif: bright head at u=1 (nozzle), tail at u=0. */
 const COLS = 4,
@@ -122,6 +123,8 @@ export function VioletAfterburner({
         core = g.children[1];
       if (quad) quad.scale.set(wid, wid, len);
       if (core) core.scale.setScalar(1.2 + th * 0.6 + ab * 1.1);
+      const diamonds = g.children[2];
+      if (diamonds) updateShockDiamonds(diamonds, world, len);
     });
   });
   return (
@@ -136,6 +139,7 @@ export function VioletAfterburner({
         >
           <mesh geometry={geo} material={mat} renderOrder={5} frustumCulled={false} />
           <sprite material={glow} renderOrder={5} />
+          <ShockDiamonds color="#f0d8ff" />
         </group>
       ))}
     </>
