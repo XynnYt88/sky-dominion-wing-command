@@ -234,17 +234,3 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 @media (max-height: 500px) { .maneuver-cluster { right: 315px; bottom: 18px; gap: 8px; } .hud-left { max-width: 30%; } .hud-right { width: 155px; } .subtitle { bottom: 122px; font-size: 12px; max-width: 40%; } }
 @media (max-width: 600px) and (orientation: portrait) { .maneuver-cluster { right: 70px; bottom: 224px; flex-direction: row; } .hud-left { max-width: 46%; } .hud-right { width: 135px; } }
 @media (prefers-reduced-motion: reduce) { .hud-warn { animation: none; } }
-
-/* Violet kill overlay (sprite sheet with luminance alpha so the black frame background is transparent) */
-.kill-fx {
-  position: absolute;
-  left: 50%;
-  top: 46%;
-  height: min(58vh, 520px);
-  aspect-ratio: 200 / 270;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  background-repeat: no-repeat;
-  will-change: opacity, background-position;
-  z-index: 4;
-}

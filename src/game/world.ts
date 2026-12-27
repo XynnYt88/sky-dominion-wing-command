@@ -7,6 +7,7 @@ import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
+import { GREZY_MISSILE, grezySplashDamage } from "./grezy-missile-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
@@ -55,7 +56,9 @@ export interface Missile {
   owner: "player" | "enemy" | "friend";
   life: number;
   dmg: number;
-  model: "misil" | "misil1";
+  model: "misil" | "misil1" | "voidreaver";
+  blastRadius?: number;
+  blastScale?: number;
   alive: boolean;
   trail: number;
 }
@@ -116,9 +119,9 @@ export class World {
   bombers: Ent[] = [];
   strikeBases: Ent[] = [];
   routeIndex = 0;
-  /** Increments on every player kill so the HUD can play the violet kill overlay without React renders. */
+  /** Recent world-space 3D kill blasts, exclusive to Jet Grezy-345. */
   killFxSerial = 0;
-  killFxAt = -99;
+  killBursts: { serial: number; at: number; pos: THREE.Vector3 }[] = [];
   duoStart: number | null = null;
   duoDone = false;
   duoOrigin = new THREE.Vector3();
@@ -708,6 +711,7 @@ export class World {
     const p = this.player;
     const targets: (Ent | null)[] = this.locked.length ? this.locked.slice(0, wd.multi) : [this.lockTarget && this.lockTarget.alive ? this.lockTarget : null];
     const n = Math.min(ammo, wd.multi === 1 ? 1 : Math.max(1, targets.length));
+    const voidreaver = this.ac.id === "grezy345";
     for (let i = 0; i < n; i++) {
       const tgt = this.locked.length ? targets[i % targets.length] ?? null : null;
       const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(p.q);
@@ -715,7 +719,7 @@ export class World {
       this.side *= -1;
       const pos = p.pos.clone().addScaledVector(r, 3.5 * this.side).addScaledVector(dn, 1.5);
       this.missiles.push({
-        pos, dir: p.dir.clone().addScaledVector(dn, 0.04).normalize(), speed: p.speed, maxSpeed: wd.speed, turn: wd.turn * (1 + this.lo.upgrades.missile * 0.12), target: tgt, owner: "player", life: 9, dmg: wd.dmg, model: wd.model, alive: true, trail: 0,
+        pos, dir: p.dir.clone().addScaledVector(dn, 0.04).normalize(), speed: p.speed, maxSpeed: voidreaver ? GREZY_MISSILE.speed : wd.speed, turn: wd.turn * (1 + this.lo.upgrades.missile * 0.12), target: tgt, owner: "player", life: 9, dmg: voidreaver ? GREZY_MISSILE.damage : wd.dmg, model: voidreaver ? GREZY_MISSILE.model : wd.model, ...(voidreaver ? { blastRadius: GREZY_MISSILE.blastRadius, blastScale: GREZY_MISSILE.blastScale } : {}), alive: true, trail: 0,
       });
     }
     if (this.weapon === 0) this.stdMsl -= n;
@@ -1034,7 +1038,14 @@ export class World {
         else if (ang > 1e-4) m.dir.lerp(aim, Math.min(1, (m.turn * dt) / ang)).normalize();
         if (m.target && dist < m.target.radius + 6) {
           this.damage(m.target, m.dmg, m.owner === "player" ? "missile" : m.owner === "friend" ? "wing" : "enemy");
-          explosion(m.pos.x, m.pos.y, m.pos.z, 0.6);
+          if (m.owner === "player" && m.blastRadius) {
+            for (const nearby of this.ents) {
+              if (!nearby.alive || nearby === m.target || nearby.team !== "enemy") continue;
+              const splash = grezySplashDamage(m.pos.distanceTo(nearby.pos), m.dmg, m.blastRadius);
+              if (splash > 0) this.damage(nearby, splash, "missile");
+            }
+          }
+          explosion(m.pos.x, m.pos.y, m.pos.z, m.blastScale ?? 0.6);
           sfx.explosion(m.pos.distanceTo(this.player.pos));
           if (m.owner === "player") this.shotsHit++;
           m.alive = false;
@@ -1112,8 +1123,12 @@ export class World {
       if (e.team === "enemy") {
         if (src === "gun" || src === "missile") {
           this.kills++;
-          this.killFxSerial++; this.killFxAt = this.t;
-          for (let i = 0; i < 18; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, 0.5 + Math.random() * 0.4, 8, 30, 0.62, 0.25, 1, 0.9, 2);
+          if (this.ac.id === "grezy345") {
+            const serial = ++this.killFxSerial;
+            this.killBursts.push({ serial, at: this.t, pos: e.pos.clone() });
+            if (this.killBursts.length > 4) this.killBursts.shift();
+            for (let i = 0; i < 24; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 90, (Math.random() - 0.3) * 90, (Math.random() - 0.5) * 90, 0.55 + Math.random() * 0.5, 5, 24, 0.72, 0.2, 1, 0.95, 1.5);
+          }
           if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           if (src === "gun") this.gunKills++;
           if (e.kind === "ship") this.shipKills++;

@@ -15,6 +15,7 @@ import { BASTION, bastionHeight } from "./bastion-rules";
 import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
+import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -514,16 +515,22 @@ function Missiles({ world }: { world: World }) {
       g.position.copy(ms.pos);
       m.lookAt(ms.dir, new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
       g.quaternion.setFromRotationMatrix(m);
-      if (g.children[0]) g.children[0].visible = ms.model === "misil";
-      if (g.children[1]) g.children[1].visible = ms.model === "misil1";
+      if (world.ac.id === "grezy345") {
+        if (g.children[0]) g.children[0].visible = ms.model === "voidreaver";
+      } else {
+        if (g.children[0]) g.children[0].visible = ms.model === "misil";
+        if (g.children[1]) g.children[1].visible = ms.model === "misil1";
+      }
     }
   });
   return (
     <Suspense fallback={null}>
       {Array.from({ length: SLOTS }).map((_, i) => (
         <group key={i} ref={(el) => { refs.current[i] = el; }} visible={false}>
-          <group><GlbModel id="misil" length={4.5} /></group>
-          <group><GlbModel id="misil1" length={3.8} /></group>
+          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} /> : <>
+            <group><GlbModel id="misil" length={4.5} /></group>
+            <group><GlbModel id="misil1" length={3.8} /></group>
+          </>}
         </group>
       ))}
     </Suspense>
@@ -720,6 +727,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Bullets world={world} />
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
+      <GrezyKillBlasts world={world} />
       <CameraRig world={world} />
       <HudProjection world={world} />
     </>

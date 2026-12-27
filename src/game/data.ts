@@ -9,6 +9,7 @@ import megalodon from "@/assets/models/megalodon.glb.asset.json";
 import gd55 from "@/assets/models/gd55.glb.asset.json";
 import palm from "@/assets/models/coconut-palm.glb.asset.json";
 import city from "@/assets/models/island-city.glb.asset.json";
+import voidreaver from "@/assets/models/voidreaver.glb.asset.json";
 
 import pine from "@/assets/models/pine.glb.asset.json";
 import oak from "@/assets/models/oak.glb.asset.json";
@@ -31,6 +32,7 @@ export const MODEL_URLS: Record<string, string> = {
   j20: chengdu.url,
   misil: misil.url,
   misil1: misil1.url,
+  voidreaver: voidreaver.url,
   megalodon: megalodon.url,
 };
 
@@ -47,6 +49,8 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   grezy345: [0, Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
+  // The uploaded missile's nose is local +Y; rotate it onto flight +Z.
+  voidreaver: [Math.PI / 2, 0, 0],
   megalodon: [0, 0, 0],
 };
 
@@ -75,7 +79,7 @@ export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
   { id: "j20", name: "J-20 Mighty Dragon", role: "Stealth Interceptor", cost: 42000, rank: 2, speed: 0.96, turn: 0.7, armor: 0.82, missiles: 67, gunAmmo: 800, nozzles: [[0.6, 0.1, -7.7], [-0.6, 0.1, -7.7]], desc: "Fast, long range interceptor built for first strikes." },
   { id: "f22", name: "F-22A Raptor", role: "Stealth Air Dominance", cost: 70000, rank: 3, speed: 0.97, turn: 0.9, armor: 0.88, missiles: 80, gunAmmo: 1100, nozzles: [[0.7, 0.15, -7.4], [-0.7, 0.15, -7.4]], desc: "Thrust vectoring and supercruise. King of the sky." },
   { id: "su57", name: "Su-57 Felon", role: "5th Gen Superiority", cost: 95000, rank: 4, speed: 0.99, turn: 0.9, armor: 0.9, missiles: 90, gunAmmo: 1100, nozzles: [[1.0, 0.1, -7.5], [-1.0, 0.1, -7.5]], desc: "Supermaneuverable flagship. Reserved for aces." },
-  { id: "grezy345", name: "Jet Grezy-345", role: "Void Striker", cost: 0, rank: 0, speed: 0.97, turn: 0.9, armor: 0.84, missiles: 64, gunAmmo: 1000, nozzles: [[0.79, -0.67, -7.45], [-0.79, -0.67, -7.45]], fx: "violet", desc: "Violet-winged striker with twin void-fire afterburners." },
+  { id: "grezy345", name: "Jet Grezy-345", role: "Void Striker", cost: 0, rank: 0, speed: 0.97, turn: 0.9, armor: 0.84, missiles: 64, gunAmmo: 1000, nozzles: [[0.79, -0.67, -7.45], [-0.79, -0.67, -7.45]], fx: "violet", desc: "Twin violet afterburners and Voidreaver missiles: 520 m/s, 165 damage, 80 m blast." },
 ];
 
 export type WeaponId = "aam" | "qaam" | "lraam" | "4aam";

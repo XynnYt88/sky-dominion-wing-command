@@ -6,6 +6,7 @@ import { chooseEnglishVoice } from "../game/voice-rules";
 import { World } from "../game/world";
 import { AIRCRAFT, MODEL_FIX, MODEL_URLS } from "../game/data";
 import { fixSave, state } from "../game/store";
+import { GREZY_MISSILE, grezySplashDamage } from "../game/grezy-missile-rules";
 
 const loadout = { aircraft: "jet" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
 afterEach(() => Object.assign(input, { pitch: 0, roll: 0, joyActive: false }));
@@ -30,6 +31,13 @@ describe("Flight regressions", () => {
     const up = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...fix));
     expect(nose.z).toBeCloseTo(1); expect(nose.x).toBeCloseTo(0); expect(up.y).toBeCloseTo(1);
   });
+  it("rotates the Voidreaver missile's +Y nose onto flight +Z", () => {
+    const fix = MODEL_FIX["voidreaver"];
+    if (!fix) throw new Error("Missing Voidreaver missile orientation");
+    const nose = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(...fix));
+    expect(nose.z).toBeCloseTo(1);
+    expect(MODEL_URLS["voidreaver"]).toBeTruthy();
+  });
   it("lists Jet Grezy-345 in the hangar with nozzles behind the tail and keeps it through save sanitising", () => {
     const ac = AIRCRAFT.find((a) => a.id === "grezy345");
     expect(ac?.name).toBe("Jet Grezy-345");
@@ -39,12 +47,42 @@ describe("Flight regressions", () => {
     const save = fixSave({ ...state.save, owned: ["jet", "grezy345", "f16" as never], selected: "grezy345" });
     expect(save.owned).toEqual(["jet", "grezy345"]); expect(save.selected).toBe("grezy345");
   });
-  it("counts each player kill for the kill effect, but not wingman kills", () => {
-    const w = new World(3, loadout);
-    const [first, second] = w.ents.filter((e) => e.team === "enemy");
-    if (!first || !second) throw new Error("Missing mission enemies");
-    w.damage(first, 99999, "missile"); expect(w.killFxSerial).toBe(1);
-    w.damage(second, 99999, "wing"); expect(w.killFxSerial).toBe(1);
+  it("fires the 3D kill blast only for player kills with Jet Grezy-345", () => {
+    const standard = new World(3, loadout);
+    const normalEnemy = standard.ents.find((e) => e.team === "enemy");
+    if (!normalEnemy) throw new Error("Missing standard mission enemy");
+    standard.damage(normalEnemy, 99999, "missile");
+    expect(standard.killBursts).toHaveLength(0);
+
+    const grezy = new World(3, { ...loadout, aircraft: "grezy345" });
+    const [playerKill, wingKill] = grezy.ents.filter((e) => e.team === "enemy");
+    if (!playerKill || !wingKill) throw new Error("Missing Grezy mission enemies");
+    grezy.damage(playerKill, 99999, "missile");
+    expect(grezy.killBursts).toHaveLength(1);
+    grezy.damage(wingKill, 99999, "wing");
+    expect(grezy.killBursts).toHaveLength(1);
+  });
+  it("gives only Grezy the Voidreaver missile's speed, damage, and splash", () => {
+    const grezy = new World(3, { ...loadout, aircraft: "grezy345" });
+    grezy.fireMissile();
+    const missile = grezy.missiles[0];
+    expect(missile?.model).toBe("voidreaver");
+    expect(missile?.maxSpeed).toBe(GREZY_MISSILE.speed);
+    expect(missile?.dmg).toBe(GREZY_MISSILE.damage);
+    expect(missile?.blastRadius).toBe(GREZY_MISSILE.blastRadius);
+
+    const standard = new World(3, loadout);
+    standard.fireMissile();
+    const standardMissile = standard.missiles[0];
+    expect(standardMissile?.model).toBe("misil1");
+    expect(standardMissile?.maxSpeed).toBe(390);
+    expect(standardMissile?.blastRadius).toBeUndefined();
+  });
+  it("fades the Voidreaver splash damage to zero at its 80 m edge", () => {
+    expect(grezySplashDamage(0)).toBe(66);
+    expect(grezySplashDamage(40)).toBe(33);
+    expect(grezySplashDamage(80)).toBe(0);
+    expect(grezySplashDamage(-1)).toBe(0);
   });
   it("auto-levels both left and right banks instead of preserving tilt", () => {
     for (const angle of [-0.6, 0.6, 2]) {
