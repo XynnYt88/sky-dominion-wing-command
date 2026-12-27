@@ -1,6 +1,7 @@
 import { Environment, Lightformer, Sky, Stars } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Suspense, useMemo, useRef, useState } from "react";
+import { SafeBoundary } from "./SafeBoundary";
 import * as THREE from "three";
 import { MAPS, QUALITY, type Quality } from "./data";
 import { pollKeyboard, input } from "./input";
@@ -468,9 +469,11 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
   });
   return (
     <group ref={ref}>
-      <Suspense fallback={<ProxyJet color="#9aa" />}>
-        <GlbModel id={world.lo.aircraft} tint={paint} world={world} />
-      </Suspense>
+      <SafeBoundary name="player-jet" fallback={<ProxyJet color="#9aa" />}>
+        <Suspense fallback={<ProxyJet color="#9aa" />}>
+          <GlbModel id={world.lo.aircraft} tint={paint} world={world} fallback={<ProxyJet color="#9aa" />} />
+        </Suspense>
+      </SafeBoundary>
       {world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
@@ -789,10 +792,10 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Bullets world={world} />
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
-      <GrezyKillBlasts world={world} />
+      <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
-      {q.rays && !atm.overcast && !atm.night && <SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} />}
+      {q.rays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} /></SafeBoundary>}
     </>
   );
 }
