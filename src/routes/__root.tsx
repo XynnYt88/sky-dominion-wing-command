@@ -40,6 +40,14 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
   useEffect(() => {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    // After a new publish, an open tab can request old code chunks that no longer exist.
+    // Reload once to pick up the new build instead of showing the error page.
+    const msg = error instanceof Error ? error.message : String(error);
+    const stale = /dynamically imported module|Importing a module script failed|Failed to fetch|error loading dynamically|ChunkLoadError|Loading chunk/i.test(msg);
+    if (stale && typeof window !== "undefined" && Date.now() - Number(sessionStorage.getItem("chunk-reload") ?? 0) > 30_000) {
+      sessionStorage.setItem("chunk-reload", String(Date.now()));
+      window.location.reload();
+    }
   }, [error]);
 
   return (

@@ -1,4 +1,5 @@
 import { useGLTF } from "@react-three/drei";
+import { SafeBoundary } from "./SafeBoundary";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -54,7 +55,15 @@ function Batch({
 }
 
 /** Bake source-root corrections once and instance material batches instead of cloning every tree. */
-export function EnvironmentModels({ 
+export function EnvironmentModels(props: { id: string; size: number; placements: PropPlacement[] }) {
+  return (
+    <SafeBoundary name={`environment-${props.id}`}>
+      <EnvironmentModelsInner {...props} />
+    </SafeBoundary>
+  );
+}
+
+function EnvironmentModelsInner({ 
   id, 
   size, 
   placements 

@@ -1,14 +1,26 @@
 import { useGLTF } from "@react-three/drei";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
 import { normalizedModel } from "./model-rules";
 import type { World } from "./world";
 import { state } from "./store";
+import { SafeBoundary } from "./SafeBoundary";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
-export function GlbModel({ id, length = 16, tint, onReady, world }: { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World }) {
+type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World; fallback?: ReactNode };
+
+/** Error-safe wrapper: a model that fails to load renders nothing instead of crashing the game. */
+export function GlbModel(props: GlbProps) {
+  return (
+    <SafeBoundary name={`model-${props.id}`} onError={props.onReady} fallback={props.fallback}>
+      <GlbModelInner {...props} />
+    </SafeBoundary>
+  );
+}
+
+function GlbModelInner({ id, length = 16, tint, onReady, world }: GlbProps) {
   const gltf = useGLTF(MODEL_URLS[id] ?? "", false);
   const obj = useMemo(() => {
     const fix = MODEL_FIX[id] ?? [0, 0, 0];
@@ -195,5 +207,9 @@ export function Transport() {
 }
 
 export function preloadModels(ids: string[]) {
-  ids.forEach((id) => { const url = MODEL_URLS[id]; if (url) useGLTF.preload(url, false); });
+  ids.forEach((id) => {
+    const url = MODEL_URLS[id];
+    if (!url) return;
+    try { useGLTF.preload(url, false); } catch (error) { console.warn(`[preload] ${id} failed`, error); }
+  });
 }

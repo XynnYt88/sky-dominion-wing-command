@@ -11,6 +11,34 @@ import { sfx } from "./audio";
 import { preloadModels } from "./Models";
 import { CinematicRecorder } from "./recording";
 import * as THREE from "three";
+import { Component, type ReactNode } from "react";
+
+/** Keeps a crash inside a mission from replacing the whole app with the root error page. */
+class GameCrashGuard extends Component<{ children: ReactNode }, { error: string | null }> {
+  override state = { error: null as string | null };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  override componentDidCatch(error: unknown) {
+    console.error("[GameCrashGuard]", error);
+  }
+  override render() {
+    if (!this.state.error) return this.props.children;
+    const lowerQuality = () => update((s) => { s.settings.quality = "low"; s.runKey++; s.paused = false; });
+    return (
+      <div className="overlay">
+        <div className="mil-panel pause">
+          <h2 className="mil-title">SYSTEM FAULT</h2>
+          <p className="desc">The mission hit a graphics or loading error on this device. Retry, or lower graphics quality.</p>
+          <p className="desc" style={{ opacity: 0.6, fontSize: 12 }}>{this.state.error.slice(0, 160)}</p>
+          <button className="mil-btn" onClick={() => update((s) => { s.runKey++; s.paused = false; })}>Retry mission</button>
+          <button className="mil-btn" onClick={lowerQuality}>Retry on Low graphics</button>
+          <button className="mil-btn" onClick={() => go("menu")}>Main menu</button>
+        </div>
+      </div>
+    );
+  }
+}
 
 function GameView() {
   const g = useGame();
@@ -77,7 +105,10 @@ function GameView() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 45000 }}>
+        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 45000 }} onCreated={({ gl }) => {
+          // Mobile GPUs can drop the WebGL context under memory pressure; allow the browser to restore it.
+          gl.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); update((s) => (s.paused = true)); }, false);
+        }}>
           <GameScene world={world} quality={g.settings.quality} paint={paint} />
         </Canvas>
       </div>
@@ -123,7 +154,7 @@ export function Game() {
     if (import.meta.env.DEV && p && MISSIONS.find((m) => m.id === +p)) update((s) => { s.missionId = +p; s.screen = "game"; s.runKey++; });
   }, []);
   switch (g.screen) {
-    case "game": return <GameView key={g.runKey} />;
+    case "game": return <GameCrashGuard key={g.runKey}><GameView /></GameCrashGuard>;
     case "hangar": return <Hangar />;
     case "missions": return <MissionSelect />;
     case "briefing": return <Briefing />;
