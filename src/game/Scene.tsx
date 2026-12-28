@@ -1,6 +1,6 @@
 import { Environment, Lightformer, Sky, Stars } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SafeBoundary } from "./SafeBoundary";
 import * as THREE from "three";
 import { MAPS, QUALITY, type Quality } from "./data";
