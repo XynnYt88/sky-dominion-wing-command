@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { AIRCRAFT, CHATTER, MAPS, MISSIONS, WEAPONS, WINGMEN, type AircraftId, type Mission, type Speaker, type Trigger, type UpgradeId, type WeaponId } from "./data";
 import { makeHeight, rng, START_Z, WORLD } from "./terrain";
 import { explosion, fx } from "./particles";
+import { waterBurst } from "./fx/gpu-pool";
 import { sfx } from "./audio";
 import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
@@ -1291,6 +1292,7 @@ export class World {
   }
 
   splash(pos: THREE.Vector3, count: number) {
+    waterBurst(pos.x, pos.z, Math.min(2.5, count / 18));
     for (let i = 0; i < count; i++) {
       const angle = i * Math.PI * 2 / count;
       fx.smoke.emit(pos.x + Math.cos(angle) * 10, Math.max(2, pos.y), pos.z + Math.sin(angle) * 10, Math.cos(angle) * 16, 8 + Math.random() * 15, Math.sin(angle) * 16, 1.8, 4, 16, 0.9, 0.96, 1, 0.7, 8);

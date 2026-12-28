@@ -7,6 +7,7 @@ import { normalizedModel } from "./model-rules";
 import type { World } from "./world";
 import { state } from "./store";
 import { SafeBoundary } from "./SafeBoundary";
+import { applyPaintWear } from "./fx/paint-wear";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
 type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World; fallback?: ReactNode };
@@ -42,8 +43,22 @@ function GlbModelInner({ id, length = 16, tint, onReady, world }: GlbProps) {
         }
       }
     });
+    if (world) {
+      // Player jet: PBR paint wear and scratches, sized in metres of the normalized airframe.
+      wrap.updateMatrixWorld(true);
+      const ws = new THREE.Vector3();
+      inner.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.getWorldScale(ws);
+        const unit = (Math.abs(ws.x) + Math.abs(ws.y) + Math.abs(ws.z)) / 3 || 1;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        const worn = mats.map((mt) => applyPaintWear(tc ? mt : mt.clone(), unit));
+        m.material = Array.isArray(m.material) ? worn : (worn[0] ?? m.material);
+      });
+    }
     return wrap;
-  }, [gltf, id, length, tint]);
+  }, [gltf, id, length, tint, world]);
   const mixer = useMemo(() => {
     if (id === "gd55") {
       const source = gltf.animations[0];

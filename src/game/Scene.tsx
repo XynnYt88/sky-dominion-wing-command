@@ -21,6 +21,9 @@ import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
+import { CinematicPost } from "./fx/CinematicPost";
+import { GpuParticles } from "./fx/GpuParticles";
+import { gpuFx } from "./fx/gpu-pool";
 import { Ecosystem } from "./Ecosystem";
 
 const tv = new THREE.Vector3();
@@ -44,15 +47,16 @@ export function atmosphere(world: World) {
   return { fog, density, sunDir, sunColor, sunI, overcast, night };
 }
 
-function Lights({ world, shadows }: { world: World; shadows: boolean }) {
+function Lights({ world, shadows, post }: { world: World; shadows: boolean; post: boolean }) {
   const a = useMemo(() => atmosphere(world), [world]);
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
   const { scene } = useThree();
   useMemo(() => {
-    scene.fog = new THREE.FogExp2(a.fog, a.density);
+    // With the cinematic pass, part of the haze moves into its height/sun-aware scattering.
+    scene.fog = new THREE.FogExp2(a.fog, a.density * (post ? 0.55 : 1));
     scene.background = new THREE.Color(a.fog);
-  }, [scene, a]);
+  }, [scene, a, post]);
   useFrame(() => {
     const p = world.player.pos;
     if (sun.current) {
@@ -360,12 +364,32 @@ function Clouds({ world, count }: { world: World; count: number }) {
   const mat = useMemo(() => {
     const m = new THREE.MeshBasicMaterial({ map: tex, color, transparent: true, depthWrite: false, opacity: w === "clear" ? 0.9 : 0.96, fog: true });
     // fade puffs that get close to the camera so flying through a cloud never shows hard quad edges
+    // Sun-lit volume: thin edges light up when looking toward the sun (forward Mie scattering,
+    // the "silver lining"), dense cores and puff bases stay shaded, and the far side of a cloud
+    // away from the sun is cooler and darker.
+    const a = atmosphere(world);
+    const sunCol = new THREE.Color(a.sunColor).multiplyScalar(a.night ? 0.2 : a.overcast ? 0.35 : 1);
     m.onBeforeCompile = (sh) => {
-      sh.vertexShader = "varying float vCloudDist;\n" + sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n vCloudDist = -mvPosition.z;");
-      sh.fragmentShader = "varying float vCloudDist;\n" + sh.fragmentShader.replace("#include <alphatest_fragment>", "diffuseColor.a *= smoothstep(40.0, 260.0, vCloudDist);\n#include <alphatest_fragment>");
+      sh.uniforms["uSunDir"] = { value: a.sunDir.clone().normalize() };
+      sh.uniforms["uSunCol"] = { value: sunCol };
+      sh.vertexShader = "varying float vCloudDist; varying vec3 vCloudWorld; varying vec2 vCloudUv;\n" + sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n vCloudDist = -mvPosition.z; vCloudWorld = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz; vCloudUv = uv;");
+      sh.fragmentShader = "varying float vCloudDist; varying vec3 vCloudWorld; varying vec2 vCloudUv; uniform vec3 uSunDir; uniform vec3 uSunCol;\n" + sh.fragmentShader.replace("#include <alphatest_fragment>", `
+        {
+          vec3 vd = normalize(vCloudWorld - cameraPosition);
+          float mu = dot(vd, uSunDir);
+          float hg = (1.0 - 0.36) / pow(1.0 + 0.36 - 1.2 * mu, 1.5);
+          float thin = 1.0 - smoothstep(0.1, 0.8, diffuseColor.a);
+          float base = smoothstep(0.0, 0.55, vCloudUv.y);
+          diffuseColor.rgb *= mix(vec3(0.84, 0.87, 0.93), vec3(1.0), base * 0.7 + 0.3 * max(uSunDir.y, 0.0));
+          diffuseColor.rgb += uSunCol * hg * (0.06 + thin * 0.22);
+          diffuseColor.rgb *= 0.92 + 0.08 * (mu * 0.5 + 0.5);
+        }
+        diffuseColor.a *= smoothstep(40.0, 260.0, vCloudDist);
+#include <alphatest_fragment>`);
     };
+    m.customProgramCacheKey = () => "cloud-sunlit";
     return m;
-  }, [tex, color, w]);
+  }, [tex, color, w, world]);
   const m = useMemo(() => new THREE.Matrix4(), []);
   const s = useMemo(() => new THREE.Vector3(), []);
   useLayoutEffect(() => {
@@ -826,7 +850,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
   const q = QUALITY[quality];
   const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const atm = useMemo(() => atmosphere(world), [world]);
-  useMemo(() => { fx.fire.clear(); fx.smoke.clear(); }, [world]);
+  useMemo(() => { fx.fire.clear(); fx.smoke.clear(); gpuFx.clear(); gpuFx.ground = (x, z) => world.height(x, z); }, [world]);
   const readyRef = useRef(false);
   useFrame(({ gl }) => {
     if (!readyRef.current && world.t > 0.3) {
@@ -837,7 +861,7 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
   return (
     <>
       <Stepper world={world} />
-      <Lights world={world} shadows={q.shadows} />
+      <Lights world={world} shadows={q.shadows} post={q.post} />
       <Terrain world={world} seg={q.seg} />
       <Water world={world} />
       <Vegetation world={world} count={PROP_BUDGET[quality]} />
@@ -856,11 +880,13 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Bullets world={world} />
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
+      <SafeBoundary name="gpu-particles"><GpuParticles quality={quality} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
       <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
-      {q.rays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} /></SafeBoundary>}
+      {q.post && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={quality === "ultra" ? 4 : 2} /></SafeBoundary>}
+      {q.rays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} renderScene={!q.post} /></SafeBoundary>}
     </>
   );
 }
