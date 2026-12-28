@@ -20,7 +20,7 @@ void main(){
   gl_FragColor = vec4(uColor * rays * uStrength, 1.0);
 }`;
 
-export function SunShafts({ sunDir, color, strength = 0.85 }: { sunDir: THREE.Vector3; color: string; strength?: number }) {
+export function SunShafts({ sunDir, color, strength = 0.85, renderScene = true }: { sunDir: THREE.Vector3; color: string; strength?: number; renderScene?: boolean }) {
   const { gl, size } = useThree();
   const res = useMemo(() => {
     const rt = new THREE.WebGLRenderTarget(256, 256, { depthBuffer: true, type: THREE.UnsignedByteType });
@@ -48,8 +48,11 @@ export function SunShafts({ sunDir, color, strength = 0.85 }: { sunDir: THREE.Ve
   useEffect(() => () => { res.rt.dispose(); res.black.dispose(); res.mat.dispose(); }, [res]);
 
   useFrame(({ scene, camera }) => {
-    gl.setRenderTarget(null);
-    gl.render(scene, camera);
+    // When CinematicPost already drew the frame, only add the rays on top.
+    if (renderScene) {
+      gl.setRenderTarget(null);
+      gl.render(scene, camera);
+    }
 
     // Sun position on screen; fade out as it leaves the view.
     camera.getWorldDirection(res.f);
@@ -97,6 +100,6 @@ export function SunShafts({ sunDir, color, strength = 0.85 }: { sunDir: THREE.Ve
     gl.setRenderTarget(null);
     gl.render(res.quadScene, res.ortho);
     gl.autoClear = ac;
-  }, 1);
+  }, renderScene ? 1 : 2);
   return null;
 }
