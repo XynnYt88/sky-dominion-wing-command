@@ -3,6 +3,10 @@ import { useEffect, useMemo, useState, useRef } from "react";
 import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
 import { GameScene } from "./Scene";
 import { HUD, PauseMenu } from "./HUD";
+import { PerfOverlay } from "./PerfOverlay";
+import { detectDeviceCapabilities } from "./graphics/deviceDetect";
+import { perfMonitor } from "./graphics/perfMonitor";
+import { VIEW_DISTANCE_FAR } from "./graphics/presets";
 import { Achievements, Briefing, Debrief, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
 import { Shop } from "./Shop";
 import { applyResult, go, state, update, useGame } from "./store";
@@ -84,6 +88,13 @@ function GameView() {
   }, [world, g.save.selected]);
   useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
   const q = QUALITY[g.settings.quality];
+  const gfx = g.settings.graphics;
+  const caps = useMemo(() => detectDeviceCapabilities(), []);
+  useEffect(() => { perfMonitor.reset(gfx.renderScale); }, [gfx.renderScale, g.runKey]);
+  const baseDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const targetDpr = Math.max(0.5, Number((baseDpr * gfx.renderScale).toFixed(2)));
+  const useMsaa = gfx.antiAliasing === "msaa" && caps.support.msaa;
+  const farDist = VIEW_DISTANCE_FAR[gfx.viewDistance];
   const paint = (PAINTS.find((p) => p.id === (g.save.paint[g.save.selected] ?? "factory")) ?? PAINTS[0]).color;
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -106,13 +117,14 @@ function GameView() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        <Canvas dpr={Math.min(q.dpr, window.devicePixelRatio || 1)} gl={{ antialias: q.aa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={q.shadows ? "soft" : false} camera={{ fov: 70, near: 0.5, far: 45000 }} onCreated={({ gl }) => {
+        <Canvas dpr={targetDpr} gl={{ antialias: useMsaa, powerPreference: "high-performance", toneMapping: THREE.ACESFilmicToneMapping }} shadows={gfx.shadowQuality !== "off" ? (gfx.shadowQuality === "high" ? "soft" : true) : false} camera={{ fov: 70, near: 0.5, far: farDist }} onCreated={({ gl }) => {
           // Mobile GPUs can drop the WebGL context under memory pressure; allow the browser to restore it.
           gl.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); update((s) => (s.paused = true)); }, false);
         }}>
-          <GameScene world={world} quality={g.settings.quality} paint={paint} />
+          <GameScene world={world} quality={g.settings.quality} paint={paint} graphics={gfx} />
         </Canvas>
       </div>
+      <PerfOverlay config={gfx} />
       <HUD world={world} onPause={() => update((s) => (s.paused = true))} recording={recording} recordingUrl={recordingUrl} recordingError={recordingError} onContinue={finish} onStopRecord={() => recorder.current.stop()} onRecord={() => {
         const canvas = document.querySelector<HTMLCanvasElement>(".game-canvas canvas");
         if (!canvas) return;

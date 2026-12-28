@@ -22,6 +22,20 @@ import { VoidreaverStandIn } from "./fx/FxPreview";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
 import { CinematicPost } from "./fx/CinematicPost";
+import { perfMonitor } from "./graphics/perfMonitor";
+import { detectDeviceCapabilities } from "./graphics/deviceDetect";
+import {
+  CLOUD_COUNT_BY_QUALITY,
+  FX_MULTIPLIER,
+  PROP_COUNT_BY_DETAIL,
+  SHADOW_MAP_SIZE,
+  TERRAIN_SEGMENTS,
+  VIEW_DISTANCE_FAR,
+  WATER_SEGMENTS,
+  legacyQualityFromConfig,
+  needsCinematicPost,
+} from "./graphics/presets";
+import type { GraphicsConfig } from "./graphics/types";
 import { GpuParticles } from "./fx/GpuParticles";
 import { gpuFx } from "./fx/gpu-pool";
 import { Ecosystem } from "./Ecosystem";
@@ -47,7 +61,7 @@ export function atmosphere(world: World) {
   return { fog, density, sunDir, sunColor, sunI, overcast, night };
 }
 
-function Lights({ world, shadows, post }: { world: World; shadows: boolean; post: boolean }) {
+function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }: { world: World; shadows: boolean; shadowSize?: number; post: boolean; reflections?: "off" | "low" | "high" }) {
   const a = useMemo(() => atmosphere(world), [world]);
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
@@ -71,12 +85,12 @@ function Lights({ world, shadows, post }: { world: World; shadows: boolean; post
       {!a.overcast && !a.night && <Sky distance={45000} sunPosition={a.sunDir.clone().multiplyScalar(100).toArray()} turbidity={a.overcast ? 12 : 6} rayleigh={world.mission.time === "day" ? 1.2 : 3} mieCoefficient={0.006} mieDirectionalG={0.85} />}
       {a.night && <Stars radius={5000} depth={500} count={3000} factor={60} fade />}
       <hemisphereLight ref={hemi} args={[a.night ? "#5a6c90" : "#dfeaff", a.night ? "#1a1a20" : "#5a5040", 0.9]} />
-      <directionalLight ref={sun} color={a.sunColor} intensity={a.sunI} castShadow={shadows} shadow-mapSize={[1024, 1024]} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} shadow-camera-far={2000} />
-      <Environment frames={1} resolution={64}>
+      <directionalLight ref={sun} color={a.sunColor} intensity={a.sunI} castShadow={shadows && shadowSize > 0} shadow-mapSize={[Math.max(256, shadowSize), Math.max(256, shadowSize)]} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} shadow-camera-far={2000} />
+      {reflections !== "off" && <Environment frames={1} resolution={reflections === "high" ? 128 : 64}>
         <Lightformer intensity={a.night ? 0.4 : 2} position={[0, 5, 0]} scale={[10, 10, 1]} rotation-x={Math.PI / 2} />
         <Lightformer intensity={a.night ? 0.2 : 1} color="#9bb8d8" position={[-5, 1, -1]} rotation-y={Math.PI / 2} scale={[20, 1, 1]} />
         <Lightformer intensity={a.night ? 0.2 : 1} color={a.sunColor} position={[5, 1, 1]} rotation-y={-Math.PI / 2} scale={[20, 2, 1]} />
-      </Environment>
+      </Environment>}
     </>
   );
 }
@@ -180,12 +194,12 @@ export function terrainSplatMaterial(map: { mid: string; low: string; high: stri
   return m;
 }
 
-function Water({ world }: { world: World }) {
+function Water({ world, segments = 48, reflections = "low" }: { world: World; segments?: number; reflections?: "off" | "low" | "high" }) {
   const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const w = world.mission.weather;
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAmp: { value: w === "storm" ? 2.4 : w === "heavyrain" ? 1.8 : 1 } }), [w]);
   const mat = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ color: map.water, roughness: 0.12, metalness: 0.35, transparent: true, opacity: 0.92 });
+    const m = new THREE.MeshStandardMaterial({ color: map.water, roughness: reflections === "high" ? 0.08 : reflections === "off" ? 0.42 : 0.16, metalness: reflections === "off" ? 0.05 : 0.35, transparent: true, opacity: 0.92 });
     m.onBeforeCompile = (s) => {
       s.uniforms["uTime"] = uniforms.uTime;
       s.uniforms["uAmp"] = uniforms.uAmp;
@@ -214,7 +228,7 @@ function Water({ world }: { world: World }) {
   });
   return (
     <mesh ref={ref} rotation-x={-Math.PI / 2} material={mat} receiveShadow>
-      <planeGeometry args={[30000, 30000, 60, 60]} />
+      <planeGeometry args={[30000, 30000, segments, segments]} />
     </mesh>
   );
 }
@@ -846,8 +860,67 @@ function StrikeCity() {
   return <Suspense fallback={null}><EnvironmentModels id="city" size={1100} placements={placements} /></Suspense>;
 }
 
-export function GameScene({ world, quality, paint }: { world: World; quality: Quality; paint: string }) {
-  const q = QUALITY[quality];
+function PerformanceDriver({ config }: { config: GraphicsConfig }) {
+  const { gl, camera, scene } = useThree();
+  const lastDpr = useRef(0);
+  const anisoApplied = useRef(0);
+
+  useEffect(() => {
+    const far = VIEW_DISTANCE_FAR[config.viewDistance];
+    if ((camera as THREE.PerspectiveCamera).far !== far) {
+      (camera as THREE.PerspectiveCamera).far = far;
+      (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
+    }
+  }, [camera, config.viewDistance]);
+
+  useFrame((_, dt) => {
+    perfMonitor.record(dt, config, {
+      calls: gl.info.render.calls,
+      triangles: gl.info.render.triangles,
+      geometries: gl.info.memory.geometries,
+      textures: gl.info.memory.textures,
+    });
+    const baseDpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2.5);
+    const targetDpr = Math.max(0.5, Number((baseDpr * perfMonitor.effectiveScale).toFixed(2)));
+    if (Math.abs(targetDpr - lastDpr.current) >= 0.04) {
+      lastDpr.current = targetDpr;
+      gl.setPixelRatio(targetDpr);
+    }
+    if (anisoApplied.current !== config.anisotropicFiltering) {
+      anisoApplied.current = config.anisotropicFiltering;
+      const cap = detectDeviceCapabilities().support.maxAnisotropy;
+      const lvl = Math.min(config.anisotropicFiltering, cap);
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const mats = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+        for (const m of mats) {
+          const tex = (m as THREE.MeshStandardMaterial).map;
+          if (tex && tex.anisotropy !== lvl) {
+            tex.anisotropy = lvl;
+            tex.needsUpdate = true;
+          }
+        }
+      });
+    }
+  });
+  return null;
+}
+
+export function GameScene({ world, quality, paint, graphics }: { world: World; quality: Quality; paint: string; graphics?: GraphicsConfig }) {
+  const effectiveQuality: Quality = graphics ? legacyQualityFromConfig(graphics) : quality;
+  const q = QUALITY[effectiveQuality];
+  const shadowSize = graphics ? SHADOW_MAP_SIZE[graphics.shadowQuality] : (q.shadows ? 1024 : 0);
+  const shadowsOn = shadowSize > 0;
+  const terrainSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
+  const waterSeg = graphics ? WATER_SEGMENTS[graphics.waterQuality] : 48;
+  const cloudCount = graphics ? CLOUD_COUNT_BY_QUALITY[graphics.cloudQuality] : q.clouds;
+  const propCount = graphics ? PROP_COUNT_BY_DETAIL[graphics.objectDetail] : PROP_BUDGET[effectiveQuality];
+  const fxScale = graphics ? FX_MULTIPLIER[graphics.fxQuality] * perfMonitor.dynamicFxScale : 1;
+  const rainCount = Math.round(q.rain * fxScale);
+  const usePost = graphics ? needsCinematicPost(graphics) : q.post;
+  const useRays = graphics ? graphics.godRays : q.rays;
+  const reflections = graphics ? graphics.reflections : (q.post ? "high" : "low");
+  const msaaSamples = graphics ? (graphics.antiAliasing === "msaa" ? (graphics.preset === "ultra" ? 4 : 2) : 0) : (quality === "ultra" ? 4 : 2);
   const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
   const atm = useMemo(() => atmosphere(world), [world]);
   useMemo(() => { fx.fire.clear(); fx.smoke.clear(); gpuFx.clear(); gpuFx.ground = (x, z) => world.height(x, z); }, [world]);
@@ -860,19 +933,20 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
   });
   return (
     <>
+      {graphics && <PerformanceDriver config={graphics} />}
       <Stepper world={world} />
-      <Lights world={world} shadows={q.shadows} post={q.post} />
-      <Terrain world={world} seg={q.seg} />
-      <Water world={world} />
-      <Vegetation world={world} count={PROP_BUDGET[quality]} />
-      <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={quality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
+      <Lights world={world} shadows={shadowsOn} shadowSize={shadowSize} post={usePost} reflections={reflections} />
+      <Terrain world={world} seg={terrainSeg} />
+      <Water world={world} segments={waterSeg} reflections={reflections} />
+      <Vegetation world={world} count={propCount} />
+      <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {(map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.mission.type === "strike" && <StrikeCity />}
       {world.mission.id === 23 && <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={[{ x: 0, y: bastionHeight(0, BASTION.targetZ), z: BASTION.targetZ }]} /></Suspense>}
       {map.id === "volcano" && <Volcano world={world} />}
-      <Clouds world={world} count={q.clouds} />
-      <Rain world={world} count={q.rain} />
+      {cloudCount > 0 && <Clouds world={world} count={cloudCount} />}
+      {rainCount > 0 && <Rain world={world} count={rainCount} />}
       <Lightning world={world} />
       <PlayerView world={world} paint={paint} />
       <Entities world={world} />
@@ -880,13 +954,13 @@ export function GameScene({ world, quality, paint }: { world: World; quality: Qu
       <Bullets world={world} />
       <Particles pool={fx.smoke} additive={false} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} />
       <Particles pool={fx.fire} additive light={1} />
-      <SafeBoundary name="gpu-particles"><GpuParticles quality={quality} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
+      <SafeBoundary name="gpu-particles"><GpuParticles quality={effectiveQuality} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
       <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
-      {q.post && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={quality === "ultra" ? 4 : 2} /></SafeBoundary>}
-      {q.rays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} renderScene={!q.post} /></SafeBoundary>}
+      {usePost && graphics && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={msaaSamples} config={graphics} /></SafeBoundary>}
+      {useRays && !atm.overcast && !atm.night && <SafeBoundary name="sun-shafts"><SunShafts sunDir={atm.sunDir} color={world.mission.time === "day" ? "#fff1d0" : "#ffb27a"} strength={world.mission.time === "day" ? 0.75 : 1.25} renderScene={!usePost} samples={graphics?.volumetricClouds === "high" ? 32 : 16} /></SafeBoundary>}
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { GraphicsSettings } from "./GraphicsSettings";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Suspense, useRef, useState } from "react";
@@ -292,34 +293,10 @@ export function Briefing() {
 }
 
 export function SettingsScreen() {
-  const g = useGame();
-  const s = g.settings;
   return (
-    <div className="screen">
-      <TopBar title="SETTINGS" />
-      <div className="mil-panel settings">
-        <div className="kicker">Graphics quality</div>
-        <div className="mil-row">
-          {(Object.keys(QUALITY) as Quality[]).map((q) => (
-            <button key={q} className={`mil-chip ${s.quality === q ? "on" : ""}`} onClick={() => update((st) => (st.settings.quality = q))}>{q}</button>
-          ))}
-        </div>
-        <small className="desc">Low/Medium recommended for most Android phones. High/Ultra add shadows, more trees and sharper rendering.</small>
-        <label className="mil-field">Control sensitivity {s.sensitivity.toFixed(1)}
-          <input type="range" min={0.4} max={2} step={0.1} value={s.sensitivity} onChange={(e) => update((st) => (st.settings.sensitivity = +e.target.value))} />
-        </label>
-        <label className="mil-field">Master volume {Math.round(s.volume * 100)}%
-          <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => update((st) => (st.settings.volume = +e.target.value))} />
-        </label>
-        {([["invert", "Invert pitch"], ["autoLevel", "Auto-level assist"], ["voice", "Voiced radio chatter"], ["subtitles", "Subtitles"]] as const).map(([k, l]) => (
-          <label key={k} className="mil-toggle">
-            <input type="checkbox" checked={s[k]} onChange={(e) => update((st) => ((st.settings[k] as boolean) = e.target.checked))} /> {l}
-          </label>
-        ))}
-        <div className="kicker">Controls</div>
-        <small className="desc">Touch: left side = flight stick (drag down to pull up), right edge = throttle (top = afterburner, bottom = airbrake). Keyboard: V Cobra, hold B air brake, WASD/arrows, Shift/Ctrl throttle, Space gun, F missile, Q weapon, E flares, T target, C camera, R wing orders, Esc pause.</small>
-        <button className="mil-btn danger" onClick={() => { if (confirm("Reset all progress?")) { localStorage.removeItem("fj_save"); location.reload(); } }}>Reset progress</button>
-      </div>
+    <div className="screen gs-screen">
+      <TopBar title="GRAPHICS & SETTINGS" />
+      <GraphicsSettings />
     </div>
   );
 }

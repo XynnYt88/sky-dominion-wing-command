@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { missionCg } from "./gacha-rules";
 import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type UpgradeId, type WeaponId } from "./data";
+import { detectDeviceCapabilities } from "./graphics/deviceDetect";
+import { buildRecommendedConfig, clonePreset, legacyQualityFromConfig, sanitizeGraphicsConfig } from "./graphics/presets";
+import type { GraphicsConfig, GraphicsPresetId } from "./graphics/types";
 
 export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "achievements" | "shop" | "game" | "debrief";
 
@@ -23,6 +26,7 @@ export interface Save {
 }
 export interface Settings {
   quality: Quality;
+  graphics: GraphicsConfig;
   sensitivity: number;
   invert: boolean;
   volume: number;
@@ -50,13 +54,54 @@ const defSave: Save = {
   upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, completed: {}, achievements: [],
   stats: { kills: 0, ships: 0, gunKills: 0, missions: 0 },
 };
-const defSettings: Settings = { quality: "medium", sensitivity: 1, invert: false, volume: 0.8, voice: true, subtitles: true, autoLevel: true };
+
+function makeDefaultSettings(): Settings {
+  const caps = detectDeviceCapabilities();
+  const graphics = buildRecommendedConfig(caps);
+  return {
+    quality: legacyQualityFromConfig(graphics),
+    graphics,
+    sensitivity: 1,
+    invert: false,
+    volume: 0.8,
+    voice: true,
+    subtitles: true,
+    autoLevel: true,
+  };
+}
 
 function load<T>(key: string, def: T): T {
   if (typeof window === "undefined") return def;
   try {
     const v = localStorage.getItem(key);
     return v ? { ...def, ...JSON.parse(v) } : def;
+  } catch {
+    return def;
+  }
+}
+
+function loadSettings(): Settings {
+  const def = makeDefaultSettings();
+  if (typeof window === "undefined") return def;
+  try {
+    const raw = localStorage.getItem("fj_settings");
+    if (!raw) return def;
+    const parsed = JSON.parse(raw) as Partial<Settings>;
+    const caps = detectDeviceCapabilities();
+    const basePreset = parsed.graphics?.preset && parsed.graphics.preset !== "custom"
+      ? clonePreset(parsed.graphics.preset)
+      : def.graphics;
+    const mergedGraphics = sanitizeGraphicsConfig(
+      { ...basePreset, ...(parsed.graphics ?? {}) },
+      caps,
+    );
+    const merged: Settings = {
+      ...def,
+      ...parsed,
+      graphics: mergedGraphics,
+      quality: legacyQualityFromConfig(mergedGraphics),
+    };
+    return merged;
   } catch {
     return def;
   }
@@ -74,7 +119,7 @@ export const state = {
   screen: "menu" as Screen,
   missionId: 1,
   save: fixSave(load("fj_save", defSave)),
-  settings: load("fj_settings", defSettings),
+  settings: loadSettings(),
   result: null as Result | null,
   paused: false,
   runKey: 0,
@@ -85,11 +130,38 @@ export function update(fn: (s: typeof state) => void) {
   fn(state);
   version++;
   if (typeof window !== "undefined") {
-    localStorage.setItem("fj_save", JSON.stringify(state.save));
-    localStorage.setItem("fj_settings", JSON.stringify(state.settings));
+    try {
+      localStorage.setItem("fj_save", JSON.stringify(state.save));
+      localStorage.setItem("fj_settings", JSON.stringify(state.settings));
+    } catch {
+      // ignore storage quota errors on restricted WebViews
+    }
   }
   listeners.forEach((l) => l());
 }
+
+export function applyGraphics(next: GraphicsConfig) {
+  const caps = detectDeviceCapabilities();
+  const safe = sanitizeGraphicsConfig(next, caps);
+  update((s) => {
+    s.settings.graphics = safe;
+    s.settings.quality = legacyQualityFromConfig(safe);
+  });
+}
+
+export function applyGraphicsPreset(preset: Exclude<GraphicsPresetId, "custom">) {
+  applyGraphics(clonePreset(preset));
+}
+
+export function applyRecommendedGraphics() {
+  const caps = detectDeviceCapabilities();
+  applyGraphics(buildRecommendedConfig(caps));
+}
+
+export function resetGraphicsDefaults() {
+  applyGraphics(clonePreset("medium"));
+}
+
 export function useGame() {
   useSyncExternalStore(
     (l) => {
