@@ -8,21 +8,34 @@ import { Afterburner, puffTexture, terrainSplatMaterial } from "./Scene";
 import { makeHeight, rng } from "./terrain";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import type { World } from "./world";
+import { FrameLimiter } from "./FrameLimiter";
 
 const MAP = MAPS.islands;
 const SIZE = 7000;
 /** Orbit of the menu flyby: the selected jet flies a steady, wide circuit around the archipelago. */
 export const ORBIT = { radius: 2100, altitude: 560, speed: 150 } as const;
+/** Radius / altitude modulation: gentle S-turns (the curvature briefly reverses) and climbs. */
+const WOBBLE = { radial: 0.17, lobes: 3, climb: 70 } as const;
 
-/** Position and forward direction on the orbit at time t (seconds). */
+/**
+ * Position on the flight path at orbit angle a (radians). The radius breathes with three lobes,
+ * so the jet alternates between a long left-hand turn and short right-hand reversals.
+ */
+export function pathAt(a: number, out = new THREE.Vector3()) {
+  const r = ORBIT.radius * (1 + WOBBLE.radial * Math.sin(WOBBLE.lobes * a));
+  out.set(
+    Math.cos(a) * r,
+    ORBIT.altitude + Math.sin(a * 2 + 0.6) * WOBBLE.climb + Math.sin(a * 5) * 14,
+    Math.sin(a) * r,
+  );
+  return out;
+}
+
+/** Position and forward direction on the orbit at time t (seconds), at the cruise speed. */
 export function orbitAt(t: number, out = new THREE.Vector3(), dir = new THREE.Vector3()) {
   const a = (t * ORBIT.speed) / ORBIT.radius;
-  out.set(
-    Math.cos(a) * ORBIT.radius,
-    ORBIT.altitude + Math.sin(a * 3) * 18,
-    Math.sin(a) * ORBIT.radius,
-  );
-  dir.set(-Math.sin(a), 0, Math.cos(a));
+  pathAt(a, out);
+  pathAt(a + 0.002, dir).sub(out).normalize();
   return { pos: out, dir };
 }
 
@@ -118,70 +131,135 @@ function CloudField() {
   );
 }
 
+const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt);
+
 function Flyby({ aircraftId }: { aircraftId: string }) {
   const ac = AIRCRAFT.find((a) => a.id === aircraftId) ?? AIRCRAFT[0]!;
   const jet = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
   const fxWorld = useMemo(() => ({ t: 0, throttle: 0.85, ab: false }), []);
   const camera = useThree((st) => st.camera);
-  const tmp = useMemo(
+  // every vector / quaternion is allocated once; the frame loop only mutates them
+  const k = useMemo(
     () => ({
+      a: 1.2, // orbit angle (start on the open-water side)
+      speed: ORBIT.speed as number,
       pos: new THREE.Vector3(),
+      ahead: new THREE.Vector3(),
       dir: new THREE.Vector3(),
+      prevDir: new THREE.Vector3(),
       look: new THREE.Vector3(),
-      cam: new THREE.Vector3(),
       side: new THREE.Vector3(),
+      up: new THREE.Vector3(0, 1, 0),
+      desired: new THREE.Vector3(),
+      offset: new THREE.Vector3(0, 6, -34),
+      lookOff: new THREE.Vector3(),
+      lookTarget: new THREE.Vector3(),
+      q: new THREE.Quaternion(),
+      qTarget: new THREE.Quaternion(),
+      m: new THREE.Matrix4(),
+      bank: 0,
+      lateral: 0,
+      ab: 0,
+      init: false,
     }),
     [],
   );
   useEffect(() => () => (camera as THREE.PerspectiveCamera).clearViewOffset(), [camera]);
-  useFrame(({ camera, clock, size }) => {
+  useFrame(({ camera, clock, size }, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.05);
     // shift the frame so the jet sits in the open right side on wide screens (menu buttons are on the left)
     const cam = camera as THREE.PerspectiveCamera;
-    const shift = size.width > size.height ? -0.34 : 0;
+    const shift = size.width > size.height ? -0.3 : 0;
     if (cam.view?.offsetX !== shift * size.width)
       cam.setViewOffset(size.width, size.height, shift * size.width, 0, size.width, size.height);
-    const t = clock.elapsedTime + 6;
+    const t = clock.elapsedTime;
     fxWorld.t = t;
-    fxWorld.ab = Math.sin(t * 0.35) > 0.55; // occasional afterburner bursts
-    const { pos, dir } = orbitAt(t, tmp.pos, tmp.dir);
+
+    // afterburner bursts every ~18 s; speed eases up while lit (no sudden jumps)
+    const abOn = Math.sin(t * 0.35 + 1.1) > 0.62;
+    fxWorld.ab = abOn;
+    k.ab += ((abOn ? 1 : 0) - k.ab) * damp(1.6, dt);
+    const cruise = ORBIT.speed * (1 + 0.16 * k.ab);
+    k.speed += (cruise - k.speed) * damp(0.8, dt);
+    fxWorld.throttle = 0.78 + 0.22 * k.ab;
+
+    // advance along the path by arc length so ground speed stays constant through the lobes
+    const r = ORBIT.radius * (1 + WOBBLE.radial * Math.sin(WOBBLE.lobes * k.a));
+    k.a += (k.speed * dt) / r;
+    pathAt(k.a, k.pos);
+    pathAt(k.a + 0.004, k.ahead);
+    k.prevDir.copy(k.init ? k.dir : k.dir.copy(k.ahead).sub(k.pos).normalize());
+    k.dir.copy(k.ahead).sub(k.pos).normalize();
+
+    // bank from the measured turn rate (coordinated-turn feel), smoothed so it never snaps
+    const yawRate = dt > 0 ? (k.prevDir.z * k.dir.x - k.prevDir.x * k.dir.z) / dt : 0;
+    const bankTarget = THREE.MathUtils.clamp(yawRate * k.speed * 0.045, -1.05, 1.05);
+    k.bank += (bankTarget - k.bank) * damp(1.8, dt);
+
     const g = jet.current;
     if (g) {
-      g.position.copy(pos);
-      g.lookAt(tmp.look.copy(pos).add(dir));
-      g.rotateZ(-0.32); // bank into the turn
+      g.position.copy(k.pos);
+      // nose follows the climb/descent; slow attitude blend keeps pitch and yaw organic.
+      // Matrix4.lookAt(eye = point ahead, target = jet) gives +Z forward, like Object3D.lookAt.
+      k.m.lookAt(k.look.copy(k.pos).add(k.dir), k.pos, k.up);
+      k.qTarget.setFromRotationMatrix(k.m);
+      if (!k.init) g.quaternion.copy(k.qTarget);
+      else g.quaternion.slerp(k.qTarget, damp(4, dt));
+      g.rotateZ(k.bank);
     }
-    // chase camera: behind, outside the turn and a little above, locked to the orbit
-    tmp.side.set(dir.z, 0, -dir.x);
-    tmp.cam
-      .copy(pos)
-      .addScaledVector(dir, -32)
-      .addScaledVector(tmp.side, -9)
-      .add(new THREE.Vector3(0, 5, 0));
-    // locked to the orbit (no lag at any frame rate) with a slow cinematic sway
-    tmp.cam.y += Math.sin(t * 0.4) * 4;
-    tmp.cam.addScaledVector(tmp.side, Math.sin(t * 0.23) * 3);
-    camera.position.copy(tmp.cam);
-    camera.lookAt(tmp.look.copy(pos).addScaledVector(dir, 30));
+    const b = body.current;
+    if (b) {
+      // light airframe sway + a fine buzz while the afterburner is lit
+      const buzz = k.ab * 0.004;
+      b.rotation.set(
+        Math.sin(t * 0.9) * 0.025 + Math.sin(t * 2.3) * 0.008 + Math.sin(t * 41) * buzz,
+        Math.sin(t * 0.7 + 1) * 0.015,
+        Math.sin(t * 1.1 + 0.4) * 0.03 + Math.sin(t * 37) * buzz,
+      );
+      b.position.y = Math.sin(t * 1.3) * 0.25;
+    }
+
+    // cinematic third-person camera: offset in the flight frame, eased (camera lag), outside the turn
+    k.side.set(k.dir.z, 0, -k.dir.x).normalize();
+    k.lateral += (THREE.MathUtils.clamp(yawRate * 140, -11, 11) - k.lateral) * damp(0.9, dt);
+    k.desired.set(0, 0, 0).addScaledVector(k.dir, -34).addScaledVector(k.side, k.lateral);
+    k.desired.y += 6 + Math.sin(t * 0.4) * 2.5;
+    if (!k.init) k.offset.copy(k.desired);
+    else k.offset.lerp(k.desired, damp(1.4, dt));
+    camera.position.copy(k.pos).add(k.offset);
+    if (k.ab > 0.01) {
+      const s = 0.12 * k.ab;
+      camera.position.x += Math.sin(t * 47) * s;
+      camera.position.y += Math.sin(t * 53 + 1) * s;
+    }
+    k.lookOff.set(0, 0, 0).addScaledVector(k.dir, 26);
+    if (!k.init) k.lookTarget.copy(k.lookOff);
+    else k.lookTarget.lerp(k.lookOff, damp(2.2, dt));
+    camera.lookAt(k.look.copy(k.pos).add(k.lookTarget));
+    k.init = true;
   });
   const w = fxWorld as unknown as World;
   return (
     <group ref={jet}>
-      <Suspense fallback={null}>
-        <GlbModel id={ac.id} length={16} />
-      </Suspense>
-      <SafeBoundary name="menu-flame">
-        {ac.fx === "violet" ? (
-          <VioletAfterburner world={w} nozzles={ac.nozzles} sheet={ac.flame ?? "grezy"} />
-        ) : (
-          <Afterburner world={w} nozzles={ac.nozzles} />
-        )}
-      </SafeBoundary>
+      <group ref={body}>
+        <Suspense fallback={null}>
+          <GlbModel id={ac.id} length={16} />
+        </Suspense>
+        <SafeBoundary name="menu-flame">
+          {ac.fx === "violet" ? (
+            <VioletAfterburner world={w} nozzles={ac.nozzles} sheet={ac.flame ?? "grezy"} />
+          ) : (
+            <Afterburner world={w} nozzles={ac.nozzles} />
+          )}
+        </SafeBoundary>
+      </group>
     </group>
   );
 }
 
 /** Main-menu background: the equipped jet flying a straight, steady circuit around the game map. */
-export function MenuBackdrop({ aircraftId }: { aircraftId: string }) {
+export function MenuBackdrop({ aircraftId, fps = 0 }: { aircraftId: string; fps?: number }) {
   return (
     <div className="menu-backdrop" aria-hidden>
       <Canvas
@@ -200,6 +278,7 @@ export function MenuBackdrop({ aircraftId }: { aircraftId: string }) {
         <directionalLight position={[400, 600, -300]} intensity={2.4} color="#fff1dc" />
         <Ground />
         <CloudField />
+        <FrameLimiter fps={fps} />
         <Flyby key={aircraftId} aircraftId={aircraftId} />
       </Canvas>
     </div>

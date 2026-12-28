@@ -1,4 +1,5 @@
 import { Canvas } from "@react-three/fiber";
+import { FrameLimiter } from "./FrameLimiter";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
 import { GameScene } from "./Scene";
@@ -7,7 +8,7 @@ import { PerfOverlay } from "./PerfOverlay";
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { perfMonitor } from "./graphics/perfMonitor";
 import { VIEW_DISTANCE_FAR } from "./graphics/presets";
-import { Achievements, Briefing, Debrief, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
+import { Achievements, Briefing, Debrief, GraphicsScreen, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
 import { Shop } from "./Shop";
 import { applyResult, go, state, update, useGame } from "./store";
 import { World } from "./world";
@@ -69,6 +70,8 @@ function GameView() {
     let done = false;
     const id = setInterval(() => {
       world.lo.sensitivity = state.settings.sensitivity;
+      world.lo.invert = state.settings.invert;
+      world.lo.autoLevel = state.settings.autoLevel;
       if (!done && (world.status === "win" || world.status === "fail") && world.t - world.endT > 5) { 
         done = true;
         applyResult({
@@ -121,6 +124,7 @@ function GameView() {
           // Mobile GPUs can drop the WebGL context under memory pressure; allow the browser to restore it.
           gl.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); update((s) => (s.paused = true)); }, false);
         }}>
+          <FrameLimiter fps={gfx.fpsTarget} />
           <GameScene world={world} quality={g.settings.quality} paint={paint} graphics={gfx} />
         </Canvas>
       </div>
@@ -172,6 +176,7 @@ export function Game() {
     case "missions": return <MissionSelect />;
     case "briefing": return <Briefing />;
     case "settings": return <SettingsScreen />;
+    case "graphics": return <GraphicsScreen />;
     case "achievements": return <Achievements />;
     case "shop": return <Shop />;
     case "debrief": return <Debrief />;

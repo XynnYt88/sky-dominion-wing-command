@@ -1,7 +1,8 @@
 import { GraphicsSettings } from "./GraphicsSettings";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
+import gsap from "gsap";
 import * as THREE from "three";
 import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
 import { GlbModel } from "./Models";
@@ -10,6 +11,8 @@ import { sfx } from "./audio";
 import { MenuBackdrop } from "./MenuBackdrop";
 import { SafeBoundary } from "./SafeBoundary";
 import { ExplosionPreview, MissilePreview } from "./fx/FxPreview";
+import { SettingsPanel } from "./SettingsPanel";
+import { MOTION, animateOut, useButtonFx } from "./ui-motion";
 
 function Stat({ label, v }: { label: string; v: number }) {
   return (
@@ -35,32 +38,73 @@ export function MainMenu() {
   const next = RANKS[r + 1];
   const done = Object.keys(g.save.completed).length;
   const nextMission = MISSIONS.find((m) => g.save.completed[m.id] === undefined) ?? MISSIONS[0];
+  const [panel, setPanel] = useState<"menu" | "settings">("menu");
   return (
     <div className="screen menu-screen">
       <SafeBoundary name="menu-backdrop" fallback={<div className="menu-sky" />}>
-        <MenuBackdrop aircraftId={g.save.selected} />
+        <MenuBackdrop aircraftId={g.save.selected} fps={g.settings.graphics.fpsTarget} />
       </SafeBoundary>
       <div className="menu-shade" />
-      <div className="menu-inner">
-        <div className="menu-brand">
-          <div className="kicker">VIOLET SQUADRON</div>
-          <h1>SKY ACES</h1>
-          <div className="kicker">OPERATION PHOENIX · {done}/{MISSIONS.length} MISSIONS</div>
-        </div>
-        <nav className="menu-nav">
-          <button className="mil-btn primary big" onClick={() => { sfx.click(); update((s) => (s.missionId = nextMission.id)); go("briefing"); }}>{done ? "Continue Campaign" : "Start Campaign"}</button>
-          <button className="mil-btn big" onClick={() => go("missions")}>Mission Select</button>
-          <button className="mil-btn big" onClick={() => go("hangar")}>Hangar</button>
-          <button className="mil-btn big shop-entry" onClick={() => { sfx.click(); go("shop"); }}>CG Shop <span>◈ {(g.save.cg ?? 0).toLocaleString()}</span></button>
-          <button className="mil-btn big" onClick={() => go("achievements")}>Service Record</button>
-          <button className="mil-btn big" onClick={() => go("settings")}>Settings</button>
-        </nav>
-        <div className="menu-rank mil-panel">
-          <div className="kicker">{getRank(r).name}</div>
-          <div className="bar"><div style={{ width: `${next ? ((g.save.xp - getRank(r).xp) / (next.xp - getRank(r).xp)) * 100 : 100}%` }} /></div>
-          <small>{Math.round(g.save.xp)} XP {next ? `· next: ${next.name}` : ""} · ₡ {g.save.credits.toLocaleString()} · ◈ {(g.save.cg ?? 0).toLocaleString()} CG</small>
-          <small className="menu-equipped">EQUIPPED · {AIRCRAFT.find((a) => a.id === g.save.selected)?.name}</small>
-        </div>
+      <div className="ui-stage">
+        {panel === "menu" ? (
+          <MenuColumn
+            done={done}
+            rankName={getRank(r).name}
+            rankPct={next ? ((g.save.xp - getRank(r).xp) / (next.xp - getRank(r).xp)) * 100 : 100}
+            xpLine={`${Math.round(g.save.xp)} XP${next ? ` · next: ${next.name}` : ""} · ₡ ${g.save.credits.toLocaleString()}`}
+            equipped={AIRCRAFT.find((a) => a.id === g.save.selected)?.name ?? ""}
+            cg={g.save.cg ?? 0}
+            onCampaign={() => { update((s) => (s.missionId = nextMission.id)); go("briefing"); }}
+            onSettings={() => setPanel("settings")}
+          />
+        ) : (
+          <div className="set-center">
+            <SettingsPanel onBack={() => setPanel("menu")} onAdvanced={() => go("graphics")} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function MenuColumn({ done, rankName, rankPct, xpLine, equipped, cg, onCampaign, onSettings }: {
+  done: number; rankName: string; rankPct: number; xpLine: string; equipped: string; cg: number;
+  onCampaign: () => void; onSettings: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useButtonFx(root);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const ctx = gsap.context(() => {
+      const tl = gsap.timeline({ defaults: { ease: MOTION.ease } });
+      tl.fromTo(".menu-brand > *", { autoAlpha: 0, y: -16 }, { autoAlpha: 1, y: 0, duration: MOTION.slow, stagger: 0.08, clearProps: "transform" })
+        .fromTo(".menu-nav > .mil-btn", { autoAlpha: 0, x: -36 }, { autoAlpha: 1, x: 0, duration: MOTION.base + 0.06, stagger: MOTION.stagger, clearProps: "transform,opacity,visibility" }, "-=0.25")
+        .fromTo(".menu-rank", { autoAlpha: 0, y: 10 }, { autoAlpha: 1, y: 0, duration: MOTION.base, clearProps: "transform" }, "-=0.15");
+    }, el);
+    return () => ctx.revert();
+  }, []);
+  /** Plays the column's exit, then performs the action (screen change or settings swap). */
+  const leave = (fn: () => void) => { sfx.click(); animateOut(root.current, fn, "left"); };
+  return (
+    <div ref={root} className="menu-column">
+      <div className="menu-brand">
+        <div className="kicker">VIOLET SQUADRON</div>
+        <h1>SKY ACES</h1>
+        <div className="kicker">OPERATION PHOENIX · {done}/{MISSIONS.length} MISSIONS</div>
+      </div>
+      <nav className="menu-nav">
+        <button className="mil-btn primary" onClick={() => leave(onCampaign)}>{done ? "Continue Campaign" : "Start Campaign"}</button>
+        <button className="mil-btn" onClick={() => leave(() => go("missions"))}>Mission Select</button>
+        <button className="mil-btn" onClick={() => leave(() => go("hangar"))}>Hangar</button>
+        <button className="mil-btn shop-entry" onClick={() => leave(() => go("shop"))}>CG Shop <span>◈ {cg.toLocaleString()}</span></button>
+        <button className="mil-btn" onClick={() => leave(() => go("achievements"))}>Service Record</button>
+        <button className="mil-btn" onClick={() => leave(onSettings)}>Settings</button>
+      </nav>
+      <div className="menu-rank">
+        <div className="menu-rank-head"><span className="kicker">{rankName}</span><small className="menu-equipped">{equipped}</small></div>
+        <div className="bar"><div style={{ width: `${rankPct}%` }} /></div>
+        <small>{xpLine} · ◈ {cg.toLocaleString()} CG</small>
       </div>
     </div>
   );
@@ -294,8 +338,21 @@ export function Briefing() {
 
 export function SettingsScreen() {
   return (
+    <div className="screen menu-screen set-screen">
+      <div className="ui-stage">
+        <div className="set-center">
+          <SettingsPanel onBack={() => go("menu")} onAdvanced={() => go("graphics")} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Full per-option graphics editor (the original advanced screen), reached from Settings ▸ Advanced. */
+export function GraphicsScreen() {
+  return (
     <div className="screen gs-screen">
-      <TopBar title="GRAPHICS & SETTINGS" />
+      <TopBar title="ADVANCED GRAPHICS" back="settings" />
       <GraphicsSettings />
     </div>
   );

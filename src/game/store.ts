@@ -5,7 +5,7 @@ import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { buildRecommendedConfig, clonePreset, legacyQualityFromConfig, sanitizeGraphicsConfig } from "./graphics/presets";
 import type { GraphicsConfig, GraphicsPresetId } from "./graphics/types";
 
-export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "achievements" | "shop" | "game" | "debrief";
+export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "graphics" | "achievements" | "shop" | "game" | "debrief";
 
 export interface Save {
   credits: number;
@@ -29,7 +29,12 @@ export interface Settings {
   graphics: GraphicsConfig;
   sensitivity: number;
   invert: boolean;
+  /** master volume 0..1 */
   volume: number;
+  /** sound effects bus volume 0..1 */
+  sfxVolume: number;
+  /** background music bus volume 0..1 */
+  musicVolume: number;
   voice: boolean;
   subtitles: boolean;
   autoLevel: boolean;
@@ -55,7 +60,7 @@ const defSave: Save = {
   stats: { kills: 0, ships: 0, gunKills: 0, missions: 0 },
 };
 
-function makeDefaultSettings(): Settings {
+export function makeDefaultSettings(): Settings {
   const caps = detectDeviceCapabilities();
   const graphics = buildRecommendedConfig(caps);
   return {
@@ -64,6 +69,8 @@ function makeDefaultSettings(): Settings {
     sensitivity: 1,
     invert: false,
     volume: 0.8,
+    sfxVolume: 1,
+    musicVolume: 0.6,
     voice: true,
     subtitles: true,
     autoLevel: true,
@@ -156,6 +163,24 @@ export function applyGraphicsPreset(preset: Exclude<GraphicsPresetId, "custom">)
 export function applyRecommendedGraphics() {
   const caps = detectDeviceCapabilities();
   applyGraphics(buildRecommendedConfig(caps));
+}
+
+/** Applies a full settings object (graphics, audio, controls) and persists it. */
+export function applySettings(next: Settings) {
+  const caps = detectDeviceCapabilities();
+  const graphics = sanitizeGraphicsConfig(next.graphics, caps);
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+  update((s) => {
+    s.settings = {
+      ...next,
+      graphics,
+      quality: legacyQualityFromConfig(graphics),
+      sensitivity: Math.max(0.4, Math.min(2, next.sensitivity)),
+      volume: clamp01(next.volume),
+      sfxVolume: clamp01(next.sfxVolume),
+      musicVolume: clamp01(next.musicVolume),
+    };
+  });
 }
 
 export function resetGraphicsDefaults() {

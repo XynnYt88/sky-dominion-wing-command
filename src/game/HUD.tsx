@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { QUALITY, type Quality } from "./data";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
 import { MANEUVER } from "./flight-rules";
 import { sfx } from "./audio";
-import { state, update } from "./store";
+import { state } from "./store";
+import { SettingsPanel } from "./SettingsPanel";
+import { animateOut, useButtonFx, useEnter } from "./ui-motion";
 import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
@@ -284,28 +285,28 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
 }
 
 export function PauseMenu({ onResume, onRestart, onQuit }: { onResume: () => void; onRestart: () => void; onQuit: () => void }) {
-  const s = state.settings;
-  const [, f] = useState(0);
-  const set = (fn: () => void) => { update(fn); f((x) => x + 1); };
+  const [view, setView] = useState<"pause" | "settings">("pause");
+  const panel = useRef<HTMLDivElement>(null);
+  useEnter(panel, { from: "scale", items: ".mil-btn" });
+  useButtonFx(panel);
+  const leave = (fn: () => void) => { sfx.click(); animateOut(panel.current, fn, "scale"); };
   return (
-    <div className="overlay">
-      <div className="mil-panel pause">
-        <h2 className="mil-title">PAUSED</h2>
-        <button className="mil-btn primary" onClick={onResume}>Resume</button>
-        <button className="mil-btn" onClick={onRestart}>Restart mission</button>
-        <label className="mil-field">Sensitivity {s.sensitivity.toFixed(1)}
-          <input type="range" min={0.4} max={2} step={0.1} value={s.sensitivity} onChange={(e) => set(() => (state.settings.sensitivity = +e.target.value))} />
-        </label>
-        <label className="mil-field">Volume {Math.round(s.volume * 100)}%
-          <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => set(() => { state.settings.volume = +e.target.value; sfx.setVolume(state.settings.volume); })} />
-        </label>
-        <div className="mil-row">
-          {(Object.keys(QUALITY) as Quality[]).map((q) => (
-            <button key={q} className={`mil-chip ${s.quality === q ? "on" : ""}`} onClick={() => set(() => (state.settings.quality = q))}>{q}</button>
-          ))}
+    <div className="overlay pause-overlay">
+      {view === "pause" ? (
+        <div ref={panel} className="pause-panel" role="dialog" aria-label="Paused">
+          <h2 className="pause-title">PAUSED</h2>
+          <button className="mil-btn primary" onClick={() => leave(onResume)}>Resume</button>
+          <button className="mil-btn" onClick={() => leave(onRestart)}>Restart Mission</button>
+          <button className="mil-btn" onClick={() => leave(() => setView("settings"))}>Settings</button>
+          <button className="mil-btn danger" onClick={() => leave(onQuit)}>Abort Mission</button>
         </div>
-        <button className="mil-btn danger" onClick={onQuit}>Abort mission</button>
-      </div>
+      ) : (
+        <PauseSettings onBack={() => setView("pause")} />
+      )}
     </div>
   );
+}
+
+function PauseSettings({ onBack }: { onBack: () => void }) {
+  return <SettingsPanel inGame onBack={onBack} />;
 }

@@ -11,6 +11,13 @@ class Sfx {
     return this.recordingAudio.stream;
   }
   master!: GainNode;
+  /** every gameplay/UI sound effect routes through this bus */
+  sfxBus!: GainNode;
+  /** procedural ambient soundtrack bus */
+  musicBus!: GainNode;
+  private musicTimer: ReturnType<typeof setInterval> | null = null;
+  private musicVoices: OscillatorNode[] = [];
+  private musicFilter?: BiquadFilterNode;
   noise!: AudioBuffer;
   engOsc?: OscillatorNode;
   engGain?: GainNode;
@@ -35,13 +42,68 @@ class Sfx {
     this.master = ctx.createGain();
     this.master.gain.value = state.settings.volume;
     this.master.connect(ctx.destination);
+    this.sfxBus = ctx.createGain();
+    this.sfxBus.gain.value = state.settings.sfxVolume ?? 1;
+    this.sfxBus.connect(this.master);
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = state.settings.musicVolume ?? 0.6;
+    this.musicBus.connect(this.master);
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.startMusic();
   }
   setVolume(v: number) {
     if (this.master) this.master.gain.value = v;
+  }
+  /** Pushes master / SFX / music volumes from settings into the live audio graph. */
+  applyVolumes(master = state.settings.volume, sfxV = state.settings.sfxVolume ?? 1, music = state.settings.musicVolume ?? 0.6) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(master, now, 0.05);
+    this.sfxBus.gain.setTargetAtTime(sfxV, now, 0.05);
+    this.musicBus.gain.setTargetAtTime(music, now, 0.05);
+  }
+  /**
+   * Low-cost ambient soundtrack: three detuned voices through one slow low-pass,
+   * re-tuned to a new chord every 8 s (no new nodes are created after start).
+   */
+  private startMusic() {
+    if (!this.ctx || this.musicVoices.length) return;
+    const ctx = this.ctx;
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.value = 700;
+    f.Q.value = 0.6;
+    const g = ctx.createGain();
+    g.gain.value = 0.045;
+    f.connect(g).connect(this.musicBus);
+    this.musicFilter = f;
+    const types: OscillatorType[] = ["triangle", "sine", "sawtooth"];
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator();
+      o.type = types[i]!;
+      o.detune.value = (i - 1) * 6;
+      const vg = ctx.createGain();
+      vg.gain.value = i === 2 ? 0.18 : 0.5;
+      o.connect(vg).connect(f);
+      o.start();
+      this.musicVoices.push(o);
+    }
+    // Am - F - C - G in a low register
+    const chords = [[110, 164.81, 220], [87.31, 130.81, 174.61], [130.81, 196, 261.63], [98, 146.83, 196]];
+    let step = 0;
+    const play = () => {
+      if (!this.ctx) return;
+      const c = chords[step % chords.length]!;
+      const now = this.ctx.currentTime;
+      this.musicVoices.forEach((o, i) => o.frequency.setTargetAtTime(c[i]!, now, 0.8));
+      this.musicFilter?.frequency.setTargetAtTime(step % 2 ? 900 : 620, now, 3);
+      step++;
+    };
+    play();
+    this.musicTimer = setInterval(play, 8000);
   }
   private loopNoise(filterType: BiquadFilterType, freq: number) {
     const ctx = this.ctx!;
@@ -53,7 +115,7 @@ class Sfx {
     f.frequency.value = freq;
     const g = ctx.createGain();
     g.gain.value = 0;
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.sfxBus);
     src.start();
     return { g, f };
   }
@@ -67,7 +129,7 @@ class Sfx {
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
     lp.frequency.value = 400;
-    this.engOsc.connect(lp).connect(this.engGain).connect(this.master);
+    this.engOsc.connect(lp).connect(this.engGain).connect(this.sfxBus);
     this.engOsc.start();
     const n = this.loopNoise("lowpass", 600);
     this.engNoiseGain = n.g;
@@ -79,14 +141,14 @@ class Sfx {
     this.lockOsc.frequency.value = 1200;
     this.lockGain = ctx.createGain();
     this.lockGain.gain.value = 0;
-    this.lockOsc.connect(this.lockGain).connect(this.master);
+    this.lockOsc.connect(this.lockGain).connect(this.sfxBus);
     this.lockOsc.start();
     this.warnOsc = ctx.createOscillator();
     this.warnOsc.type = "triangle";
     this.warnOsc.frequency.value = 900;
     this.warnGain = ctx.createGain();
     this.warnGain.gain.value = 0;
-    this.warnOsc.connect(this.warnGain).connect(this.master);
+    this.warnOsc.connect(this.warnGain).connect(this.sfxBus);
     this.warnOsc.start();
   }
   stopLoops() {
@@ -121,7 +183,7 @@ class Sfx {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.sfxBus);
     src.start(t, Math.random());
     src.stop(t + dur + 0.05);
   }
@@ -142,7 +204,7 @@ class Sfx {
     o.frequency.value = 880;
     g.gain.setValueAtTime(0.08, this.ctx.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + 0.08);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(this.sfxBus);
     o.start();
     o.stop(this.ctx.currentTime + 0.1);
   }
@@ -156,7 +218,7 @@ class Sfx {
       // Keep human-range delivery; exaggerated pitch makes radio sound robotic.
       u.pitch = who === "GPWS" ? 0.88 : 0.92;
       u.rate = who === "BLAZE" ? 1.04 : who === "GEN. HAYES" ? 0.96 : 1;
-      u.volume = state.settings.volume;
+      u.volume = Math.max(0, Math.min(1, state.settings.volume * (state.settings.sfxVolume ?? 1)));
       if (speechSynthesis.pending) speechSynthesis.cancel();
       speechSynthesis.speak(u);
     } catch {
