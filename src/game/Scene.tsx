@@ -1,6 +1,6 @@
 import { Environment, Lightformer, Sky, Stars } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Suspense, useMemo, useRef, useState } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SafeBoundary } from "./SafeBoundary";
 import * as THREE from "three";
 import { MAPS, QUALITY, type Quality } from "./data";
@@ -18,6 +18,7 @@ import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
+import { VoidreaverStandIn } from "./fx/FxPreview";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
 import { Ecosystem } from "./Ecosystem";
@@ -119,7 +120,7 @@ float sNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
   return mix(mix(sHash(i), sHash(i+vec2(1,0)), u.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), u.x), u.y); }
 float sFbm(vec2 p){ float t=0.0, a=0.5; for(int i=0;i<4;i++){ t+=sNoise(p)*a; p*=2.07; a*=0.5; } return t/0.9375; }
 `;
-function terrainSplatMaterial(map: { mid: string; low: string; high: string; peak: string; snowLine: number }) {
+export function terrainSplatMaterial(map: { mid: string; low: string; high: string; peak: string; snowLine: number }) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
   const grass = new THREE.Color(map.mid), sand = new THREE.Color(map.low);
   m.onBeforeCompile = (sh) => {
@@ -149,6 +150,13 @@ function terrainSplatMaterial(map: { mid: string; low: string; high: string; pea
         grass = mix(grass, mix(uSand, uRock, 0.55) * 0.85, dirt * 0.7);
         grass *= 1.0 - smoothstep(0.08, 0.25, slope) * 0.18;
         grass *= 1.0 + (small - 0.5) * 0.25 * fine;
+        // living ground: warm/cool hue patches, grass tufts and tiny flower speckles near the camera
+        float hue = sFbm(xz * 0.004 + 31.0);
+        grass *= mix(vec3(1.06, 1.02, 0.88), vec3(0.9, 1.04, 1.02), hue);
+        float tuft = sNoise(xz * 0.55) * sNoise(xz * 1.3 + 7.0);
+        grass *= 1.0 + (tuft - 0.25) * 0.35 * fine;
+        float bloom = step(0.93, sNoise(xz * 0.9 + 3.0)) * step(0.55, mid) * fine * (1.0 - slope * 3.0);
+        grass = mix(grass, vec3(0.95, 0.9, 0.55), clamp(bloom, 0.0, 1.0) * 0.35);
         float strata = 0.5 + 0.5 * sin(h * 0.11 + mid * 7.0);
         vec3 rock = uRock * (0.7 + 0.35 * strata) * (0.85 + 0.3 * sNoise(xz * 0.05 + h * 0.02));
         rock *= 1.0 + (small - 0.5) * 0.3 * fine;
@@ -283,19 +291,43 @@ function Volcano({ world }: { world: World }) {
 }
 
 // ------------------------------------------------------------------ clouds & rain
-function puffTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d")!;
-  for (let i = 0; i < 14; i++) {
-    const x = 30 + Math.random() * 68, y = 40 + Math.random() * 48, r = 18 + Math.random() * 26;
-    const gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, "rgba(255,255,255,0.55)");
-    gr.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = gr;
-    g.fillRect(0, 0, 128, 128);
+/**
+ * Volumetric-looking cloud puff: a soft density field lit from above, so each billboard carries
+ * a bright crown and a cool shaded base instead of a flat white disc. Baked once on a 128px canvas.
+ */
+export function puffTexture() {
+  const N = 128;
+  const dens = new Float32Array(N * N);
+  const r = rng(91);
+  for (let b = 0; b < 26; b++) {
+    const bx = 22 + r() * 84, by = 34 + r() * 60 - (b < 8 ? 10 : 0), br = 10 + r() * 24;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const d = Math.hypot(x - bx, (y - by) * 1.15) / br;
+      if (d < 1) dens[y * N + x]! += (1 - d * d) * (0.55 + r() * 0.02);
+    }
   }
-  return new THREE.CanvasTexture(c);
+  const c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x;
+    const d = Math.min(1, dens[i]!);
+    // light from above: accumulated density toward the top shades the pixel
+    let occ = 0;
+    for (let k = 3; k <= 18; k += 3) occ += dens[Math.max(0, y - k) * N + x]!;
+    const lit = 1 - Math.min(0.5, occ * 0.075);
+    const edge = Math.min(1, d * 1.6);
+    const v = Math.round(255 * (0.7 + 0.3 * lit));
+    img.data[i * 4] = v;
+    img.data[i * 4 + 1] = Math.round(v * 0.985);
+    img.data[i * 4 + 2] = Math.min(255, Math.round(v * 1.03 + 6));
+    img.data[i * 4 + 3] = Math.round(255 * edge * edge * (3 - 2 * edge) * 0.92);
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 function Clouds({ world, count }: { world: World; count: number }) {
   const w = world.mission.weather;
@@ -304,30 +336,57 @@ function Clouds({ world, count }: { world: World; count: number }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const pts = useMemo(() => {
     const r = rng(5);
-    const out: [number, number, number, number][] = [];
+    const out: { p: [number, number, number]; size: number; flip: number; shade: number }[] = [];
     const low = w === "storm" || w === "heavyrain" ? 700 : w === "fog" ? 300 : 1100;
     for (let i = 0; i < n; i++) {
       const cx = (r() - 0.5) * WORLD, cz = (r() - 0.5) * WORLD, cy = low + r() * 600;
-      for (let k = 0; k < 5; k++) out.push([cx + (r() - 0.5) * 400, cy + (r() - 0.5) * 80, cz + (r() - 0.5) * 300, 250 + r() * 300]);
+      const puffs = 5 + Math.floor(r() * 3);
+      for (let k = 0; k < puffs; k++) {
+        // ellipsoid cluster: flat base, rounded crown; lower puffs are darker
+        const a = r() * Math.PI * 2, rad = Math.sqrt(r());
+        const up = r() ** 0.7;
+        out.push({
+          p: [cx + Math.cos(a) * rad * 420, cy + up * 150 - 40, cz + Math.sin(a) * rad * 280],
+          size: (220 + r() * 260) * (1.1 - up * 0.35),
+          flip: r() < 0.5 ? -1 : 1,
+          shade: 0.86 + up * 0.14,
+        });
+      }
     }
     return out;
   }, [n, w]);
   const night = world.mission.time === "night";
   const color = w === "storm" ? "#5a626b" : w === "heavyrain" || w === "rain" ? "#8a939b" : night ? "#3a4458" : world.mission.time === "dusk" ? "#ffd6c0" : "#ffffff";
+  const mat = useMemo(() => {
+    const m = new THREE.MeshBasicMaterial({ map: tex, color, transparent: true, depthWrite: false, opacity: w === "clear" ? 0.9 : 0.96, fog: true });
+    // fade puffs that get close to the camera so flying through a cloud never shows hard quad edges
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = "varying float vCloudDist;\n" + sh.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n vCloudDist = -mvPosition.z;");
+      sh.fragmentShader = "varying float vCloudDist;\n" + sh.fragmentShader.replace("#include <alphatest_fragment>", "diffuseColor.a *= smoothstep(40.0, 260.0, vCloudDist);\n#include <alphatest_fragment>");
+    };
+    return m;
+  }, [tex, color, w]);
   const m = useMemo(() => new THREE.Matrix4(), []);
   const s = useMemo(() => new THREE.Vector3(), []);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const c = new THREE.Color();
+    pts.forEach((p, i) => mesh.setColorAt(i, c.setScalar(p.shade)));
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [pts]);
   useFrame(({ camera }) => {
     if (!ref.current) return;
+    const drift = world.t * 6; // slow wind drift
     pts.forEach((p, i) => {
-      m.compose(tv.set(p[0], p[1], p[2]), camera.quaternion, s.set(p[3], p[3] * 0.6, 1));
+      m.compose(tv.set(p.p[0] + drift, p.p[1], p.p[2]), camera.quaternion, s.set(p.size * p.flip, p.size * 0.62, 1));
       ref.current?.setMatrixAt(i, m);
     });
     ref.current.instanceMatrix.needsUpdate = true;
   });
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, pts.length]} frustumCulled={false} renderOrder={2}>
+    <instancedMesh ref={ref} args={[undefined, mat, pts.length]} frustumCulled={false} renderOrder={2}>
       <planeGeometry />
-      <meshLambertMaterial map={tex} color={color} transparent depthWrite={false} opacity={w === "clear" ? 0.85 : 0.95} fog />
     </instancedMesh>
   );
 }
@@ -421,7 +480,7 @@ function Particles({ pool, additive, light }: { pool: Pool; additive: boolean; l
 }
 
 // ------------------------------------------------------------------ entities
-function Afterburner({ world, nozzles }: { world: World; nozzles: [number, number, number][] }) {
+export function Afterburner({ world, nozzles }: { world: World; nozzles: [number, number, number][] }) {
   const refs = useRef<THREE.Group[]>([]);
   const { outer, inner } = useMemo(() => {
     const g = new THREE.ConeGeometry(0.55, 1, 14, 1, true);
@@ -596,7 +655,7 @@ function Missiles({ world }: { world: World }) {
     <Suspense fallback={null}>
       {Array.from({ length: SLOTS }).map((_, i) => (
         <group key={i} ref={(el) => { refs.current[i] = el; }} visible={false}>
-          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : <>
+          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} fallback={<VoidreaverStandIn length={3.8} />} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : <>
             <group><GlbModel id="misil" length={4.5} /></group>
             <group><GlbModel id="misil1" length={3.8} /></group>
           </>}

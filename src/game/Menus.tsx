@@ -6,6 +6,9 @@ import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIAL
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
 import { sfx } from "./audio";
+import { MenuBackdrop } from "./MenuBackdrop";
+import { SafeBoundary } from "./SafeBoundary";
+import { ExplosionPreview, MissilePreview } from "./fx/FxPreview";
 
 function Stat({ label, v }: { label: string; v: number }) {
   return (
@@ -13,14 +16,14 @@ function Stat({ label, v }: { label: string; v: number }) {
   );
 }
 
-function TopBar({ title, back = "menu" }: { title: string; back?: Parameters<typeof go>[0] }) {
+export function TopBar({ title, back = "menu" }: { title: string; back?: Parameters<typeof go>[0] }) {
   const s = useGame().save;
   const r = rankIndex(s.xp);
   return (
     <div className="topbar">
       <button className="mil-btn ghost" onClick={() => { sfx.click(); go(back); }}>◂ Back</button>
       <h1 className="mil-title">{title}</h1>
-      <div className="wallet"><span>{getRank(r).name}</span><b>₡ {s.credits.toLocaleString()}</b></div>
+      <div className="wallet"><span>{getRank(r).name}</span><b>₡ {s.credits.toLocaleString()}</b><b className="cg">◈ {(s.cg ?? 0).toLocaleString()} CG</b></div>
     </div>
   );
 }
@@ -33,10 +36,13 @@ export function MainMenu() {
   const nextMission = MISSIONS.find((m) => g.save.completed[m.id] === undefined) ?? MISSIONS[0];
   return (
     <div className="screen menu-screen">
-      <div className="menu-sky" />
+      <SafeBoundary name="menu-backdrop" fallback={<div className="menu-sky" />}>
+        <MenuBackdrop aircraftId={g.save.selected} />
+      </SafeBoundary>
+      <div className="menu-shade" />
       <div className="menu-inner">
         <div className="menu-brand">
-          <div className="kicker">TALON SQUADRON</div>
+          <div className="kicker">VIOLET SQUADRON</div>
           <h1>SKY ACES</h1>
           <div className="kicker">OPERATION PHOENIX · {done}/{MISSIONS.length} MISSIONS</div>
         </div>
@@ -44,13 +50,15 @@ export function MainMenu() {
           <button className="mil-btn primary big" onClick={() => { sfx.click(); update((s) => (s.missionId = nextMission.id)); go("briefing"); }}>{done ? "Continue Campaign" : "Start Campaign"}</button>
           <button className="mil-btn big" onClick={() => go("missions")}>Mission Select</button>
           <button className="mil-btn big" onClick={() => go("hangar")}>Hangar</button>
+          <button className="mil-btn big shop-entry" onClick={() => { sfx.click(); go("shop"); }}>CG Shop <span>◈ {(g.save.cg ?? 0).toLocaleString()}</span></button>
           <button className="mil-btn big" onClick={() => go("achievements")}>Service Record</button>
           <button className="mil-btn big" onClick={() => go("settings")}>Settings</button>
         </nav>
         <div className="menu-rank mil-panel">
           <div className="kicker">{getRank(r).name}</div>
           <div className="bar"><div style={{ width: `${next ? ((g.save.xp - getRank(r).xp) / (next.xp - getRank(r).xp)) * 100 : 100}%` }} /></div>
-          <small>{Math.round(g.save.xp)} XP {next ? `· next: ${next.name}` : ""} · ₡ {g.save.credits.toLocaleString()}</small>
+          <small>{Math.round(g.save.xp)} XP {next ? `· next: ${next.name}` : ""} · ₡ {g.save.credits.toLocaleString()} · ◈ {(g.save.cg ?? 0).toLocaleString()} CG</small>
+          <small className="menu-equipped">EQUIPPED · {AIRCRAFT.find((a) => a.id === g.save.selected)?.name}</small>
         </div>
       </div>
     </div>
@@ -62,7 +70,7 @@ function Spin({ children }: { children: React.ReactNode }) {
   useFrame((_, dt) => { if (ref.current) ref.current.rotation.y += dt * 0.25; });
   return <group ref={ref}>{children}</group>;
 }
-function HangarScene({ id, tint }: { id: string; tint: string }) {
+export function HangarScene({ id, tint }: { id: string; tint: string }) {
   return (
     <Canvas camera={{ position: [16, 6, 18], fov: 42 }} dpr={[1, 1.5]} shadows>
       <color attach="background" args={["#14181c"]} />
@@ -106,7 +114,7 @@ export function Hangar() {
   const g = useGame();
   const s = g.save;
   const [sel, setSel] = useState(s.selected);
-  const [tab, setTab] = useState<"aircraft" | "paint" | "weapons" | "upgrades">("aircraft");
+  const [tab, setTab] = useState<"aircraft" | "paint" | "weapons" | "upgrades" | "fx">("aircraft");
   const ac = AIRCRAFT.find((a) => a.id === sel)!;
   const owned = s.owned.includes(sel);
   const r = rankIndex(s.xp);
@@ -118,7 +126,7 @@ export function Hangar() {
       <div className="hangar-view"><HangarScene id={sel} tint={tint} /></div>
       <div className="hangar-side mil-panel">
         <div className="tabs">
-          {(["aircraft", "paint", "weapons", "upgrades"] as const).map((t) => (
+          {(["aircraft", "paint", "weapons", "upgrades", "fx"] as const).map((t) => (
             <button key={t} className={`mil-chip ${tab === t ? "on" : ""}`} onClick={() => setTab(t)}>{t}</button>
           ))}
         </div>
@@ -128,7 +136,7 @@ export function Hangar() {
               {AIRCRAFT.map((a) => (
                 <button key={a.id} className={`ac-item ${sel === a.id ? "on" : ""}`} onClick={() => { sfx.click(); setSel(a.id); }}>
                   <b>{a.name}</b>
-                  <small>{s.owned.includes(a.id) ? (s.selected === a.id ? "EQUIPPED" : "OWNED") : r < a.rank ? `RANK: ${getRank(a.rank).name}` : `₡ ${a.cost.toLocaleString()}`}</small>
+                  <small>{s.owned.includes(a.id) ? (s.selected === a.id ? "EQUIPPED" : "OWNED") : a.gacha ? "CG SHOP" : r < a.rank ? `RANK: ${getRank(a.rank).name}` : `₡ ${a.cost.toLocaleString()}`}</small>
                 </button>
               ))}
             </div>
@@ -140,6 +148,8 @@ export function Hangar() {
             <Stat label="Payload" v={ac.missiles / 64} />
             {owned ? (
               <button className="mil-btn primary" disabled={s.selected === sel} onClick={() => update((st) => (st.save.selected = sel))}>{s.selected === sel ? "Equipped" : "Equip"}</button>
+            ) : ac.gacha ? (
+              <button className="mil-btn primary" onClick={() => { sfx.click(); go("shop"); }}>Get in CG Shop ▸</button>
             ) : (
               <button className="mil-btn primary" disabled={s.credits < ac.cost || r < ac.rank} onClick={() => update((st) => { st.save.credits -= ac.cost; st.save.owned.push(sel); st.save.selected = sel; })}>
                 {r < ac.rank ? `Requires ${getRank(ac.rank).name}` : `Buy · ₡ ${ac.cost.toLocaleString()}`}
@@ -173,6 +183,18 @@ export function Hangar() {
                 </button>
               );
             })}
+          </>
+        )}
+        {tab === "fx" && (
+          <>
+            <div className="kicker">Kill explosion · {ac.name}</div>
+            <div className="fx-view sm"><ExplosionPreview aircraftId={sel} /></div>
+            {(sel === "grezy345" || sel === "yugyu820") && (
+              <>
+                <div className="kicker">Signature missile · {sel === "grezy345" ? "Voidreaver" : "Voidpiercer"}</div>
+                <div className="fx-view sm"><MissilePreview missile={sel === "grezy345" ? "voidreaver" : "voidpiercer"} /></div>
+              </>
+            )}
           </>
         )}
         {tab === "upgrades" && (
