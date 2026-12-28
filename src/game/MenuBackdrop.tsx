@@ -13,9 +13,15 @@ import { FrameLimiter } from "./FrameLimiter";
 const MAP = MAPS.islands;
 const SIZE = 7000;
 /** Orbit of the menu flyby: the selected jet flies a steady, wide circuit around the archipelago. */
-export const ORBIT = { radius: 2100, altitude: 560, speed: 150 } as const;
-/** Radius / altitude modulation: gentle S-turns (the curvature briefly reverses) and climbs. */
-const WOBBLE = { radial: 0.17, lobes: 3, climb: 70 } as const;
+export const ORBIT = { radius: 2900, altitude: 560, speed: 140 } as const;
+/**
+ * Radius / altitude modulation. Kept at zero radial wobble so the curvature never reverses:
+ * the jet holds one very wide, constant turn that reads as calm straight-and-level flight
+ * (no left-right roll reversals), with only a slow, shallow altitude drift.
+ */
+const WOBBLE = { radial: 0, lobes: 3, climb: 18 } as const;
+/** Max bank of the menu jet (radians). Tiny on purpose: steady wings, just a hint of turn. */
+const MENU_BANK = 0.06;
 
 /**
  * Position on the flight path at orbit angle a (radians). The radius breathes with three lobes,
@@ -25,7 +31,7 @@ export function pathAt(a: number, out = new THREE.Vector3()) {
   const r = ORBIT.radius * (1 + WOBBLE.radial * Math.sin(WOBBLE.lobes * a));
   out.set(
     Math.cos(a) * r,
-    ORBIT.altitude + Math.sin(a * 2 + 0.6) * WOBBLE.climb + Math.sin(a * 5) * 14,
+    ORBIT.altitude + Math.sin(a * 2 + 0.6) * WOBBLE.climb,
     Math.sin(a) * r,
   );
   return out;
@@ -194,8 +200,8 @@ function Flyby({ aircraftId }: { aircraftId: string }) {
 
     // bank from the measured turn rate (coordinated-turn feel), smoothed so it never snaps
     const yawRate = dt > 0 ? (k.prevDir.z * k.dir.x - k.prevDir.x * k.dir.z) / dt : 0;
-    const bankTarget = THREE.MathUtils.clamp(yawRate * k.speed * 0.045, -1.05, 1.05);
-    k.bank += (bankTarget - k.bank) * damp(1.8, dt);
+    const bankTarget = THREE.MathUtils.clamp(yawRate * k.speed * 0.045, -MENU_BANK, MENU_BANK);
+    k.bank += (bankTarget - k.bank) * damp(0.6, dt);
 
     const g = jet.current;
     if (g) {
@@ -205,26 +211,29 @@ function Flyby({ aircraftId }: { aircraftId: string }) {
       k.m.lookAt(k.look.copy(k.pos).add(k.dir), k.pos, k.up);
       k.qTarget.setFromRotationMatrix(k.m);
       if (!k.init) g.quaternion.copy(k.qTarget);
-      else g.quaternion.slerp(k.qTarget, damp(4, dt));
+      else g.quaternion.slerp(k.qTarget, damp(1.5, dt));
       g.rotateZ(k.bank);
     }
     const b = body.current;
     if (b) {
-      // light airframe sway + a fine buzz while the afterburner is lit
-      const buzz = k.ab * 0.004;
+      // calm air with a little wind: slow, small, layered gusts (a few degrees at most) so the jet
+      // flies straight and steady but still feels alive; a fine buzz only while the afterburner is lit
+      const buzz = k.ab * 0.002;
+      const gust = Math.sin(t * 0.23) * 0.5 + 0.5; // slow gust envelope
       b.rotation.set(
-        Math.sin(t * 0.9) * 0.025 + Math.sin(t * 2.3) * 0.008 + Math.sin(t * 41) * buzz,
-        Math.sin(t * 0.7 + 1) * 0.015,
-        Math.sin(t * 1.1 + 0.4) * 0.03 + Math.sin(t * 37) * buzz,
+        (Math.sin(t * 0.6) * 0.008 + Math.sin(t * 1.7 + 0.3) * 0.004 * gust) + Math.sin(t * 41) * buzz,
+        Math.sin(t * 0.45 + 1) * 0.006,
+        (Math.sin(t * 0.5 + 0.4) * 0.022 + Math.sin(t * 1.3 + 2.1) * 0.012 * gust) + Math.sin(t * 37) * buzz,
       );
-      b.position.y = Math.sin(t * 1.3) * 0.25;
+      b.position.x = Math.sin(t * 0.37 + 0.8) * 0.35 * (0.6 + gust * 0.4);
+      b.position.y = Math.sin(t * 0.8) * 0.3 + Math.sin(t * 1.9 + 1) * 0.08 * gust;
     }
 
     // cinematic third-person camera: offset in the flight frame, eased (camera lag), outside the turn
     k.side.set(k.dir.z, 0, -k.dir.x).normalize();
-    k.lateral += (THREE.MathUtils.clamp(yawRate * 140, -11, 11) - k.lateral) * damp(0.9, dt);
+    k.lateral += (THREE.MathUtils.clamp(yawRate * 60, -4, 4) - k.lateral) * damp(0.5, dt);
     k.desired.set(0, 0, 0).addScaledVector(k.dir, -34).addScaledVector(k.side, k.lateral);
-    k.desired.y += 6 + Math.sin(t * 0.4) * 2.5;
+    k.desired.y += 6 + Math.sin(t * 0.25) * 1.2;
     if (!k.init) k.offset.copy(k.desired);
     else k.offset.lerp(k.desired, damp(1.4, dt));
     camera.position.copy(k.pos).add(k.offset);

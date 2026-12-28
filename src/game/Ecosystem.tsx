@@ -22,8 +22,12 @@ import {
 } from "./ecosystem-rules";
 import { speciesGeometry } from "./ecosystem/geometry";
 import { plantMaterial, shoreFoamMaterial, valleyFogMaterial, wind } from "./ecosystem/materials";
+import { blastFor, fallMatrix, fallState, type GroundBlast } from "./impact-rules";
+import { impacts } from "./fx/impact-bus";
 
 const SNOW = new THREE.Color("#eef3f8");
+const CHAR = new THREE.Color("#241c15");
+const _fm = new THREE.Matrix4();
 const _m = new THREE.Matrix4(),
   _q = new THREE.Quaternion(),
   _p = new THREE.Vector3(),
@@ -44,7 +48,24 @@ type Layer = {
   /** per-chunk baked matrices + colours (lazy) */
   baked: Map<number, { m: Float32Array; c: Float32Array }>;
   nextAt: number;
+  /** plants currently toppling after a nearby ground blast, re-posed every frame */
+  anim: Anim[];
 };
+type Anim = {
+  lo: boolean;
+  slot: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  sx: number;
+  sy: number;
+  b: GroundBlast;
+  r: number;
+  g: number;
+  bl: number;
+};
+const canFall = (sp: Species) => sp.layer === "tree" || sp.layer === "bush";
 
 const key = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
 
@@ -131,6 +152,7 @@ function makeLayer(
     baked: new Map(),
     dist,
     nextAt: 0,
+    anim: [],
   };
 }
 
@@ -162,8 +184,12 @@ function refresh(
   ctx: ChunkCtx,
   budget: EcoBudget,
   avoid: THREE.Vector3[],
+  blasts: readonly GroundBlast[] = [],
+  now = 0,
 ) {
   const { sp, hi, lo, dist } = layer;
+  layer.anim.length = 0;
+  const reacts = blasts.length > 0 && (canFall(sp) || sp.layer === "grass");
   const cx0 = Math.floor(cam.position.x / sp.chunk),
     cz0 = Math.floor(cam.position.z / sp.chunk);
   const rad = Math.ceil(dist.far / sp.chunk) + 1;
@@ -228,7 +254,23 @@ function refresh(
         }
       }
       if (blocked) continue;
-      if (dd < hi2 || !lo) {
+      // ground blasts: grass near the crater is scorched away, trees and bushes topple then vanish
+      let falling: GroundBlast | null = null;
+      if (reacts) {
+        const bl = blastFor(blasts, x, z);
+        if (bl && now >= bl.t) {
+          if (sp.layer === "grass") {
+            const gx = x - bl.x, gz = z - bl.z;
+            if (gx * gx + gz * gz < bl.r * bl.r * 0.45) continue;
+          } else {
+            const st = fallState(bl, x, z, now);
+            if (st === "gone") continue;
+            if (st === "anim") falling = bl;
+          }
+        }
+      }
+      const useHi = dd < hi2 || !lo;
+      if (useHi) {
         if (nh >= capHi) continue;
         hm.set(b.m.subarray(i * 16, i * 16 + 16), nh * 16);
         if (hc) hc.set(b.c.subarray(i * 3, i * 3 + 3), nh * 3);
@@ -237,7 +279,22 @@ function refresh(
         lm.set(b.m.subarray(i * 16, i * 16 + 16), nl * 16);
         if (lc) lc.set(b.c.subarray(i * 3, i * 3 + 3), nl * 3);
         nl++;
-      }
+      } else continue;
+      if (falling)
+        layer.anim.push({
+          lo: !useHi,
+          slot: useHi ? nh - 1 : nl - 1,
+          x,
+          y: data.data[o + 1]!,
+          z,
+          yaw: data.data[o + 3]!,
+          sx: data.data[o + 4]!,
+          sy: data.data[o + 4]! * data.data[o + 5]!,
+          b: falling,
+          r: b.c[i * 3]!,
+          g: b.c[i * 3 + 1]!,
+          bl: b.c[i * 3 + 2]!,
+        });
     }
   }
   hi.count = nh;
@@ -259,6 +316,37 @@ function refresh(
         layer.baked.delete(k);
       }
     }
+  }
+}
+
+/** Re-pose toppling plants (only the few near a blast) and char them as they fall. */
+function animateFalls(layers: Layer[], now: number) {
+  for (const layer of layers) {
+    if (!layer.anim.length) continue;
+    let touchedHi = false,
+      touchedLo = false;
+    for (const a of layer.anim) {
+      const mesh = a.lo ? layer.lo : layer.hi;
+      if (!mesh) continue;
+      const charK = fallMatrix(_fm, a.b, a.x, a.y, a.z, a.yaw, a.sx, a.sy, now, layer.sp.layer === "bush" ? Math.PI * 0.32 : Math.PI * 0.47);
+      _fm.toArray(mesh.instanceMatrix.array as Float32Array, a.slot * 16);
+      if (mesh.instanceColor) {
+        _c.setRGB(a.r, a.g, a.bl).lerp(CHAR, charK * 0.75);
+        _c.toArray(mesh.instanceColor.array as Float32Array, a.slot * 3);
+      }
+      if (a.lo) touchedLo = true;
+      else touchedHi = true;
+    }
+    if (touchedHi) {
+      layer.hi.instanceMatrix.needsUpdate = true;
+      if (layer.hi.instanceColor) layer.hi.instanceColor.needsUpdate = true;
+    }
+    if (touchedLo && layer.lo) {
+      layer.lo.instanceMatrix.needsUpdate = true;
+      if (layer.lo.instanceColor) layer.lo.instanceColor.needsUpdate = true;
+    }
+    // once everything has sunk away, drop the list; the next refresh leaves those plants out
+    if (layer.anim.every((a) => fallState(a.b, a.x, a.z, now) === "gone")) layer.anim.length = 0;
   }
 }
 
@@ -315,6 +403,7 @@ export function Ecosystem({
   const turn = useRef(0);
   const avoid = useRef<THREE.Vector3[]>([]);
   const broken = useRef(false);
+  const seenBlast = useRef(-1);
   useFrame((_, dt) => {
     if (broken.current) return;
     try {
@@ -358,13 +447,24 @@ export function Ecosystem({
     avoid.current.length = 0;
     for (const e of world.ents)
       if (e.kind === "sam" || e.kind === "tower") avoid.current.push(e.pos);
+    const now = impacts.now;
+    // a new ground blast re-evaluates every plant layer at once so trees start falling immediately
+    if (impacts.version !== seenBlast.current) {
+      seenBlast.current = impacts.version;
+      for (const layer of setup.layers)
+        if (canFall(layer.sp) || layer.sp.layer === "grass") {
+          refresh(layer, camera, setup.ctx, budget, avoid.current, impacts.blasts, now);
+          layer.nextAt = t + budget.interval;
+        }
+    }
+    animateFalls(setup.layers, now);
     // refresh one layer per frame (round-robin) to spread the CPU cost evenly
     const n = setup.layers.length;
     for (let i = 0; i < n; i++) {
       const idx = (turn.current + i) % n;
       const layer = setup.layers[idx]!;
       if (t < layer.nextAt) continue;
-      refresh(layer, camera, setup.ctx, budget, avoid.current);
+      refresh(layer, camera, setup.ctx, budget, avoid.current, impacts.blasts, now);
       layer.nextAt = t + budget.interval * (layer.sp.layer === "grass" ? 0.7 : 1);
       turn.current = (idx + 1) % n;
       break;

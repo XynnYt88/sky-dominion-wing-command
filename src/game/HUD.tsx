@@ -9,6 +9,7 @@ import { animateOut, useButtonFx, useEnter } from "./ui-motion";
 import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
+import { CONTROL_SIZE, getControlLayout, type ControlId, type ControlLayout } from "./controls-layout";
 
 function useTick(ms: number) {
   const [, set] = useState(0);
@@ -67,11 +68,12 @@ function Radar({ world }: { world: World }) {
   return <canvas ref={ref} width={140} height={140} className="hud-radar" />;
 }
 
-function Joystick() {
+function Joystick({ scale = 1 }: { scale?: number }) {
   const base = useRef<HTMLDivElement>(null);
   const [knob, setKnob] = useState<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const id = useRef<number | null>(null);
-  const R = 60;
+  const R = 60 * scale;
+  const size = R * 2, knobSize = 52 * scale;
   const move = (e: React.PointerEvent) => {
     if (id.current !== e.pointerId || !knob) return;
     let dx = e.clientX - knob.ox, dy = e.clientY - knob.oy;
@@ -89,16 +91,17 @@ function Joystick() {
     setKnob(null);
     input.roll = 0; input.pitch = 0; input.joyActive = false;
   };
+  const rect = () => base.current?.getBoundingClientRect();
   return (
     <div ref={base} className="joy-zone"
       onPointerDown={(e) => { if (id.current !== null) return; id.current = e.pointerId; (e.target as HTMLElement).setPointerCapture(e.pointerId); input.joyActive = true; setKnob({ x: 0, y: 0, ox: e.clientX, oy: e.clientY }); }}
       onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
       {knob ? (
-        <div className="joy-base" style={{ left: knob.ox - R - (base.current?.getBoundingClientRect().left ?? 0), top: knob.oy - R - (base.current?.getBoundingClientRect().top ?? 0) }}>
-          <div className="joy-knob" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
+        <div className="joy-base" style={{ width: size, height: size, left: knob.ox - R - (rect()?.left ?? 0), top: knob.oy - R - (rect()?.top ?? 0) }}>
+          <div className="joy-knob" style={{ width: knobSize, height: knobSize, transform: `translate(${knob.x}px, ${knob.y}px)` }} />
         </div>
       ) : (
-        <div className="joy-base joy-idle"><div className="joy-knob" /></div>
+        <div className="joy-base joy-idle" style={{ width: size, height: size }}><div className="joy-knob" style={{ width: knobSize, height: knobSize }} /></div>
       )}
     </div>
   );
@@ -127,9 +130,9 @@ function Throttle() {
   );
 }
 
-function Btn({ label, onDown, onUp, className = "", disabled = false, title }: { label: string; onDown: () => void; onUp?: () => void; className?: string; disabled?: boolean; title?: string }) {
+function Btn({ label, onDown, onUp, className = "", disabled = false, title, style }: { label: string; onDown: () => void; onUp?: () => void; className?: string; disabled?: boolean; title?: string; style?: React.CSSProperties }) {
   return (
-    <Button variant="ghost" disabled={disabled} title={title} aria-label={title ?? label} className={`hud-btn ${className}`} onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); onDown(); }} onPointerUp={onUp} onPointerLeave={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) onDown(); } }} onKeyUp={onUp} onBlur={onUp} onContextMenu={(e) => e.preventDefault()}>
+    <Button variant="ghost" disabled={disabled} title={title} aria-label={title ?? label} style={style} className={`hud-btn ${className}`} onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); onDown(); }} onPointerUp={onUp} onPointerLeave={onUp} onPointerCancel={onUp} onLostPointerCapture={onUp} onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) onDown(); } }} onKeyUp={onUp} onBlur={onUp} onContextMenu={(e) => e.preventDefault()}>
       {label}
     </Button>
   );
@@ -150,6 +153,40 @@ function LookControls({ world }: { world: World }) {
       <Button variant="ghost" className="look-reset" aria-label="Reset camera" title="Reset camera" onClick={() => { world.lookYaw = 0; world.lookPitch = 0; release(); }}><RotateCcw size={16}/></Button>
     </div>}
   </div>;
+}
+
+/** Places one control at its saved centre (in % of the HUD) and size. */
+function Slot({ id, layout, children }: { id: ControlId; layout: ControlLayout; children: React.ReactNode }) {
+  const it = layout.items[id];
+  if (!it.visible) return null;
+  const tf = id === "joystick" ? "translate(-50%, -50%)" : `translate(-50%, -50%) scale(${it.scale})`;
+  return <div className={`ctl-slot ctl-${id}`} style={{ left: `${it.x}%`, top: `${it.y}%`, transform: tf }}>{children}</div>;
+}
+
+const btnSize = (id: ControlId, fontScale = 1): React.CSSProperties => {
+  const d = CONTROL_SIZE[id];
+  return { width: d, height: d, fontSize: Math.max(9, Math.round(d * 0.2 * fontScale)) };
+};
+
+function TouchControls({ world }: { world: World }) {
+  const layout = getControlLayout();
+  const p = world.player;
+  return (
+    <div className="controls custom" style={{ opacity: layout.opacity }}>
+      <Slot id="joystick" layout={layout}><Joystick scale={layout.items.joystick.scale} /></Slot>
+      <Slot id="throttle" layout={layout}><Throttle /></Slot>
+      <Slot id="psm" layout={layout}><Btn style={btnSize("psm", 0.9)} label={world.psmCooldown > 0 ? `${Math.ceil(world.psmCooldown)}s` : "PSM"} title={`PSM ${world.nextPsmMode === "kulbit" ? "Kulbit" : "Flat spin"}`} disabled={world.psmTime >= 0 || world.cobraTime >= 0 || world.psmCooldown > 0 || p.speed < PSM.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < PSM.clearance} onDown={() => { input.psm = true; }} className="maneuver" /></Slot>
+      <Slot id="cobra" layout={layout}><Btn style={btnSize("cobra", 0.8)} label={world.cobraCooldown > 0 ? `${Math.ceil(world.cobraCooldown)}s` : "COBRA"} title="Cobra maneuver" disabled={world.cobraCooldown > 0 || p.speed < MANEUVER.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < MANEUVER.clearance} onDown={() => { input.cobra = true; }} className="maneuver" /></Slot>
+      <Slot id="brake" layout={layout}><Btn style={btnSize("brake", 0.8)} label="BRAKE" title="Air brake" onDown={() => setTouchBrake(true)} onUp={() => setTouchBrake(false)} className={`maneuver ${input.brake ? "engaged" : ""}`} /></Slot>
+      <Slot id="weapon" layout={layout}><Btn style={btnSize("weapon")} label="WPN" onDown={() => (input.weapon = true)} /></Slot>
+      <Slot id="target" layout={layout}><Btn style={btnSize("target")} label="TGT" onDown={() => (input.target = true)} /></Slot>
+      <Slot id="camera" layout={layout}><Btn style={btnSize("camera")} label="CAM" onDown={() => { world.cam = world.cam === "chase" ? "far" : world.cam === "far" ? "cockpit" : "chase"; }} /></Slot>
+      <Slot id="wing" layout={layout}><Btn style={btnSize("wing")} label="WING" onDown={() => (input.wing = true)} /></Slot>
+      <Slot id="flare" layout={layout}><Btn style={btnSize("flare")} label="FLR" onDown={() => (input.flare = true)} /></Slot>
+      <Slot id="missile" layout={layout}><Btn style={btnSize("missile")} label="MSL" onDown={() => (input.missile = true)} className="msl" /></Slot>
+      <Slot id="gun" layout={layout}><Btn style={btnSize("gun")} label="GUN" onDown={() => setTouchGun(true)} onUp={() => setTouchGun(false)} className="gun" /></Slot>
+    </div>
+  );
 }
 
 export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordingUrl, recordingError, onContinue }: { world: World; onPause: () => void; onRecord: () => void; onStopRecord: () => void; recording: boolean; recordingUrl: string | null; recordingError: string; onContinue: () => void }) {
@@ -196,7 +233,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
   return (
     <div className="hud-root">
       {(cinematic || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
-      {world.lightning > 0.6 && <div className="flash" />}
+      {world.lightning > 0.6 && <div className="flash" style={{ opacity: Math.min(1, (world.lightning - 0.6) * 2.5) }} />}
       {intro && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
@@ -260,26 +297,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
 
        <Button variant="ghost" className="pause-btn" onClick={onPause} aria-label="Pause">II</Button>
 
-      {!cinematic && !ending && (
-        <div className="controls">
-          <Joystick />
-          <div className="maneuver-cluster">
-             <Btn label={world.psmCooldown > 0 ? `${Math.ceil(world.psmCooldown)}s` : "PSM"} title={`PSM ${world.nextPsmMode === "kulbit" ? "Kulbit" : "Flat spin"}`} disabled={world.psmTime >= 0 || world.cobraTime >= 0 || world.psmCooldown > 0 || p.speed < PSM.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < PSM.clearance} onDown={() => { input.psm = true; }} className="maneuver" />
-            <Btn label={world.cobraCooldown > 0 ? `${Math.ceil(world.cobraCooldown)}s` : "COBRA"} title="Cobra maneuver" disabled={world.cobraCooldown > 0 || p.speed < MANEUVER.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < MANEUVER.clearance} onDown={() => { input.cobra = true; }} className="maneuver" />
-            <Btn label="BRAKE" title="Air brake" onDown={() => setTouchBrake(true)} onUp={() => setTouchBrake(false)} className={`maneuver ${input.brake ? "engaged" : ""}`} />
-          </div>
-          <div className="btn-cluster">
-            <Btn label="WPN" onDown={() => (input.weapon = true)} className="sm" />
-            <Btn label="TGT" onDown={() => (input.target = true)} className="sm" />
-            <Btn label="CAM" onDown={() => { world.cam = world.cam === "chase" ? "far" : world.cam === "far" ? "cockpit" : "chase"; }} className="sm" />
-            <Btn label="WING" onDown={() => (input.wing = true)} className="sm" />
-            <Btn label="FLR" onDown={() => (input.flare = true)} className="md" />
-            <Btn label="MSL" onDown={() => (input.missile = true)} className="lg msl" />
-            <Btn label="GUN" onDown={() => setTouchGun(true)} onUp={() => setTouchGun(false)} className="lg gun" />
-          </div>
-          <Throttle />
-        </div>
-      )}
+      {!cinematic && !ending && <TouchControls world={world} />}
     </div>
   );
 }
