@@ -12,6 +12,51 @@ export function grezySplashDamage(
   directDamage: number = GREZY_MISSILE.damage,
   radius: number = GREZY_MISSILE.blastRadius,
 ) {
-  if (!Number.isFinite(distance) || !Number.isFinite(directDamage) || !Number.isFinite(radius) || distance < 0 || radius <= 0 || distance >= radius) return 0;
+  if (
+    !Number.isFinite(distance) ||
+    !Number.isFinite(directDamage) ||
+    !Number.isFinite(radius) ||
+    distance < 0 ||
+    radius <= 0 ||
+    distance >= radius
+  )
+    return 0;
   return Math.round(directDamage * GREZY_MISSILE.splashRatio * (1 - distance / radius));
+}
+export const YUGYU_MISSILE = {
+  model: "voidpiercer" as const,
+  speed: 640,
+  damage: 240,
+  blastRadius: 130,
+  blastScale: 2.2,
+  splashRatio: 0.5,
+} as const;
+
+export type SignatureMissile = typeof GREZY_MISSILE | typeof YUGYU_MISSILE;
+
+/** Aircraft that carry their own signature missile instead of the selected weapon's model and stats. */
+export function signatureMissile(aircraftId: string): SignatureMissile | null {
+  if (aircraftId === "grezy345") return GREZY_MISSILE;
+  if (aircraftId === "yugyu820") return YUGYU_MISSILE;
+  return null;
+}
+
+/** Linear splash falloff shared by all signature missiles. */
+export function splashDamage(
+  distance: number,
+  directDamage: number,
+  radius: number,
+  ratio: number,
+) {
+  if (
+    !Number.isFinite(distance) ||
+    !Number.isFinite(directDamage) ||
+    !Number.isFinite(radius) ||
+    !Number.isFinite(ratio) ||
+    distance < 0 ||
+    radius <= 0 ||
+    distance >= radius
+  )
+    return 0;
+  return Math.round(directDamage * ratio * (1 - distance / radius));
 }

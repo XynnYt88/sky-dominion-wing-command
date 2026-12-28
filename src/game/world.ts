@@ -7,7 +7,7 @@ import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
-import { GREZY_MISSILE, grezySplashDamage } from "./grezy-missile-rules";
+import { signatureMissile, splashDamage } from "./grezy-missile-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
@@ -56,8 +56,9 @@ export interface Missile {
   owner: "player" | "enemy" | "friend";
   life: number;
   dmg: number;
-  model: "misil" | "misil1" | "voidreaver";
+  model: "misil" | "misil1" | "voidreaver" | "voidpiercer";
   blastRadius?: number;
+  splashRatio?: number;
   blastScale?: number;
   alive: boolean;
   trail: number;
@@ -122,6 +123,12 @@ export class World {
   /** Recent world-space 3D kill blasts, exclusive to Jet Grezy-345. */
   killFxSerial = 0;
   killBursts: { serial: number; at: number; pos: THREE.Vector3 }[] = [];
+  /** Recent world-space 3D Voidpiercer impact / kill explosions, exclusive to Jet-Yugyu 820. */
+  yugyuBlasts: { serial: number; at: number; pos: THREE.Vector3; scale: number }[] = [];
+  addYugyuBlast(pos: THREE.Vector3, scale: number) {
+    this.yugyuBlasts.push({ serial: ++this.killFxSerial, at: this.t, pos: pos.clone(), scale });
+    if (this.yugyuBlasts.length > 6) this.yugyuBlasts.shift();
+  }
   duoStart: number | null = null;
   duoDone = false;
   duoOrigin = new THREE.Vector3();
@@ -711,7 +718,7 @@ export class World {
     const p = this.player;
     const targets: (Ent | null)[] = this.locked.length ? this.locked.slice(0, wd.multi) : [this.lockTarget && this.lockTarget.alive ? this.lockTarget : null];
     const n = Math.min(ammo, wd.multi === 1 ? 1 : Math.max(1, targets.length));
-    const voidreaver = this.ac.id === "grezy345";
+    const sig = signatureMissile(this.ac.id);
     for (let i = 0; i < n; i++) {
       const tgt = this.locked.length ? targets[i % targets.length] ?? null : null;
       const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(p.q);
@@ -719,7 +726,7 @@ export class World {
       this.side *= -1;
       const pos = p.pos.clone().addScaledVector(r, 3.5 * this.side).addScaledVector(dn, 1.5);
       this.missiles.push({
-        pos, dir: p.dir.clone().addScaledVector(dn, 0.04).normalize(), speed: p.speed, maxSpeed: voidreaver ? GREZY_MISSILE.speed : wd.speed, turn: wd.turn * (1 + this.lo.upgrades.missile * 0.12), target: tgt, owner: "player", life: 9, dmg: voidreaver ? GREZY_MISSILE.damage : wd.dmg, model: voidreaver ? GREZY_MISSILE.model : wd.model, ...(voidreaver ? { blastRadius: GREZY_MISSILE.blastRadius, blastScale: GREZY_MISSILE.blastScale } : {}), alive: true, trail: 0,
+        pos, dir: p.dir.clone().addScaledVector(dn, 0.04).normalize(), speed: p.speed, maxSpeed: sig ? sig.speed : wd.speed, turn: wd.turn * (1 + this.lo.upgrades.missile * 0.12), target: tgt, owner: "player", life: 9, dmg: sig ? sig.damage : wd.dmg, model: sig ? sig.model : wd.model, ...(sig ? { blastRadius: sig.blastRadius, blastScale: sig.blastScale, splashRatio: sig.splashRatio } : {}), alive: true, trail: 0,
       });
     }
     if (this.weapon === 0) this.stdMsl -= n;
@@ -1041,11 +1048,12 @@ export class World {
           if (m.owner === "player" && m.blastRadius) {
             for (const nearby of this.ents) {
               if (!nearby.alive || nearby === m.target || nearby.team !== "enemy") continue;
-              const splash = grezySplashDamage(m.pos.distanceTo(nearby.pos), m.dmg, m.blastRadius);
+              const splash = splashDamage(m.pos.distanceTo(nearby.pos), m.dmg, m.blastRadius, m.splashRatio ?? 0.4);
               if (splash > 0) this.damage(nearby, splash, "missile");
             }
           }
           explosion(m.pos.x, m.pos.y, m.pos.z, m.blastScale ?? 0.6);
+          if (m.model === "voidpiercer") this.addYugyuBlast(m.pos, 1);
           sfx.explosion(m.pos.distanceTo(this.player.pos));
           if (m.owner === "player") this.shotsHit++;
           m.alive = false;
@@ -1128,6 +1136,11 @@ export class World {
             this.killBursts.push({ serial, at: this.t, pos: e.pos.clone() });
             if (this.killBursts.length > 4) this.killBursts.shift();
             for (let i = 0; i < 24; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 90, (Math.random() - 0.3) * 90, (Math.random() - 0.5) * 90, 0.55 + Math.random() * 0.5, 5, 24, 0.72, 0.2, 1, 0.95, 1.5);
+          }
+          if (this.ac.id === "yugyu820") {
+            this.addYugyuBlast(e.pos, e.kind === "air" ? 1.6 : 2.2);
+            for (let i = 0; i < 40; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 140, (Math.random() - 0.3) * 140, (Math.random() - 0.5) * 140, 0.7 + Math.random() * 0.7, 7, 34, 0.62, 0.22, 1, 0.95, 1.2);
+            for (let i = 0; i < 18; i++) fx.smoke.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 50, Math.random() * 30, (Math.random() - 0.5) * 50, 3 + Math.random() * 2, 14, 60, 0.22, 0.12, 0.32, 0.7, 1);
           }
           if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           if (src === "gun") this.gunKills++;
