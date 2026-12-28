@@ -4,6 +4,7 @@ import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
 import { GameScene } from "./Scene";
 import { HUD, PauseMenu } from "./HUD";
 import { Achievements, Briefing, Debrief, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
+import { Shop } from "./Shop";
 import { applyResult, go, state, update, useGame } from "./store";
 import { World } from "./world";
 import { bindKeyboard, input } from "./input";
@@ -160,6 +161,7 @@ export function Game() {
     case "briefing": return <Briefing />;
     case "settings": return <SettingsScreen />;
     case "achievements": return <Achievements />;
+    case "shop": return <Shop />;
     case "debrief": return <Debrief />;
     default: return <MainMenu />;
   }

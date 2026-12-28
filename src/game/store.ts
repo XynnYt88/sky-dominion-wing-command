@@ -1,10 +1,15 @@
 import { useSyncExternalStore } from "react";
+import { missionCg } from "./gacha-rules";
 import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type UpgradeId, type WeaponId } from "./data";
 
-export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "achievements" | "game" | "debrief";
+export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "achievements" | "shop" | "game" | "debrief";
 
 export interface Save {
   credits: number;
+  /** COIN GENERAL, the shop spin currency */
+  cg: number;
+  /** spins since the last jet from the CG shop */
+  pity: number;
   xp: number;
   owned: AircraftId[];
   selected: AircraftId;
@@ -33,13 +38,15 @@ export interface Result {
   dmgTaken: number;
   accuracy: number;
   credits: number;
+  /** COIN GENERAL earned */
+  cg: number;
   xp: number;
   newAch: string[];
   rankUp: boolean;
 }
 
 const defSave: Save = {
-  credits: 5000, xp: 0, owned: ["jet"], selected: "jet", paint: {}, special: "qaam", specialsOwned: ["qaam"],
+  credits: 5000, cg: 120, pity: 0, xp: 0, owned: ["jet"], selected: "jet", paint: {}, special: "qaam", specialsOwned: ["qaam"],
   upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, completed: {}, achievements: [],
   stats: { kills: 0, ships: 0, gunKills: 0, missions: 0 },
 };
@@ -100,16 +107,18 @@ export function missionUnlocked(id: number) {
   return id === 1 || state.save.completed[id - 1] !== undefined;
 }
 
-export function applyResult(r: Omit<Result, "credits" | "xp" | "newAch" | "rankUp"> & { ships: number; gunKills: number; boss: boolean }): Result {
+export function applyResult(r: Omit<Result, "credits" | "cg" | "xp" | "newAch" | "rankUp"> & { ships: number; gunKills: number; boss: boolean }): Result {
   const m = MISSIONS.find((x) => x.id === r.missionId)!;
   const s = state.save;
   const before = rankIndex(s.xp);
   const credits = r.win ? Math.round(m.reward + r.kills * 400) : Math.round(r.kills * 200);
   const xp = r.win ? m.reward / 2 + r.kills * 150 : r.kills * 80;
+  const cg = missionCg(r.win, r.kills);
   const newAch: string[] = [];
   update((st) => {
     const sv = st.save;
     sv.credits += credits;
+    sv.cg = (sv.cg ?? 0) + cg;
     sv.xp += xp;
     sv.stats.kills += r.kills;
     sv.stats.ships += r.ships;
@@ -133,7 +142,7 @@ export function applyResult(r: Omit<Result, "credits" | "xp" | "newAch" | "rankU
     give("collector", AIRCRAFT.every((a) => sv.owned.includes(a.id)));
     give("campaign", MISSIONS.every((mm) => sv.completed[mm.id] !== undefined));
   });
-  const res: Result = { ...r, credits, xp, newAch, rankUp: rankIndex(state.save.xp) > before };
+  const res: Result = { ...r, credits, cg, xp, newAch, rankUp: rankIndex(state.save.xp) > before };
   update((st) => { st.result = res; });
   return res;
 }
