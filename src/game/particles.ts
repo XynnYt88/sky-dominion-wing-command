@@ -1,4 +1,5 @@
 import { gpuExplosion } from "./fx/gpu-pool";
+import { reportExplosion } from "./fx/impact-bus";
 // Pooled particle buffers written by the sim, drawn as Points by the scene.
 export class Pool {
   n: number;
@@ -61,6 +62,7 @@ export const fx = { fire: new Pool(1500), smoke: new Pool(2500) };
 
 export function explosion(x: number, y: number, z: number, scale = 1) {
   gpuExplosion(x, y, z, scale);
+  reportExplosion(x, y, z, scale);
   for (let i = 0; i < 26 * scale; i++) {
     const s = 60 * scale;
     fx.fire.emit(x, y, z, (Math.random() - 0.5) * s, (Math.random() - 0.3) * s, (Math.random() - 0.5) * s, 0.6 + Math.random() * 0.8, 6 * scale, 26 * scale, 1, 0.55 + Math.random() * 0.3, 0.15, 1, 2);

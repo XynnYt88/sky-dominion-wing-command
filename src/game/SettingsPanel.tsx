@@ -13,6 +13,8 @@ import type {
 } from "./graphics/types";
 import { applySettings, makeDefaultSettings, state, type Settings } from "./store";
 import { MOTION, animateOut, useButtonFx, useEnter } from "./ui-motion";
+import { createPortal } from "react-dom";
+import { ControlLayoutEditor } from "./ControlLayoutEditor";
 
 type Tab = "graphics" | "audio" | "controls";
 type Preset = "low" | "medium" | "high" | "ultra";
@@ -177,6 +179,7 @@ export function SettingsPanel({
   const [saved, setSaved] = useState<Settings>(() => clone(state.settings));
   const [tab, setTab] = useState<Tab>("graphics");
   const [status, setStatus] = useState("");
+  const [editLayout, setEditLayout] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useEnter(root, { from: "scale", items: ".set-tab, .set-foot .mil-btn" });
@@ -386,9 +389,31 @@ export function SettingsPanel({
             <Row label="Auto-Level" hint="Wings level when stick is released">
               <Toggle value={draft.autoLevel} onChange={(v) => setS("autoLevel", v)} />
             </Row>
+            <Row label="Custom Controls" hint="Move, resize or hide touch buttons">
+              <button
+                type="button"
+                className="mil-btn"
+                onClick={() => {
+                  sfx.click();
+                  setEditLayout(true);
+                }}
+              >
+                Customize
+              </button>
+            </Row>
           </>
         )}
       </div>
+      {editLayout &&
+        createPortal(
+          <ControlLayoutEditor
+            onClose={(saved) => {
+              setEditLayout(false);
+              if (saved) setStatus("Control layout saved");
+            }}
+          />,
+          document.body,
+        )}
       <footer className="set-foot">
         <span className={`set-status ${dirty ? "dirty" : ""}`}>
           {dirty ? "Unsaved changes" : status}

@@ -22,6 +22,8 @@ import { VoidreaverStandIn } from "./fx/FxPreview";
 import { ShockDiamonds, updateShockDiamonds } from "./fx/ShockDiamonds";
 import { SunShafts } from "./fx/SunShafts";
 import { CinematicPost } from "./fx/CinematicPost";
+import { Lightning, Precipitation } from "./fx/Weather";
+import { Craters } from "./fx/Craters";
 import { perfMonitor } from "./graphics/perfMonitor";
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import {
@@ -42,6 +44,9 @@ import { Ecosystem } from "./Ecosystem";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
+
+/** Third-person camera offsets (m) behind / above the jet. */
+export const CHASE_CAM = { distance: 16.5, height: 4.2, farDistance: 34, farHeight: 9 } as const;
 
 // ------------------------------------------------------------------ atmosphere
 export function atmosphere(world: World) {
@@ -257,9 +262,9 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   }, [world, count, map, kind]);
   const mixed = map.veg === "mixed";
   return <>
-    <Suspense fallback={null}><EnvironmentModels id={kind} size={propHeight(kind)} placements={mixed ? placements.filter((_, i) => i % 2 === 0) : placements} /></Suspense>
-    {mixed && <Suspense fallback={null}><EnvironmentModels id="oak" size={65} placements={placements.filter((_, i) => i % 2 !== 0)} /></Suspense>}
-    {(kind === "oak" || world.mission.id === 23) && <Suspense fallback={null}><EnvironmentModels id="daisies" size={3} placements={placements.slice(0, 8)} /></Suspense>}
+    <Suspense fallback={null}><EnvironmentModels id={kind} size={propHeight(kind)} placements={mixed ? placements.filter((_, i) => i % 2 === 0) : placements} destructible /></Suspense>
+    {mixed && <Suspense fallback={null}><EnvironmentModels id="oak" size={65} placements={placements.filter((_, i) => i % 2 !== 0)} destructible /></Suspense>}
+    {(kind === "oak" || world.mission.id === 23) && <Suspense fallback={null}><EnvironmentModels id="daisies" size={3} placements={placements.slice(0, 8)} destructible /></Suspense>}
   </>;
 }
 
@@ -427,66 +432,6 @@ function Clouds({ world, count }: { world: World; count: number }) {
       <planeGeometry />
     </instancedMesh>
   );
-}
-
-function Rain({ world, count }: { world: World; count: number }) {
-  const w = world.mission.weather;
-  const n = w === "rain" ? count / 2 : w === "heavyrain" || w === "storm" ? count : 0;
-  const geo = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    const p = new Float32Array(n * 6);
-    for (let i = 0; i < n; i++) {
-      const x = (Math.random() - 0.5) * 300, y = (Math.random() - 0.5) * 300, z = (Math.random() - 0.5) * 300;
-      p.set([x, y, z, x, y + 7, z], i * 6);
-    }
-    g.setAttribute("position", new THREE.BufferAttribute(p, 3));
-    return g;
-  }, [n]);
-  const ref = useRef<THREE.LineSegments>(null);
-  const off = useRef(0);
-  useFrame(({ camera }, dt) => {
-    if (!ref.current) return;
-    off.current = (off.current + dt * 300) % 300;
-    ref.current.position.set(camera.position.x, camera.position.y - off.current + 150, camera.position.z);
-    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-    // streak along relative airflow
-    const d = world.player.dir;
-    const sp = world.player.speed * 0.04;
-    for (let i = 0; i < n; i++) {
-      pos.setXYZ(i * 2 + 1, pos.getX(i * 2) + d.x * sp, pos.getY(i * 2) + 7, pos.getZ(i * 2) + d.z * sp);
-    }
-    pos.needsUpdate = true;
-  });
-  if (!n) return null;
-  return (
-    <lineSegments ref={ref} geometry={geo} frustumCulled={false}>
-      <lineBasicMaterial color="#b8c6d6" transparent opacity={0.45} />
-    </lineSegments>
-  );
-}
-
-function Lightning({ world }: { world: World }) {
-  const ref = useRef<THREE.Line>(null);
-  const geo = useMemo(() => new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(16 * 3), 3)), []);
-  const last = useRef(0);
-  useFrame(() => {
-    if (!ref.current) return;
-    ref.current.visible = world.lightning > 0.5;
-    if (world.lightning > 0.95 && last.current !== Math.round(world.t * 10)) {
-      last.current = Math.round(world.t * 10);
-      const p = world.player.pos;
-      let x = p.x + (Math.random() - 0.5) * 2000, y = 1400, z = p.z + 800 + Math.random() * 1200;
-      const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-      for (let i = 0; i < 16; i++) {
-        pos.setXYZ(i, x, y, z);
-        x += (Math.random() - 0.5) * 120; y -= 95; z += (Math.random() - 0.5) * 120;
-      }
-      pos.needsUpdate = true;
-    }
-  });
-  const line = useMemo(() => new THREE.Line(geo, new THREE.LineBasicMaterial({ color: "#eef4ff", fog: false })), [geo]);
-  if (world.mission.weather !== "storm") return null;
-  return <primitive ref={ref} object={line} />;
 }
 
 // ------------------------------------------------------------------ particles
@@ -743,7 +688,7 @@ function CameraRig({ world }: { world: World }) {
     const fwd = p.dir;
     const pu = tv.set(0, 1, 0).applyQuaternion(p.q);
     const right = tv2.set(-1, 0, 0).applyQuaternion(p.q);
-    let desired = new THREE.Vector3();
+    const desired = new THREE.Vector3();
     let target = p.pos.clone().addScaledVector(fwd, 40).addScaledVector(pu, 2);
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
@@ -792,7 +737,7 @@ function CameraRig({ world }: { world: World }) {
       target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;
     } else if (world.cam === "cinematic" || input.looking || Math.abs(world.lookYaw) > 0.01 || Math.abs(world.lookPitch) > 0.01) {
       const angle = world.cam === "cinematic" ? world.t * 0.22 : world.lookYaw;
-      const distance = world.cam === "cinematic" ? 52 : 32;
+      const distance = world.cam === "cinematic" ? 44 : 24;
       desired.copy(p.pos).addScaledVector(fwd, -Math.cos(angle) * distance).addScaledVector(right, Math.sin(angle) * distance).addScaledVector(pu, 9 + Math.sin(world.lookPitch) * 25);
       target = p.pos.clone().addScaledVector(fwd, 3); wantUp.set(0, 1, 0); fov = 55;
     } else if (world.cam === "cockpit") {
@@ -803,8 +748,13 @@ function CameraRig({ world }: { world: World }) {
       cam.updateProjectionMatrix();
       return;
     } else {
-      const dist = world.cam === "far" ? 55 : 24;
-      desired.copy(p.pos).addScaledVector(fwd, -dist).addScaledVector(pu, world.cam === "far" ? 14 : 6);
+      // third-person chase sits close behind the jet (it fills more of the screen); "far" is a wider view
+      const dist = world.cam === "far" ? CHASE_CAM.farDistance : CHASE_CAM.distance;
+      desired.copy(p.pos).addScaledVector(fwd, -dist).addScaledVector(pu, world.cam === "far" ? CHASE_CAM.farHeight : CHASE_CAM.height);
+      // the camera eases toward `desired` (k = 1 − e^(−8·dt)); at flight speed that easing alone trails
+      // speed/8 metres behind (≈25 m at cruise). Lead the target by that amount so the real distance
+      // matches CHASE_CAM while turns still get the smooth lag.
+      desired.addScaledVector(p.dir, p.speed / 8);
       if (world.locked.length) {
         fov = 50;
         const lockedTarget = world.locked[0];
@@ -946,8 +896,9 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {world.mission.id === 23 && <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={[{ x: 0, y: bastionHeight(0, BASTION.targetZ), z: BASTION.targetZ }]} /></Suspense>}
       {map.id === "volcano" && <Volcano world={world} />}
       {cloudCount > 0 && <Clouds world={world} count={cloudCount} />}
-      {rainCount > 0 && <Rain world={world} count={rainCount} />}
-      <Lightning world={world} />
+      {rainCount > 0 && <SafeBoundary name="precipitation"><Precipitation world={world} count={rainCount} night={atm.night} /></SafeBoundary>}
+      <SafeBoundary name="lightning"><Lightning world={world} cloudBase={700} /></SafeBoundary>
+      <SafeBoundary name="craters"><Craters world={world} terrainSize={world.mission.id === 23 ? BASTION.worldSize : world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD} terrainSeg={terrainSeg} max={effectiveQuality === "low" ? 10 : effectiveQuality === "medium" ? 16 : 24} ground={map.mid} sunDir={atm.sunDir} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
       <PlayerView world={world} paint={paint} />
       <Entities world={world} />
       <Missiles world={world} />
