@@ -13,6 +13,8 @@ import { state } from "./store";
 import { APEX } from "./apex-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
 import { BASTION, bastionHeight } from "./bastion-rules";
+import { C2, riverX } from "./campaign2-rules";
+import { C2Airbases, Hangar, sceneMapFor, sceneWorldSize } from "./Campaign2Scene";
 import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
@@ -104,9 +106,9 @@ function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }
 
 // ------------------------------------------------------------------ terrain
 function Terrain({ world, seg }: { world: World; seg: number }) {
-  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
+  const map = sceneMapFor(world);
   const geo = useMemo(() => {
-    const worldSize = world.mission.id === 23 ? BASTION.worldSize : world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD;
+    const worldSize = sceneWorldSize(world);
     const g = new THREE.PlaneGeometry(worldSize, worldSize, seg, seg);
     g.rotateX(-Math.PI / 2);
     const pos = g.getAttribute("position");
@@ -202,7 +204,7 @@ export function terrainSplatMaterial(map: { mid: string; low: string; high: stri
 }
 
 function Water({ world, segments = 48, reflections = "low" }: { world: World; segments?: number; reflections?: "off" | "low" | "high" }) {
-  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
+  const map = sceneMapFor(world);
   const w = world.mission.weather;
   const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAmp: { value: w === "storm" ? 2.4 : w === "heavyrain" ? 1.8 : 1 } }), [w]);
   const mat = useMemo(() => {
@@ -247,11 +249,11 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   const placements = useMemo(() => {
     const r = rng(map.seed * 7);
     const out: PropPlacement[] = [];
-    const range = world.mission.id === 23 ? BASTION.worldSize : WORLD;
+    const range = world.c2 ? C2.worldSize : world.mission.id === 23 ? BASTION.worldSize : WORLD;
         const maxTrees = world.mission.type === "strike" ? 90 : count;
     for (let tries = 0; out.length < maxTrees && tries < maxTrees * 100; tries++) {
       const island = STRIKE_BASES[out.length % STRIKE_BASES.length];
-      const x = world.mission.type === "strike" && island ? island.x + (r() - 0.5) * 550 : (r() - 0.5) * range * 0.9;
+      const x = world.mission.type === "strike" && island ? island.x + (r() - 0.5) * 550 : world.c2 ? (r() - 0.5) * C2.corridorHalf * 1.6 : (r() - 0.5) * range * 0.9;
       const z = world.mission.type === "strike" && island ? island.z + (r() - 0.5) * 550 : (r() - 0.5) * range * 0.9;
       const y = world.height(x, z);
       if (y < 4 || (kind === "palm" && y > 180)) continue;
@@ -362,9 +364,14 @@ function Clouds({ world, count }: { world: World; count: number }) {
   const pts = useMemo(() => {
     const r = rng(5);
     const out: { p: [number, number, number]; size: number; flip: number; shade: number }[] = [];
-    const low = w === "storm" || w === "heavyrain" ? 700 : w === "fog" ? 300 : 1100;
-    for (let i = 0; i < n; i++) {
-      const cx = (r() - 0.5) * WORLD, cz = (r() - 0.5) * WORLD, cy = low + r() * 600;
+    const low = world.c2 ? C2.cloudLow : w === "storm" || w === "heavyrain" ? 700 : w === "fog" ? 300 : 1100;
+    const total = world.c2 ? Math.round(n * 1.7) : n;
+    for (let i = 0; i < total; i++) {
+      // corridor maps: the first clusters sit right on the opening climb so the flight bursts through them
+      const climb = world.c2 && i < 7;
+      const cx = climb ? (r() - 0.5) * 900 : world.c2 ? (r() - 0.5) * C2.corridorHalf * 1.7 : (r() - 0.5) * WORLD;
+      const cz = climb ? C2.startZ + 700 + i * 260 : world.c2 ? C2.startZ + r() * (C2.endZ - C2.startZ) : (r() - 0.5) * WORLD;
+      const cy = climb ? low + 80 + r() * 150 : low + r() * (world.c2 ? 350 : 600);
       const puffs = 5 + Math.floor(r() * 3);
       for (let k = 0; k < puffs; k++) {
         // ellipsoid cluster: flat base, rounded crown; lower puffs are darker
@@ -379,7 +386,7 @@ function Clouds({ world, count }: { world: World; count: number }) {
       }
     }
     return out;
-  }, [n, w]);
+  }, [n, w, world.c2]);
   const night = world.mission.time === "night";
   const color = w === "storm" ? "#5a626b" : w === "heavyrain" || w === "rain" ? "#8a939b" : night ? "#3a4458" : world.mission.time === "dusk" ? "#ffd6c0" : "#ffffff";
   const mat = useMemo(() => {
@@ -558,8 +565,9 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
     g.visible = !dead || (isAir ? e.deadT < 5 : e.deadT < 12);
     const dist = camera.position.distanceTo(e.pos);
     if (near.current && far.current) {
-      near.current.visible = !isAir || dist < 1600;
-      far.current.visible = isAir && dist >= 1600;
+      const lod = e.giant ? 5200 : 1600;
+      near.current.visible = !isAir || dist < lod;
+      far.current.visible = isAir && dist >= lod;
     }
     if (mk.current) {
       const show = e.alive && (e.kind === "bomber" || e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
@@ -578,6 +586,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   if (e.kind === "ship") body = <Warship enemy={e.team === "enemy"} />;
   else if (e.kind === "carrier") body = <Carrier />;
   else if (e.kind === "sam") body = <SamSite />;
+  else if (e.kind === "tower" && e.model === "hangar") body = <Hangar />;
   else if (e.kind === "tower") body = <Tower />;
   else if (e.kind === "transport") body = <Transport />;
   else if (e.kind === "shark") body = (
@@ -586,15 +595,15 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
     </Suspense>
   );
   else body = (
-    <Suspense fallback={<ProxyJet color="#888" />}>
-      <GlbModel id={e.model} length={e.kind === "bomber" ? 26 : 16} tint={e.kind === "boss" ? "#c8505a" : e.team === "enemy" ? "#b8b0a8" : undefined} />
+    <Suspense fallback={<group scale={(e.size ?? 16) / 16}><ProxyJet color="#888" /></group>}>
+      <GlbModel id={e.model} length={e.size ?? (e.kind === "bomber" ? 26 : 16)} tint={e.giant ? "#6e1a20" : e.kind === "boss" ? "#c8505a" : e.team === "enemy" ? "#b8b0a8" : undefined} fallback={<group scale={(e.size ?? 16) / 16}><ProxyJet color={e.giant ? "#5a1a1e" : "#888"} /></group>} />
     </Suspense>
   );
   return (
     <>
       <group ref={ref}>
         <group ref={near}>{body}</group>
-        <group ref={far}><ProxyJet color={e.team === "enemy" ? "#555" : "#778"} /></group>
+        <group ref={far} scale={(e.size ?? 16) / 16}><ProxyJet color={e.team === "enemy" ? "#555" : "#778"} /></group>
       </group>
       <mesh ref={mk} geometry={markerGeo} material={markerMat} renderOrder={10} />
     </>
@@ -717,6 +726,59 @@ function CameraRig({ world }: { world: World }) {
       desired.copy(p.pos).add(new THREE.Vector3(65, 35, -85));
       target = p.pos.clone().lerp(world.carrier.pos, 0.25);
       wantUp.set(0, 1, 0); fov = 60; k = 1;
+    } else if (world.status === "cutscene" && world.cut) {
+      const c = world.cut;
+      const el = world.t - c.start;
+      const s = c.ent;
+      wantUp.set(0, 1, 0);
+      if (c.kind === "boss") {
+        // reveal: hang in front of the giant and drift back as it thunders past
+        const sr = new THREE.Vector3(-1, 0, 0).applyQuaternion(s.q);
+        desired.copy(s.pos).addScaledVector(s.dir, 120 - el * 30).addScaledVector(sr, 42 + el * 8).add(new THREE.Vector3(0, 10 + el * 3, 0));
+        target = s.pos.clone().addScaledVector(s.dir, 20);
+        fov = 46; k = el < 0.05 ? 1 : 1 - Math.exp(-5 * dt);
+      } else if (c.hitAt < 0 || world.t - c.hitAt < 1.1) {
+        // close shot: the missile catches the wingman
+        const sr = new THREE.Vector3(-1, 0, 0).applyQuaternion(s.q);
+        desired.copy(s.pos).addScaledVector(s.dir, -34).addScaledVector(sr, 26).add(new THREE.Vector3(0, 8, 0));
+        target = s.pos.clone().addScaledVector(s.dir, 6);
+        fov = 52; k = el < 0.05 ? 1 : 1 - Math.exp(-7 * dt);
+      } else {
+        // wide shot from the valley: the jet trails fire past the high hills and falls toward the river
+        const fall = world.cutCam ?? (world.cutCam = (() => { const z = c.from.z + 1150; return new THREE.Vector3(riverX(world.c2!, z) - 330, 0, z); })());
+        const gy = Math.max(0, world.height(fall.x, fall.z));
+        const spot = new THREE.Vector3(fall.x, gy + 130, fall.z);
+        // stay within ~240 m of the burning jet so it fills the frame, sliding toward the valley spot as it falls
+        const toSpot = spot.clone().sub(s.pos);
+        desired.copy(s.pos).addScaledVector(toSpot.normalize(), Math.min(240, spot.distanceTo(s.pos)));
+        desired.y = Math.max(desired.y, s.pos.y - 40);
+        target = s.pos.clone();
+        fov = 50; k = 1 - Math.exp(-3 * dt);
+      }
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 20);
+    } else if (world.status === "intro" && world.c2) {
+      // Corridor opening: the flight climbs out from under the cloud deck. The camera starts in front of
+      // the jet looking back at it and its wingmen, slides alongside through the clouds, then settles into chase.
+      const t = world.t - world.pre;
+      const L = world.introLen - world.pre;
+      if (t < 4.2) {
+        desired.copy(p.pos).addScaledVector(fwd, 46 - t * 4).addScaledVector(right, 9).addScaledVector(pu, -5 + t * 1.5);
+        target = p.pos.clone().addScaledVector(fwd, -10);
+        fov = 54;
+      } else if (t < 7.4) {
+        const u = (t - 4.2) / 3.2;
+        desired.copy(p.pos).addScaledVector(fwd, 30 - u * 40).addScaledVector(right, 38 - u * 10).addScaledVector(pu, 4 + u * 6);
+        target = p.pos.clone().addScaledVector(fwd, 4);
+        fov = 56 + u * 6;
+      } else {
+        const u = Math.min(1, (t - 7.4) / Math.max(0.5, L - 7.4 - 0.4));
+        desired.copy(p.pos).addScaledVector(fwd, -10 - u * (CHASE_CAM.distance - 10) + (1 - u) * 0).addScaledVector(right, 28 * (1 - u)).addScaledVector(pu, 10 * (1 - u) + CHASE_CAM.height * u);
+        desired.addScaledVector(p.dir, (p.speed / 8) * u);
+        target = p.pos.clone().addScaledVector(fwd, 40 * u + 3);
+        fov = 62 + u * 8;
+      }
+      wantUp = new THREE.Vector3(0, 1, 0);
+      k = init.current ? 1 - Math.exp(-5 * dt) : 1;
     } else if (world.status === "intro" && world.shark && world.t < world.pre) {
       // Chapter 1 opening: low sea-level shot of the megalodon breaching
       const s = world.shark;
@@ -865,7 +927,9 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
   const q = QUALITY[effectiveQuality];
   const shadowSize = graphics ? SHADOW_MAP_SIZE[graphics.shadowQuality] : (q.shadows ? 1024 : 0);
   const shadowsOn = shadowSize > 0;
-  const terrainSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
+  const baseSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
+  // corridor maps are 26 km long: a few more segments keep the mountain walls crisp
+  const terrainSeg = world.c2 ? Math.min(320, Math.round(baseSeg * 1.4)) : baseSeg;
   const waterSeg = graphics ? WATER_SEGMENTS[graphics.waterQuality] : 48;
   const cloudCount = graphics ? CLOUD_COUNT_BY_QUALITY[graphics.cloudQuality] : q.clouds;
   const propCount = graphics ? PROP_COUNT_BY_DETAIL[graphics.objectDetail] : PROP_BUDGET[effectiveQuality];
@@ -875,7 +939,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
   const useRays = graphics ? graphics.godRays : q.rays;
   const reflections = graphics ? graphics.reflections : (q.post ? "high" : "low");
   const msaaSamples = graphics ? (graphics.antiAliasing === "msaa" ? (graphics.preset === "ultra" ? 4 : 2) : 0) : (quality === "ultra" ? 4 : 2);
-  const map = world.mission.id === 23 ? { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high } : MAPS[world.mission.map];
+  const map = sceneMapFor(world);
   const atm = useMemo(() => atmosphere(world), [world]);
   useMemo(() => { fx.fire.clear(); fx.smoke.clear(); gpuFx.clear(); gpuFx.ground = (x, z) => world.height(x, z); }, [world]);
   const readyRef = useRef(false);
@@ -895,14 +959,15 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <Vegetation world={world} count={propCount} />
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
-      {(map.id === "base" || world.mission.type === "strike") && <Base />}
+      {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
+      {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}
       {world.mission.id === 23 && <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={[{ x: 0, y: bastionHeight(0, BASTION.targetZ), z: BASTION.targetZ }]} /></Suspense>}
       {map.id === "volcano" && <Volcano world={world} />}
       {cloudCount > 0 && <Clouds world={world} count={cloudCount} />}
       {rainCount > 0 && <SafeBoundary name="precipitation"><Precipitation world={world} count={rainCount} night={atm.night} /></SafeBoundary>}
       <SafeBoundary name="lightning"><Lightning world={world} cloudBase={700} /></SafeBoundary>
-      <SafeBoundary name="craters"><Craters world={world} terrainSize={world.mission.id === 23 ? BASTION.worldSize : world.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD} terrainSeg={terrainSeg} max={effectiveQuality === "low" ? 10 : effectiveQuality === "medium" ? 16 : 24} ground={map.mid} sunDir={atm.sunDir} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
+      <SafeBoundary name="craters"><Craters world={world} terrainSize={sceneWorldSize(world)} terrainSeg={terrainSeg} max={effectiveQuality === "low" ? 10 : effectiveQuality === "medium" ? 16 : 24} ground={map.mid} sunDir={atm.sunDir} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
       <PlayerView world={world} paint={paint} />
       <Entities world={world} />
       <Missiles world={world} />

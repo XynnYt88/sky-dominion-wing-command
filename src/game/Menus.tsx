@@ -270,7 +270,7 @@ export function Hangar() {
   );
 }
 
-const TYPE_LABEL: Record<string, string> = { destroy: "Strike", intercept: "Interception", escort: "Escort", defend: "Defense", naval: "Naval Battle", survival: "Survival", boss: "Ace Battle", apex: "Tidal Apex", strike: "Bomber Escort" };
+const TYPE_LABEL: Record<string, string> = { destroy: "Strike", intercept: "Interception", escort: "Escort", defend: "Defense", naval: "Naval Battle", survival: "Survival", boss: "Ace Battle", apex: "Tidal Apex", strike: "Bomber Escort", assault: "Air Base Assault" };
 
 export function MissionSelect() {
   const g = useGame();

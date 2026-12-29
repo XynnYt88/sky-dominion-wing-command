@@ -222,8 +222,9 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
   const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play";
   const intro = world.status === "intro";
   const outro = world.status === "outro";
+  const cut = world.status === "cutscene" ? world.cut : null;
   const duo = world.duoActive;
-  const cinematic = intro || outro || duo;
+  const cinematic = intro || outro || duo || Boolean(cut);
   const ending = world.status === "win" || world.status === "fail";
   const mm = Math.floor(world.timeLeft / 60), ss = Math.floor(world.timeLeft % 60);
   const ticks = [];
@@ -242,7 +243,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
-          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : "ENTERING AO"}</div>
+          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : world.c2 ? "CLIMB OUT · TALON FLIGHT" : "ENTERING AO"}</div>
         </div>
       )}
       {world.status === "win" && <div className="cinematic-actions">
@@ -252,6 +253,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
         {recordingError && <span role="alert">{recordingError}</span>}
       </div>}
       {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
+      {cut && <div className="intro-title"><div className="intro-kicker">{cut.kind === "boss" ? "WARNING · GIANT CONTACT" : `${cut.ent.name} · TALON FLIGHT`}</div><div className="intro-name">{cut.kind === "boss" ? "LEVIATHAN" : cut.crashed ? `${cut.ent.name} DOWN` : cut.hitAt >= 0 ? "HIT · GOING DOWN" : "MISSILE ON HIS SIX"}</div></div>}
       {duo && <div className="intro-title"><div className="intro-kicker">TALON 1 · VIPER</div><div className="intro-name">DUO INTERCEPT</div></div>}
       {outro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
 

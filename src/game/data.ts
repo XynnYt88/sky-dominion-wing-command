@@ -161,8 +161,8 @@ export const MAP_LIST = Object.values(MAPS);
 
 export type Weather = "clear" | "fog" | "rain" | "heavyrain" | "storm";
 export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
-export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex" | "strike";
-export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR";
+export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex" | "strike" | "assault";
+export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR" | "HAWK" | "FALCON" | "LANCE" | "LEVIATHAN";
 export type Trigger = "start" | "kill1" | "half" | "wave" | "boss" | "win" | "fail" | "chapter2" | "breach" | number;
 
 export interface Mission {
@@ -279,6 +279,47 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     debrief: "Iron Bastion is destroyed. The mountain air-defense network and all eighteen defending fighters are eliminated.",
     lines: [["start", "HQ", "Talon flight, Iron Bastion is sixteen kilometres ahead. Hold course through the valley."], [30, "VIPER", "Stay in formation. We will engage once the stronghold is in sight."], ["wave", "HQ", "More fighters scrambling from the mountain base!"], ["win", "GEN. HAYES", "Iron Bastion neutralized. Talon flight, return home."]] },
 
+  // ---------------------------------------------------------------- CAMPAIGN II · CORRIDOR OFFENSIVE (24–33)
+  { id: 24, title: "Skybreak Corridor", map: "coast", time: "day", weather: "clear", type: "assault", diff: 5, air: 20, ships: 0, ground: 18, waves: 1, reward: 80000,
+    brief: "Talon flight climbs out through the clouds and flies a long straight corridor over islands, high hills and green forested fields. Enemy fighters will come head-on and launch missiles at you. Destroy three enemy airbases: their hangars, control towers and SAM sites.",
+    debrief: "Three airbases burned along the corridor. The road north is open.",
+    lines: [["start", "HQ", "Talon flight, punch through the cloud deck and hold the corridor north."], [4, "VIPER", "Clear skies above. Form up, Talon 1."], [14, "GHOST", "Bandits on the nose. They're coming straight at us."], ["kill1", "BLAZE", "Splash! Keep pushing!"], ["half", "HQ", "Half the airfield targets are down."], ["win", "GEN. HAYES", "All three bases destroyed. Superb, Talon."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 25, title: "Hangar Row", map: "islands", time: "day", weather: "clear", type: "assault", diff: 5, air: 24, ships: 0, ground: 24, waves: 1, reward: 82000,
+    brief: "Four island airstrips refuel the Dominion's fighters. Follow the island chain north and level every hangar before their squadrons can scramble.",
+    debrief: "The island airstrips are craters. Their fighters have nowhere to land.",
+    lines: [["start", "HQ", "Four airstrips along the island chain. Hangars first."], [10, "BLAZE", "Look at all those hangars. Christmas came early."], [24, "VIPER", "Missiles inbound from the bandits, use your flares!"], ["half", "GHOST", "Two airstrips left."], ["win", "HQ", "Island airstrips neutralized."], ["fail", "HQ", "We've lost Talon 1."]] },
+  { id: 26, title: "Falling Hawk", map: "mountains", time: "dusk", weather: "clear", type: "assault", diff: 5, air: 30, ships: 0, ground: 24, waves: 1, reward: 85000,
+    brief: "Hawk joins Talon flight for a strike through the Ironspine valleys. Four mountain airbases guard the river. Expect heavy fighter resistance between the peaks.",
+    debrief: "The valley bases are gone. Hawk's sacrifice will not be forgotten.",
+    lines: [["start", "HAWK", "Hawk on your wing, Talon. Let's light them up."], [6, "VIPER", "Tight formation through the valley."], [20, "GHOST", "Enemy fighters dropping out of the peaks."], ["half", "HQ", "Halfway there. Push on for Hawk."], ["win", "GEN. HAYES", "For Hawk. Mission complete."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 27, title: "River of Steel", map: "forest", time: "day", weather: "rain", type: "assault", diff: 5, air: 35, ships: 0, ground: 24, waves: 1, reward: 87000,
+    brief: "Rain over the Greywood river corridor. Four forest airbases are hidden under the canopy. Follow the river north and destroy them all.",
+    debrief: "The river runs past four burning airfields.",
+    lines: [["start", "HQ", "Follow the river. Their bases are under the trees."], [8, "BLAZE", "Rain or shine, they're going down."], [22, "VIPER", "Heads up, a whole squadron on the nose!"], ["half", "GHOST", "Two left."], ["win", "HQ", "Forest airbases destroyed."], ["fail", "HQ", "Talon 1, respond!"]] },
+  { id: 28, title: "Storm Wall", map: "mountains", time: "day", weather: "storm", type: "assault", diff: 5, air: 35, ships: 0, ground: 30, waves: 1, reward: 90000,
+    brief: "A thunderstorm hangs over the high mountain pass. Five airbases sit between the cliffs. Fly the pass, survive the storm and the swarm, and destroy every base.",
+    debrief: "You flew through the storm and broke the mountain air wing.",
+    lines: [["start", "HQ", "Lightning in the pass. Watch the cliffs."], [10, "VIPER", "Stay above the river, the walls are close."], [25, "BLAZE", "They're everywhere!"], ["half", "HQ", "Keep going, Talon. Half the bases down."], ["win", "GEN. HAYES", "Storm Wall broken. Magnificent flying."], ["fail", "HQ", "We've lost Talon 1 in the storm."]] },
+  { id: 29, title: "Broken Wing", map: "coast", time: "dusk", weather: "fog", type: "assault", diff: 5, air: 40, ships: 0, ground: 30, waves: 1, reward: 92000,
+    brief: "Falcon flies with Talon along the misty Silver Coast corridor. Five airbases and a wall of enemy fighters stand between you and the north.",
+    debrief: "Five bases destroyed. Falcon went down fighting.",
+    lines: [["start", "FALCON", "Falcon joining. Fog's thick, stay close."], [8, "GHOST", "Radar is busy. Many contacts."], [20, "VIPER", "Bandits head-on, missiles in the air!"], ["half", "HQ", "Halfway. Keep the pressure on."], ["win", "GEN. HAYES", "Mission complete. We remember Falcon."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 30, title: "Night Runways", map: "islands", time: "night", weather: "clear", type: "assault", diff: 5, air: 42, ships: 0, ground: 30, waves: 1, reward: 94000,
+    brief: "Under a night sky, five island runways launch interceptors around the clock. Fly the island corridor in the dark and shut them down.",
+    debrief: "The runway lights are out for good.",
+    lines: [["start", "HQ", "Night strike. Use the runway lights to find them."], [10, "GHOST", "I love the night."], [22, "BLAZE", "Afterburners on the nose! Incoming!"], ["half", "VIPER", "Good work, halfway done."], ["win", "HQ", "All runways destroyed."], ["fail", "HQ", "Talon 1, respond!"]] },
+  { id: 31, title: "Swarm", map: "forest", time: "day", weather: "heavyrain", type: "assault", diff: 5, air: 54, ships: 0, ground: 30, waves: 1, reward: 96000,
+    brief: "The Dominion throws its whole fighter reserve into the forest corridor. Five airbases, endless squadrons and heavy rain. Do not stop.",
+    debrief: "You flew through the swarm and came out the other side.",
+    lines: [["start", "HQ", "Massive enemy air activity. This one's going to be loud."], [6, "BLAZE", "Finally, a real fight!"], [18, "VIPER", "Break, break! Missiles everywhere!"], ["half", "GHOST", "They're thinning out."], ["win", "GEN. HAYES", "Swarm defeated. Unbelievable."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 32, title: "Last Lance", map: "mountains", time: "dawn", weather: "clear", type: "assault", diff: 5, air: 54, ships: 0, ground: 36, waves: 1, reward: 98000,
+    brief: "Lance flies his last sortie with Talon at dawn. Six airbases defend the high mountain river valley leading to the enemy's flagship squadron.",
+    debrief: "Six bases down. Lance bought us the way to Leviathan.",
+    lines: [["start", "LANCE", "Lance here. One more run, then I'm buying the drinks."], [8, "VIPER", "Sun's coming up behind us. Use it."], [20, "GHOST", "Fighters climbing from the valley floor."], ["half", "HQ", "Halfway to the flagship's airspace."], ["win", "GEN. HAYES", "For Lance. Next stop: Leviathan."], ["fail", "HQ", "Talon 1 is down..."]] },
+  { id: 33, title: "Leviathan", map: "mountains", time: "dusk", weather: "storm", type: "assault", diff: 5, air: 70, ships: 0, ground: 36, waves: 1, boss: true, reward: 120000,
+    brief: "FINAL BATTLE. The Dominion's giant flagship fighter LEVIATHAN leads a massive air armada over the last mountain corridor. Destroy six airbases, survive the swarm and bring the giant down.",
+    debrief: "Leviathan has fallen into the mountains. The Dominion air force is broken. Talon Squadron rules the sky.",
+    lines: [["start", "GEN. HAYES", "This is it, Talon. Everything they have is waiting for you."], [8, "VIPER", "Whatever comes out of that storm, we face it together."], ["boss", "LEVIATHAN", "Insects. The sky bows to Leviathan."], ["boss", "HQ", "That's the giant! Weapons free on Leviathan!"], ["half", "BLAZE", "They're breaking! Keep hitting them!"], ["win", "GEN. HAYES", "Leviathan is down! It's over! Come home, Talon!"], ["fail", "LEVIATHAN", "As expected. Insects fall."]] },
 ];
 
 export const WINGMEN = [
