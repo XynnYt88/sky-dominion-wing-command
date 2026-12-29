@@ -20,6 +20,8 @@ export const input = {
   transform: false, // edge · Mythic Jet <-> Mecha transform
   punch: false, // edge · Mythic Mecha punch
   kick: false, // edge · Mythic Mecha kick
+  grab: false, // edge · Mythic Mecha auto-grab enemy jet and throw it
+  lockdown: false, // edge · Mythic Mecha missile lockdown cinematic
   joyActive: false,
 };
 
@@ -39,6 +41,10 @@ export function bindKeyboard(onPause: () => void) {
     if (e.code === "KeyG") input.cloak = true;
     if (e.code === "KeyH") input.disi = true;
     if (e.code === "KeyM") input.transform = true;
+    if (e.code === "KeyY") input.grab = true;
+    if (e.code === "KeyU") input.lockdown = true;
+    if (e.code === "KeyZ") input.punch = true;
+    if (e.code === "KeyO") input.kick = true;
     if (e.code === "Escape" || e.code === "KeyP") onPause();
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   };

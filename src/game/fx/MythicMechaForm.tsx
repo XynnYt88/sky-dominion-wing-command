@@ -6,16 +6,25 @@ import { Robot } from "../../mecha/robot";
 import { TransformFx } from "../../mecha/transformFx";
 import { detectDeviceCapabilities } from "../graphics/deviceDetect";
 import {
-  AIR_STRAIGHT,
-  AIR_TUCK,
+  CROUCH,
   FRONT_KICK,
-  GUARD,
+  HERO_LAND,
   MISSILE_BRACE,
   PUNCH_L_HIT,
   PUNCH_R_HIT,
+  REACH_UP_R,
   STAND,
+  THROW_RELEASE,
+  THROW_WIND,
+  fly,
+  hover,
+  idle,
   type Pose,
 } from "../../mecha/poses";
+
+const rootQ = new THREE.Quaternion();
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
 
 /**
  * Mounts inside PlayerJet for MYTHIC-GYHU 34 only.
@@ -29,6 +38,7 @@ export function MythicMechaForm({ world }: { world: World }) {
   const fxRef = useRef<TransformFx | null>(null);
   const lastTransformAt = useRef<number>(-99);
   const loadedRef = useRef(false);
+  const clipW = useRef({ walk: 0, run: 0 });
 
   useEffect(() => {
     let alive = true;
@@ -107,38 +117,120 @@ export function MythicMechaForm({ world }: { world: World }) {
       afterburner.visible = false;
     }
 
-    // Drive mecha poses & thrusters while visible
+    // Drive mecha poses, IK and thrusters while visible
     if (loadedRef.current && robot && robot.root.visible) {
+      const d = Math.min(dt, 0.05);
       const act = world.mechaAction;
+      const t = world.t;
+      const grounded = world.mechaGrounded;
       const spd = world.player.speed;
-      const isFly = act === "fly" || spd > 18;
-      let pose: Pose = isFly ? AIR_STRAIGHT : GUARD;
+      let pose: Pose = grounded ? idle(t) : spd > 18 ? fly(t, 0) : hover(t);
       let openLaunchers = 0;
-      let thrustPower = isFly ? 0.95 : 0.45;
+      let thrustPower = grounded ? 0.08 : spd > 18 ? 0.95 : 0.5;
+      let k = 8;
+      let glow = 1;
+      let walkW = 0, runW = 0;
 
-      if (act === "punchL") {
-        pose = PUNCH_L_HIT;
-        thrustPower = 0.85;
-      } else if (act === "punchR") {
-        pose = PUNCH_R_HIT;
-        thrustPower = 0.85;
-      } else if (act === "kick") {
-        pose = FRONT_KICK;
-        thrustPower = 0.9;
-      } else if (act === "missile") {
-        pose = MISSILE_BRACE;
-        openLaunchers = 1;
-        thrustPower = 0.65;
-      } else if (!isFly && Math.sin(world.t * 2) > 0.5) {
-        pose = AIR_TUCK;
-      } else if (world.status !== "play") {
+      if (act === "walk" || act === "run") {
         pose = STAND;
+        if (act === "run") runW = 0.9; else walkW = 0.9;
+      } else if (act === "land") {
+        pose = t - world.mechaLandAt < 0.35 ? HERO_LAND : CROUCH;
+        thrustPower = 0.2; k = 16;
+      } else if (act === "punchL") { pose = PUNCH_L_HIT; thrustPower = grounded ? 0.1 : 0.85; k = 14; }
+      else if (act === "punchR") { pose = PUNCH_R_HIT; thrustPower = grounded ? 0.1 : 0.85; k = 14; }
+      else if (act === "kick") { pose = FRONT_KICK; thrustPower = grounded ? 0.1 : 0.9; k = 14; }
+      else if (act === "missile") { pose = MISSILE_BRACE; openLaunchers = 1; thrustPower = grounded ? 0.1 : 0.65; k = 12; }
+      else if (act === "lockdown") {
+        // eyes and red details flare up for the head close-up, then every launcher opens and fires
+        const el = t - world.lockdownAt;
+        pose = MISSILE_BRACE;
+        openLaunchers = el > 0.5 ? 1 : 0;
+        glow = 1 + Math.min(1, el / 0.6) * 3.5;
+        thrustPower = grounded ? 0.1 : 0.55; k = 10;
+      } else if (act === "grab") { pose = REACH_UP_R; thrustPower = 1; k = 10; }
+      else if (act === "hold") { pose = hover(t); thrustPower = 0.6; }
+      else if (act === "throw") {
+        const g = world.mechaGrab;
+        pose = g && g.phase === "fly" ? THROW_RELEASE : THROW_WIND;
+        thrustPower = 0.6; k = 14;
+      } else if (act === "aimR") { pose = grounded ? STAND : hover(t); thrustPower = grounded ? 0.08 : 0.55; }
+      else if (world.status !== "play" && !grounded) pose = STAND;
+
+      // the model's own Walking / Running clips drive the legs while walking on the ground
+      clipW.current.walk += (walkW - clipW.current.walk) * (1 - Math.exp(-6 * d));
+      clipW.current.run += (runW - clipW.current.run) * (1 - Math.exp(-6 * d));
+      const names = Object.keys(robot.clips);
+      const walkName = names.find((n) => /walk/i.test(n));
+      const runName = names.find((n) => /^running$/i.test(n)) ?? names.find((n) => /run/i.test(n));
+      const weights: Record<string, number> = {};
+      if (walkName) weights[walkName] = clipW.current.walk;
+      if (runName) weights[runName] = clipW.current.run;
+      robot.setClipWeights(weights);
+      const sp = Math.max(0.6, spd / (act === "run" ? 30 : 14));
+      if (walkName) robot.clips[walkName]!.timeScale = sp;
+      if (runName) robot.clips[runName]!.timeScale = sp;
+      robot.mixer.update(d);
+      robot.applyPose(pose, d, k);
+
+      // ---- IK layer: head / body follow the camera look, arms aim at the enemy ----
+      robot.root.updateMatrixWorld(true);
+      robot.root.getWorldQuaternion(rootQ).invert();
+      const deg = THREE.MathUtils.radToDeg;
+      const overlay: Pose["b"] = {};
+      let lookYaw = THREE.MathUtils.clamp(deg(world.lookYaw), -110, 110);
+      let lookPitch = THREE.MathUtils.clamp(deg(world.lookPitch), -45, 45);
+      let headW = Math.min(1, (Math.abs(world.lookYaw) + Math.abs(world.lookPitch)) * 6);
+
+      const aimOn = t < world.mechaAimUntil;
+      const gunOn = t < world.mechaGunUntil;
+      const aimAt = (target: THREE.Vector3 | null, fromBone: THREE.Object3D, fallbackYaw: number) => {
+        if (!target) return { yaw: fallbackYaw, pitch: 0 };
+        fromBone.getWorldPosition(tmpA);
+        tmpB.copy(target).sub(tmpA).applyQuaternion(rootQ);
+        return { yaw: THREE.MathUtils.clamp(deg(Math.atan2(tmpB.x, tmpB.z)), -100, 100), pitch: THREE.MathUtils.clamp(deg(Math.atan2(tmpB.y, Math.hypot(tmpB.x, tmpB.z))), -60, 70) };
+      };
+      const lockTgt = world.lockTarget && world.lockTarget.alive ? world.lockTarget.pos : null;
+      if (aimOn) {
+        // right arm extends toward the enemy (or out to the right with no lock); body and head turn with it
+        const tgt = world.mechaAimTarget && world.mechaAimTarget.alive ? world.mechaAimTarget.pos : lockTgt;
+        const a = aimAt(tgt, robot.bones.rArm.bone, -55);
+        overlay.rArm = [-90 - a.pitch, a.yaw * 0.75, 0];
+        overlay.rFore = [-4, 0, 0];
+        overlay.rHand = [0, 0, 0];
+        overlay.spine1 = [0, a.yaw * 0.15, 0];
+        overlay.spine2 = [0, a.yaw * 0.12, 0];
+        lookYaw = a.yaw * 0.6; lookPitch = -a.pitch * 0.7; headW = 1;
+      }
+      if (gunOn) {
+        // left-hand cannon points at the locked enemy, or straight ahead
+        const a = aimAt(lockTgt, robot.bones.lArm.bone, 0);
+        overlay.lArm = [-90 - a.pitch, a.yaw * 0.75, 0];
+        overlay.lFore = [-4, 0, 0];
+        overlay.lHand = [0, 0, 0];
+        if (!aimOn) { lookYaw = a.yaw * 0.6; lookPitch = -a.pitch * 0.7; headW = 1; }
+      }
+      if (act === "lockdown" || act === "grab" || act === "throw") headW = 0;
+      robot.overlay(overlay, 1);
+      if (headW > 0.01) {
+        // head turns first, the chest takes over past ±50°
+        const body = Math.sign(lookYaw) * Math.max(0, Math.abs(lookYaw) - 50);
+        const head = lookYaw - body;
+        robot.overlay({ neck: [lookPitch * 0.35, head * 0.35, 0], head: [lookPitch * 0.65, head * 0.65, 0], spine2: [0, body * 0.5, 0], spine1: [0, body * 0.5, 0] }, Math.min(1, headW));
       }
 
-      robot.procWeight = 1;
-      robot.applyPose(pose, Math.min(dt, 0.05), act === "hover" || act === "fly" ? 6 : 14);
-      robot.setLaunchers(openLaunchers, Math.min(dt, 0.05));
-      robot.setThrust(thrustPower, world.t);
+      robot.setLaunchers(openLaunchers, d);
+      robot.setThrust(thrustPower, t);
+      robot.setGlow(glow);
+
+      // publish head + hand positions so missiles, the left-hand gun and the head camera start from them
+      robot.root.updateMatrixWorld(true);
+      robot.bones.head.bone.getWorldPosition(world.mechaHead);
+      robot.handWorld("l", world.mechaHandL);
+      robot.handWorld("r", world.mechaHandR);
+      world.mechaRigReady = true;
+    } else {
+      world.mechaRigReady = false;
     }
   });
 

@@ -10,6 +10,7 @@ import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
 import { killsToNextArmor } from "./mythic-rules";
+import { MECHA_SHIELD, MECHA_SHIELD_KILLS, cooldownLeft, killsToNextShield } from "./mecha-combat-rules";
 import { CONTROL_SIZE, getControlLayout, type ControlId, type ControlLayout } from "./controls-layout";
 
 function useTick(ms: number) {
@@ -177,6 +178,8 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
   const trCd = Math.max(0, m.transformReadyAt - t);
   const inMecha = world.mythicMecha;
   const transforming = world.mythicTransforming;
+  const grabCd = cooldownLeft(world.grabReadyAt, t);
+  const lockCd = cooldownLeft(world.lockdownReadyAt, t);
   return <>
     <Slot id="transform" layout={layout}><Btn style={btnSize("transform", 0.72)} title="Transform Jet <-> Mecha (M)" label={transforming ? "..." : trCd > 0 ? `${Math.ceil(trCd)}s` : inMecha ? "JET" : "MECHA"} disabled={transforming || trCd > 0} onDown={() => (input.transform = true)} className={`mythic-skill ${inMecha || transforming ? "engaged" : ""}`} /></Slot>
     <Slot id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.8)} title="Phase Cloak · invisible 20s (G)" label={cloakOn ? `${Math.ceil(m.cloakUntil - t)}s` : cloakCd > 0 ? `${Math.ceil(cloakCd)}s` : "CLOAK"} disabled={!cloakOn && cloakCd > 0} onDown={() => (input.cloak = true)} className={`mythic-skill ${cloakOn ? "engaged" : ""}`} /></Slot>
@@ -184,6 +187,8 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
     {inMecha && !transforming && <>
       <div className="ctl-slot" style={{ left: "72%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Punch" label="PUNCH" onDown={() => (input.punch = true)} className="mythic-skill" /></div>
       <div className="ctl-slot" style={{ left: "63%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Kick" label="KICK" onDown={() => (input.kick = true)} className="mythic-skill disi" /></div>
+      <div className="ctl-slot" style={{ left: "63%", top: "42%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Auto-grab the nearest enemy jet and throw it at another enemy (Y)" label={world.mechaGrab ? "..." : grabCd > 0 ? `${Math.ceil(grabCd)}s` : "GRAB"} disabled={!!world.mechaGrab || grabCd > 0} onDown={() => (input.grab = true)} className={`mythic-skill ${world.mechaGrab ? "engaged" : ""}`} /></div>
+      <div className="ctl-slot" style={{ left: "72%", top: "42%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 9 }} title="Missile Lockdown: every launcher fires at all enemies (U)" label={world.lockdownActive ? "..." : lockCd > 0 ? `${Math.ceil(lockCd)}s` : "LOCK DOWN"} disabled={world.lockdownActive || lockCd > 0} onDown={() => (input.lockdown = true)} className={`mythic-skill disi ${world.lockdownActive ? "engaged" : ""}`} /></div>
     </>}
   </>;
 }
@@ -197,6 +202,10 @@ function MythicStatus({ world }: { world: World }) {
     {armor > 0 && <div className="mythic-chip armor"><b>ARMOR</b><span>{armor.toFixed(1)}s</span><i style={{ width: `${(armor / 8) * 100}%` }} /></div>}
     {cloak > 0 && <div className="mythic-chip cloak"><b>CLOAK</b><span>{cloak.toFixed(1)}s</span><i style={{ width: `${(cloak / 20) * 100}%` }} /></div>}
     {world.playerStealth && <div className="mythic-chip stealth"><b>RADAR STEALTH</b></div>}
+    <div className="mythic-chip armor"><b>HP</b><span>{Math.ceil(world.player.hp)} / {Math.round(world.player.maxHp)}</span><i style={{ width: `${(world.player.hp / world.player.maxHp) * 100}%` }} /></div>
+    {world.mechaShield > 0 ? <div className="mythic-chip cloak"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${(world.mechaShield / MECHA_SHIELD) * 100}%` }} /></div>
+      : <div className="mythic-chip pending"><b>SHIELD</b><span>{killsToNextShield(m.killCount)} kill</span><i style={{ width: `${((MECHA_SHIELD_KILLS - killsToNextShield(m.killCount)) / MECHA_SHIELD_KILLS) * 100}%` }} /></div>}
+    {world.mythicMecha && <div className="mythic-chip stealth"><b>{world.mechaGrounded ? "ON FOOT" : "MECHA FLIGHT"}</b></div>}
   </div>;
 }
 
@@ -248,7 +257,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
   const tgt = world.lockTarget;
   const dist = tgt ? Math.round(tgt.pos.distanceTo(p.pos) * 3.2) : 0;
   const lockPct = tgt ? Math.min(1, world.lockT / wd.lockTime) : 0;
-  const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play";
+  const lowAlt = p.pos.y - Math.max(0, world.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150)) < 90 && world.status === "play" && !world.mythicMecha;
   const intro = world.status === "intro";
   const outro = world.status === "outro";
   const cut = world.status === "cutscene" ? world.cut : null;

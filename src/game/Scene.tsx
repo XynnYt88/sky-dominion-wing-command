@@ -22,6 +22,7 @@ import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { MythicPhase } from "./fx/MythicPhase";
 import { MythicMechaForm } from "./fx/MythicMechaForm";
+import { LOCKDOWN_FIRE_AT } from "./mecha-combat-rules";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -802,6 +803,52 @@ function CameraRig({ world }: { world: World }) {
       wantUp = new THREE.Vector3(0, 1, 0);
       k = init.current ? 1 - Math.exp(-4 * dt) : 1;
       fov = 55 + t * 15;
+    } else if (world.lockdownActive && world.mythicMecha) {
+      // LOCKDOWN: close-up on the mecha's glowing eyes, then over the head as every launcher fires
+      const el = world.t - world.lockdownAt;
+      const head = world.mechaRigReady ? world.mechaHead : p.pos.clone().addScaledVector(pu, 6);
+      const flat = new THREE.Vector3(fwd.x, 0, fwd.z);
+      if (flat.lengthSq() < 1e-4) flat.set(0, 0, 1);
+      flat.normalize();
+      const side = new THREE.Vector3(flat.z, 0, -flat.x);
+      wantUp.set(0, 1, 0);
+      if (el < LOCKDOWN_FIRE_AT) {
+        const u = el / LOCKDOWN_FIRE_AT;
+        desired.copy(head).addScaledVector(flat, 7 - u * 2.5).addScaledVector(side, 1.5 - u).add(new THREE.Vector3(0, 0.6, 0));
+        target = head.clone().add(new THREE.Vector3(0, 0.3, 0));
+        fov = 40 - u * 8; k = el < 0.05 ? 1 : 1 - Math.exp(-7 * dt);
+      } else {
+        const u = Math.min(1, (el - LOCKDOWN_FIRE_AT) / 1.2);
+        desired.copy(head).addScaledVector(flat, -6 - u * 22).addScaledVector(side, -3 - u * 8).add(new THREE.Vector3(0, 3 + u * 9, 0));
+        target = head.clone().addScaledVector(flat, 60).add(new THREE.Vector3(0, 25 + u * 20, 0));
+        fov = 60 + u * 6; k = 1 - Math.exp(-5 * dt);
+        if (el - LOCKDOWN_FIRE_AT < 0.4) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8));
+      }
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
+    } else if (world.mechaGrab && world.mythicMecha) {
+      // GRAB: wide side shot keeping the mecha and the caught jet in frame
+      const g = world.mechaGrab;
+      const focus = g.phase === "fly" ? p.pos.clone().lerp(g.jet.pos, 0.6) : p.pos.clone().lerp(g.jet.pos, 0.4);
+      desired.copy(p.pos).addScaledVector(fwd, -34).addScaledVector(right, 22).add(new THREE.Vector3(0, 12, 0));
+      if (g.phase === "fly") desired.addScaledVector(right, 20).add(new THREE.Vector3(0, 10, 0));
+      target = focus; wantUp.set(0, 1, 0); fov = g.phase === "fly" ? 64 : 56; k = 1 - Math.exp(-5 * dt);
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 4);
+    } else if (world.mythicMecha && world.t < world.mechaAimUntil && world.cam !== "cockpit") {
+      // right-hand missile: zoom in over the right shoulder toward the enemy
+      const aim = world.mechaAimTarget && world.mechaAimTarget.alive ? world.mechaAimTarget.pos : null;
+      desired.copy(p.pos).addScaledVector(fwd, -32).addScaledVector(right, 14).addScaledVector(pu, 12);
+      target = aim ? p.pos.clone().lerp(aim, Math.min(0.5, 120 / Math.max(1, aim.distanceTo(p.pos)))) : p.pos.clone().addScaledVector(fwd, 40).addScaledVector(right, 10);
+      wantUp.set(0, 1, 0); fov = 50; k = 1 - Math.exp(-7 * dt);
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
+    } else if (world.mythicMecha && world.mechaGrounded && world.cam !== "cockpit" && world.cam !== "cinematic") {
+      // mecha on foot: third-person orbit around the mecha; the look stick turns the head, then the body follows
+      const angle = world.lookYaw;
+      const distance = 32;
+      desired.copy(p.pos).addScaledVector(fwd, -Math.cos(angle) * distance).addScaledVector(right, Math.sin(angle) * distance).add(new THREE.Vector3(0, 9 + Math.sin(world.lookPitch) * 22, 0));
+      const viewDir = fwd.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+      target = p.pos.clone().addScaledVector(viewDir, 20).add(new THREE.Vector3(0, 4 - Math.sin(world.lookPitch) * 14, 0));
+      wantUp.set(0, 1, 0); fov = 60; k = 1 - Math.exp(-6 * dt);
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
     } else if ((world.psmTime >= 0 || world.cobraTime >= 0) && world.cam !== "cockpit") {
       desired.copy(p.pos).addScaledVector(world.cobraVelocity, -38).add(new THREE.Vector3(0, 10, 0));
       target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;
