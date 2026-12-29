@@ -14,7 +14,9 @@ export type ControlId =
   | "wing"
   | "psm"
   | "cobra"
-  | "brake";
+  | "brake"
+  | "cloak"
+  | "disi";
 
 export type ControlPlacement = { x: number; y: number; scale: number; visible: boolean };
 export type ControlLayout = {
@@ -36,6 +38,8 @@ export const CONTROL_LABELS: Record<ControlId, string> = {
   psm: "PSM",
   cobra: "COBRA",
   brake: "BRAKE",
+  cloak: "CLOAK",
+  disi: "DISI",
 };
 
 export const CONTROL_IDS = Object.keys(CONTROL_LABELS) as ControlId[];
@@ -54,6 +58,8 @@ export const CONTROL_SIZE: Record<ControlId, number> = {
   psm: 50,
   cobra: 50,
   brake: 50,
+  cloak: 58,
+  disi: 62,
 };
 
 const p = (x: number, y: number, scale = 1, visible = true): ControlPlacement => ({
@@ -81,6 +87,9 @@ export function defaultLayout(): ControlLayout {
       psm: p(64, 92, 0.95),
       cobra: p(64, 79, 0.95),
       brake: p(72, 67, 0.95),
+      // MYTHIC-GYHU 34 only: Phase Cloak and Disi 20x missile salvo
+      cloak: p(89, 62),
+      disi: p(80, 57),
     },
   };
 }
