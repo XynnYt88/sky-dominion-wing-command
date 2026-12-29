@@ -242,7 +242,7 @@ export function Hangar() {
             {sel === "mythic34" && (
               <div className="mythic-hangar-badge">
                 <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />
-                <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Kill armor 8s + radar stealth, +5% hull per kill, Phase Cloak 20s (G), Disi 20× Misil destroys 4 enemies, 20s cooldown (H). Hangar tint is locked to preserve Mythic armor.</small>
+                <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Armor 8s + radar stealth at kill 10 and kill 20, +5% hull per kill, Phase Cloak 20s (G), Disi 20× Misil destroys 4 enemies, 20s cooldown (H). Hangar tint is locked to preserve Mythic armor.</small>
               </div>
             )}
             {(sel === "grezy345" || sel === "yugyu820") && (
