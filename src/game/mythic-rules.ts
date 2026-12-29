@@ -231,6 +231,8 @@ export function spinMythic10(
 
 /** Seconds of damage immunity + radar stealth granted by every kill. */
 export const MYTHIC_ARMOR_DURATION = 8;
+/** Armor triggers on every 10th kill (10, 20, 30 …). */
+export const MYTHIC_ARMOR_EVERY_KILLS = 10;
 /** Hull restored per kill, as a fraction of max HP. */
 export const MYTHIC_KILL_HEAL_FRACTION = 0.05;
 /** Phase Cloak: seconds the jet fades to an outline and is invisible to enemy radar. */
@@ -257,10 +259,12 @@ export interface MythicAbilityState {
   cloakUntil: number;
   cloakReadyAt: number;
   disiReadyAt: number;
+  /** kills counted toward the next armor trigger */
+  killCount: number;
 }
 
 export function makeMythicAbilities(): MythicAbilityState {
-  return { armorUntil: -99, cloakUntil: -99, cloakReadyAt: 0, disiReadyAt: 0 };
+  return { armorUntil: -99, cloakUntil: -99, cloakReadyAt: 0, disiReadyAt: 0, killCount: 0 };
 }
 
 export const armorActive = (s: MythicAbilityState, t: number) => t < s.armorUntil;
@@ -269,9 +273,11 @@ export const cloakActive = (s: MythicAbilityState, t: number) => t < s.cloakUnti
 export const radarStealth = (s: MythicAbilityState, t: number) =>
   armorActive(s, t) || cloakActive(s, t);
 
-/** Kill reward: refresh 8 s armor (never shortens an active one) and heal 5 %. */
+/** Kill reward: heal 5 % every kill; every 10th kill grants 8 s armor. */
 export function onMythicKill(s: MythicAbilityState, t: number, hp: number, maxHp: number): number {
-  s.armorUntil = Math.max(s.armorUntil, t + MYTHIC_ARMOR_DURATION);
+  s.killCount++;
+  if (s.killCount % MYTHIC_ARMOR_EVERY_KILLS === 0)
+    s.armorUntil = Math.max(s.armorUntil, t + MYTHIC_ARMOR_DURATION);
   return mythicHeal(hp, maxHp);
 }
 

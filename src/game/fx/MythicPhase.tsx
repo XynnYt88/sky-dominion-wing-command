@@ -14,11 +14,10 @@ type Tracked = {
 /**
  * MYTHIC-GYHU 34 visual states, mounted next to the player jet model:
  * - Phase Cloak: the hull fades out until only glowing outline edges remain, then turns solid again.
- * - Kill armor: a crimson energy shell around the jet for the 8 s immunity window.
+ * - Kill armor: a glowing crimson outline traced on the jet's own edges while the armor lasts.
  */
 export function MythicPhase({ world }: { world: World }) {
   const root = useRef<THREE.Group>(null);
-  const shell = useRef<THREE.Mesh>(null);
   const state = useRef<{
     model: THREE.Object3D | null;
     mats: Tracked[];
@@ -37,26 +36,17 @@ export function MythicPhase({ world }: { world: World }) {
       }),
     [],
   );
-  const shellMat = useMemo(
+  // kill armor: the hull stays solid and its outline glows crimson-gold (no round bubble)
+  const armorMat = useMemo(
     () =>
-      new THREE.ShaderMaterial({
+      new THREE.LineBasicMaterial({
+        color: "#ff4a2a",
         transparent: true,
+        opacity: 0,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        uniforms: { uTime: { value: 0 }, uAlpha: { value: 0 }, uHit: { value: 0 } },
-        vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vP;
-          void main(){ vec4 wp = modelMatrix * vec4(position,1.0); vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - wp.xyz); vP = position; gl_Position = projectionMatrix * viewMatrix * wp; }`,
-        fragmentShader: `uniform float uTime; uniform float uAlpha; uniform float uHit; varying vec3 vN; varying vec3 vV; varying vec3 vP;
-          void main(){
-            float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.2);
-            vec2 h = vec2(atan(vP.z, vP.x) * 6.0, vP.y * 10.0);
-            vec2 g = abs(fract(h + vec2(0.0, mod(floor(h.x), 2.0) * 0.5)) - 0.5);
-            float hex = smoothstep(0.42, 0.5, max(g.x, g.y));
-            float scan = 0.5 + 0.5 * sin(vP.y * 18.0 - uTime * 6.0);
-            float a = (f * 0.7 + hex * 0.08 * (0.4 + scan) + uHit * 0.4) * uAlpha;
-            gl_FragColor = vec4(mix(vec3(1.0, 0.12, 0.18), vec3(1.0, 0.75, 0.7), f * 0.5 + uHit * 0.4), a);
-          }`,
+        fog: false,
+        toneMapped: false,
       }),
     [],
   );
@@ -107,7 +97,6 @@ export function MythicPhase({ world }: { world: World }) {
         if (!faded) x.mat.opacity = x.opacity;
         x.mat.needsUpdate = true;
       }
-      for (const l of s.lines) l.visible = faded;
       s.faded = faded;
     }
     if (faded) {
@@ -119,29 +108,23 @@ export function MythicPhase({ world }: { world: World }) {
     const rig = root.current?.parent?.getObjectByName("mythic-afterburner-rig");
     if (rig) rig.visible = f < 0.55;
 
-    const sh = shell.current;
-    if (sh) {
-      const left = world.mythic.armorUntil - world.t;
-      const on = left > 0 && world.player.alive;
-      sh.visible = on;
-      if (on) {
-        const blink = left < 1.5 ? 0.55 + 0.45 * Math.sin(world.t * 28) : 1;
-        const hit = Math.max(0, 1 - (world.t - world.armorHitAt) * 4);
-        shellMat.uniforms["uTime"]!.value += dt;
-        shellMat.uniforms["uAlpha"]!.value =
-          (faded ? 0.3 : 0.6) * blink * Math.min(1, (8 - left) * 6 + 0.2);
-        shellMat.uniforms["uHit"]!.value = hit;
-        const pulse = 1 + Math.sin(world.t * 5) * 0.025 + hit * 0.06;
-        sh.scale.set(7.2 * pulse, 3.2 * pulse, 8.6 * pulse);
-      }
+    const left = world.mythic.armorUntil - world.t;
+    const armored = left > 0 && world.player.alive && !faded;
+    const showLines = faded || armored;
+    for (const l of s.lines) {
+      l.visible = showLines;
+      l.material = faded ? lineMat : armorMat;
+    }
+    if (armored) {
+      const blink = left < 1.5 ? 0.5 + 0.5 * Math.sin(world.t * 28) : 1;
+      const hit = Math.max(0, 1 - (world.t - world.armorHitAt) * 4);
+      armorMat.opacity = Math.min(1, (0.7 + 0.25 * Math.sin(world.t * 6) + hit * 0.4) * blink);
+      armorMat.color.setRGB(1, 0.29 + hit * 0.5, 0.16 + hit * 0.4);
     }
   });
 
   return (
     <group ref={root} name="mythic-phase">
-      <mesh ref={shell} material={shellMat} visible={false} renderOrder={6}>
-        <sphereGeometry args={[1, 40, 24]} />
-      </mesh>
     </group>
   );
 }

@@ -17,14 +17,19 @@ import {
 } from "../game/mythic-rules";
 
 describe("MYTHIC-GYHU 34 abilities", () => {
-  it("each kill grants 8 s armor + radar stealth and heals 5 %", () => {
+  it("every kill heals 5 %, every 10th kill grants 8 s armor + radar stealth", () => {
     const s = makeMythicAbilities();
-    const hp = onMythicKill(s, 10, 50, 200);
-    expect(hp).toBe(60);
+    expect(onMythicKill(s, 10, 50, 200)).toBe(60);
+    expect(armorActive(s, 10)).toBe(false);
+    for (let i = 2; i <= 9; i++) onMythicKill(s, 10, 50, 200);
+    expect(armorActive(s, 10)).toBe(false);
+    onMythicKill(s, 10, 50, 200); // 10th kill
     expect(armorActive(s, 10 + MYTHIC_ARMOR_DURATION - 0.01)).toBe(true);
     expect(armorActive(s, 10 + MYTHIC_ARMOR_DURATION)).toBe(false);
     expect(radarStealth(s, 12)).toBe(true);
     expect(onMythicKill(s, 11, 199, 200)).toBe(200);
+    for (let i = 12; i <= 20; i++) onMythicKill(s, 30, 50, 200); // 20th kill
+    expect(armorActive(s, 31)).toBe(true);
   });
 
   it("Phase Cloak lasts 20 s, fades in/out and then cools down", () => {

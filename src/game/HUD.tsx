@@ -1,4 +1,3 @@
-import mythicLogoUrl from "@/assets/fx/mythic-logo.gif";
 import { useEffect, useRef, useState } from "react";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
@@ -10,6 +9,7 @@ import { animateOut, useButtonFx, useEnter } from "./ui-motion";
 import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
+import { MYTHIC_ARMOR_EVERY_KILLS } from "./mythic-rules";
 import { CONTROL_SIZE, getControlLayout, type ControlId, type ControlLayout } from "./controls-layout";
 
 function useTick(ms: number) {
@@ -183,7 +183,9 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
 function MythicStatus({ world }: { world: World }) {
   const t = world.t, m = world.mythic;
   const armor = Math.max(0, m.armorUntil - t), cloak = Math.max(0, m.cloakUntil - t);
+  const next = MYTHIC_ARMOR_EVERY_KILLS - (m.killCount % MYTHIC_ARMOR_EVERY_KILLS);
   return <div className="mythic-status">
+    {armor <= 0 && <div className="mythic-chip pending"><b>ARMOR</b><span>{next} kill</span><i style={{ width: `${((MYTHIC_ARMOR_EVERY_KILLS - next) / MYTHIC_ARMOR_EVERY_KILLS) * 100}%` }} /></div>}
     {armor > 0 && <div className="mythic-chip armor"><b>ARMOR</b><span>{armor.toFixed(1)}s</span><i style={{ width: `${(armor / 8) * 100}%` }} /></div>}
     {cloak > 0 && <div className="mythic-chip cloak"><b>CLOAK</b><span>{cloak.toFixed(1)}s</span><i style={{ width: `${(cloak / 20) * 100}%` }} /></div>}
     {world.playerStealth && <div className="mythic-chip stealth"><b>RADAR STEALTH</b></div>}
@@ -313,9 +315,6 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
           <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
           <Radar world={world} />
           {world.isMythic && <MythicStatus world={world} />}
-          {world.isMythic && world.t - world.mythicFlashAt >= 0 && world.t - world.mythicFlashAt < 1.05 && (
-            <img key={Math.round(world.mythicFlashAt * 100)} src={mythicLogoUrl} alt="MYTHIC" className="mythic-kill-flash" />
-          )}
           {world.cam === "cockpit" && <div className="cockpit-frame" />}
         </>
       )}
