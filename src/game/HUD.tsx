@@ -1,4 +1,4 @@
-import mythicLogoUrl from "@/assets/fx/mythic-logo.webp";
+import mythicLogoUrl from "@/assets/fx/mythic-logo.gif";
 import { useEffect, useRef, useState } from "react";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
@@ -66,10 +66,7 @@ function Radar({ world }: { world: World }) {
     }, 120);
     return () => clearInterval(id);
   }, [world]);
-  return <canvas ref={ref} width={140} height={140} className="hud-radar" />
-      {world.ac.id === "mythic34" && world.t - world.mythicFlashAt >= 0 && world.t - world.mythicFlashAt < 1.05 && (
-        <img key={Math.round(world.mythicFlashAt * 100)} src={mythicLogoUrl} alt="MYTHIC" className="mythic-kill-flash" />
-      )};
+  return <canvas ref={ref} width={140} height={140} className="hud-radar" />;
 }
 
 function Joystick({ scale = 1 }: { scale?: number }) {
@@ -172,6 +169,27 @@ const btnSize = (id: ControlId, fontScale = 1): React.CSSProperties => {
   return { width: d, height: d, fontSize: Math.max(9, Math.round(d * 0.2 * fontScale)) };
 };
 
+function MythicButtons({ world, layout }: { world: World; layout: ControlLayout }) {
+  const m = world.mythic, t = world.t;
+  const cloakOn = world.mythicCloak;
+  const cloakCd = Math.max(0, m.cloakReadyAt - t);
+  const disiCd = Math.max(0, m.disiReadyAt - t);
+  return <>
+    <Slot id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.8)} title="Phase Cloak · invisible 20s (G)" label={cloakOn ? `${Math.ceil(m.cloakUntil - t)}s` : cloakCd > 0 ? `${Math.ceil(cloakCd)}s` : "CLOAK"} disabled={!cloakOn && cloakCd > 0} onDown={() => (input.cloak = true)} className={`mythic-skill ${cloakOn ? "engaged" : ""}`} /></Slot>
+    <Slot id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Disi 20x Misil · destroys 4 enemies (H)" label={disiCd > 0 ? `${Math.ceil(disiCd)}s` : "DISI 20x"} disabled={disiCd > 0} onDown={() => (input.disi = true)} className="mythic-skill disi" /></Slot>
+  </>;
+}
+
+function MythicStatus({ world }: { world: World }) {
+  const t = world.t, m = world.mythic;
+  const armor = Math.max(0, m.armorUntil - t), cloak = Math.max(0, m.cloakUntil - t);
+  return <div className="mythic-status">
+    {armor > 0 && <div className="mythic-chip armor"><b>ARMOR</b><span>{armor.toFixed(1)}s</span><i style={{ width: `${(armor / 8) * 100}%` }} /></div>}
+    {cloak > 0 && <div className="mythic-chip cloak"><b>CLOAK</b><span>{cloak.toFixed(1)}s</span><i style={{ width: `${(cloak / 20) * 100}%` }} /></div>}
+    {world.playerStealth && <div className="mythic-chip stealth"><b>RADAR STEALTH</b></div>}
+  </div>;
+}
+
 function TouchControls({ world }: { world: World }) {
   const layout = getControlLayout();
   const p = world.player;
@@ -188,6 +206,7 @@ function TouchControls({ world }: { world: World }) {
       <Slot id="wing" layout={layout}><Btn style={btnSize("wing")} label="WING" onDown={() => (input.wing = true)} /></Slot>
       <Slot id="flare" layout={layout}><Btn style={btnSize("flare")} label="FLR" onDown={() => (input.flare = true)} /></Slot>
       <Slot id="missile" layout={layout}><Btn style={btnSize("missile")} label="MSL" onDown={() => (input.missile = true)} className="msl" /></Slot>
+      {world.isMythic && <MythicButtons world={world} layout={layout} />}
       <Slot id="gun" layout={layout}><Btn style={btnSize("gun")} label="GUN" onDown={() => setTouchGun(true)} onUp={() => setTouchGun(false)} className="gun" /></Slot>
     </div>
   );
@@ -293,6 +312,10 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
           {lowAlt && <div className="hud-warn pull">PULL UP</div>}
           <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
           <Radar world={world} />
+          {world.isMythic && <MythicStatus world={world} />}
+          {world.isMythic && world.t - world.mythicFlashAt >= 0 && world.t - world.mythicFlashAt < 1.05 && (
+            <img key={Math.round(world.mythicFlashAt * 100)} src={mythicLogoUrl} alt="MYTHIC" className="mythic-kill-flash" />
+          )}
           {world.cam === "cockpit" && <div className="cockpit-frame" />}
         </>
       )}

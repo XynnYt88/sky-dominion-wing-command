@@ -7,7 +7,8 @@ import * as THREE from "three";
 import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
-import mythicLogoUrl from "@/assets/fx/mythic-logo.webp";
+import mythicLogoUrl from "@/assets/fx/mythic-logo.gif";
+import cgCoinUrl from "@/assets/shop/cg-coin.webp";
 import { sfx } from "./audio";
 import { MenuBackdrop } from "./MenuBackdrop";
 import { SafeBoundary } from "./SafeBoundary";
@@ -28,7 +29,7 @@ export function TopBar({ title, back = "menu" }: { title: string; back?: Paramet
     <div className="topbar">
       <button className="mil-btn ghost" onClick={() => { sfx.click(); go(back); }}>◂ Back</button>
       <h1 className="mil-title">{title}</h1>
-      <div className="wallet"><span>{getRank(r).name}</span><b>₡ {s.credits.toLocaleString()}</b><b className="cg">◈ {(s.cg ?? 0).toLocaleString()} CG</b></div>
+      <div className="wallet"><span>{getRank(r).name}</span><b>₡ {s.credits.toLocaleString()}</b><b className="cg"><img src={cgCoinUrl} alt="CG" className="cg-coin" style={{ width: 16, height: 16 }} /> {(s.cg ?? 0).toLocaleString()} CG</b></div>
     </div>
   );
 }
@@ -98,14 +99,14 @@ function MenuColumn({ done, rankName, rankPct, xpLine, equipped, cg, onCampaign,
         <button className="mil-btn primary" onClick={() => leave(onCampaign)}>{done ? "Continue Campaign" : "Start Campaign"}</button>
         <button className="mil-btn" onClick={() => leave(() => go("missions"))}>Mission Select</button>
         <button className="mil-btn" onClick={() => leave(() => go("hangar"))}>Hangar</button>
-        <button className="mil-btn shop-entry" onClick={() => leave(() => go("shop"))}>CG Shop <span>◈ {cg.toLocaleString()}</span></button>
+        <button className="mil-btn shop-entry" onClick={() => leave(() => go("shop"))}>CG Shop <span><img src={cgCoinUrl} alt="CG" className="cg-coin" style={{ width: 16, height: 16 }} /> {cg.toLocaleString()}</span></button>
         <button className="mil-btn" onClick={() => leave(() => go("achievements"))}>Service Record</button>
         <button className="mil-btn" onClick={() => leave(onSettings)}>Settings</button>
       </nav>
       <div className="menu-rank">
         <div className="menu-rank-head"><span className="kicker">{rankName}</span><small className="menu-equipped">{equipped}</small></div>
         <div className="bar"><div style={{ width: `${rankPct}%` }} /></div>
-        <small>{xpLine} · ◈ {cg.toLocaleString()} CG</small>
+        <small>{xpLine} · <img src={cgCoinUrl} alt="CG" className="cg-coin" style={{ width: 16, height: 16 }} /> {cg.toLocaleString()} CG</small>
       </div>
     </div>
   );
@@ -169,7 +170,10 @@ export function Hangar() {
   return (
     <div className="screen hangar-screen">
       <TopBar title="HANGAR" />
-      <div className="hangar-view"><HangarScene id={sel} tint={tint} /></div>
+      <div className="hangar-view">
+        <HangarScene id={sel} tint={tint} />
+        {sel === "mythic34" && <img src={mythicLogoUrl} alt="MYTHIC" className="hangar-mythic-logo" />}
+      </div>
       <div className="hangar-side mil-panel">
         <div className="tabs">
           {(["aircraft", "paint", "weapons", "upgrades", "fx"] as const).map((t) => (
@@ -238,7 +242,7 @@ export function Hangar() {
             {sel === "mythic34" && (
               <div className="mythic-hangar-badge">
                 <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />
-                <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Hangar tint is locked to preserve Mythic armor.</small>
+                <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Kill armor 8s + radar stealth, +5% hull per kill, Phase Cloak 20s (G), Disi 20× Misil destroys 4 enemies, 20s cooldown (H). Hangar tint is locked to preserve Mythic armor.</small>
               </div>
             )}
             {(sel === "grezy345" || sel === "yugyu820") && (

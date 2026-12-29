@@ -15,6 +15,8 @@ export const input = {
   cam: false, // edge
   target: false, // edge
   wing: false, // edge
+  cloak: false, // edge · Mythic Phase Cloak
+  disi: false, // edge · Mythic Disi 20x missile salvo
   joyActive: false,
 };
 
@@ -31,6 +33,8 @@ export function bindKeyboard(onPause: () => void) {
     if (e.code === "KeyC") input.cam = true;
     if (e.code === "KeyT" || e.code === "Tab") { input.target = true; e.preventDefault(); }
     if (e.code === "KeyR") input.wing = true;
+    if (e.code === "KeyG") input.cloak = true;
+    if (e.code === "KeyH") input.disi = true;
     if (e.code === "Escape" || e.code === "KeyP") onPause();
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   };

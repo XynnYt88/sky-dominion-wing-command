@@ -54,7 +54,9 @@ const clamp = (v: unknown, lo: number, hi: number, fallback: number) => {
   return Math.max(lo, Math.min(hi, n));
 };
 
-export function sanitizeAfterburnerSettings(raw?: Partial<AfterburnerSettings> | null): AfterburnerSettings {
+export function sanitizeAfterburnerSettings(
+  raw?: Partial<AfterburnerSettings> | null,
+): AfterburnerSettings {
   const def = makeDefaultAfterburnerSettings();
   if (!raw) return def;
   const sockets = def.sockets.map((d, i) => {
@@ -82,10 +84,12 @@ export function sanitizeAfterburnerSettings(raw?: Partial<AfterburnerSettings> |
     flameSpeed: clamp(raw.flameSpeed, 0.3, 2.5, def.flameSpeed),
     particleAmount: clamp(raw.particleAmount, 0, 1, def.particleAmount),
     glowIntensity: clamp(raw.glowIntensity, 0, 2.0, def.glowIntensity),
-    sequentialMode: typeof raw.sequentialMode === "boolean" ? raw.sequentialMode : def.sequentialMode,
+    sequentialMode:
+      typeof raw.sequentialMode === "boolean" ? raw.sequentialMode : def.sequentialMode,
     sequenceSpeed: clamp(raw.sequenceSpeed, 0.3, 3.0, def.sequenceSpeed),
     delayBetweenExhaust: clamp(raw.delayBetweenExhaust, 0, 0.6, def.delayBetweenExhaust),
-    synchronizeMode: typeof raw.synchronizeMode === "boolean" ? raw.synchronizeMode : def.synchronizeMode,
+    synchronizeMode:
+      typeof raw.synchronizeMode === "boolean" ? raw.synchronizeMode : def.synchronizeMode,
     sockets,
   };
 }
@@ -107,7 +111,10 @@ export interface ExhaustWeightsResult {
   weights: [number, number, number, number];
 }
 
-const MODE_PROFILE: Record<AfterburnerMode, { len: number; inten: number; spd: number; idleFloor: number }> = {
+const MODE_PROFILE: Record<
+  AfterburnerMode,
+  { len: number; inten: number; spd: number; idleFloor: number }
+> = {
   idle: { len: 1.5, inten: 0.42, spd: 10, idleFloor: 0.26 },
   normal: { len: 3.8, inten: 0.9, spd: 16, idleFloor: 0.24 },
   boost: { len: 7.4, inten: 1.38, spd: 26, idleFloor: 0.28 },
@@ -148,7 +155,7 @@ export function computeMythicAfterburner(
   // Smooth cycle across 4 exhausts (0 -> 1 -> 2 -> 3 -> 0)
   const slotSpan = 1 + cfg.delayBetweenExhaust;
   const totalCycle = 4 * slotSpan;
-  const phase = ((time * cfg.sequenceSpeed * slotSpan) % totalCycle + totalCycle) % totalCycle;
+  const phase = (((time * cfg.sequenceSpeed * slotSpan) % totalCycle) + totalCycle) % totalCycle;
   const width = Math.max(0.55, 0.92 - cfg.delayBetweenExhaust * 0.4);
 
   for (let i = 0; i < 4; i++) {
@@ -163,8 +170,7 @@ export function computeMythicAfterburner(
 }
 
 export type MythicSpinItem =
-  | { kind: "mythic"; duplicate: boolean; refund: number }
-  | { kind: "cg"; cg: number };
+  { kind: "mythic"; duplicate: boolean; refund: number } | { kind: "cg"; cg: number };
 
 const MYTHIC_CG_POOL: { cg: number; weight: number }[] = [
   { cg: 5, weight: 0.35 },
@@ -217,4 +223,91 @@ export function spinMythic10(
   }
 
   return { cg: Math.max(0, nextCg), owned: nextOwned, results };
+}
+
+// ---------------------------------------------------------------------------
+// MYTHIC-GYHU 34 combat abilities (browser-safe so World and tests share them)
+// ---------------------------------------------------------------------------
+
+/** Seconds of damage immunity + radar stealth granted by every kill. */
+export const MYTHIC_ARMOR_DURATION = 8;
+/** Hull restored per kill, as a fraction of max HP. */
+export const MYTHIC_KILL_HEAL_FRACTION = 0.05;
+/** Phase Cloak: seconds the jet fades to an outline and is invisible to enemy radar. */
+export const MYTHIC_CLOAK_DURATION = 20;
+/** Seconds after the cloak ends before it can be used again. */
+export const MYTHIC_CLOAK_COOLDOWN = 25;
+/** Seconds of the fade in / fade out transition. */
+export const MYTHIC_CLOAK_FADE = 0.7;
+
+/** Disi 20× Misil: built-in salvo of 20 missiles that destroys up to 4 enemies at once. */
+export const DISI_MISSILES = 20;
+export const DISI_MAX_TARGETS = 4;
+export const DISI_COOLDOWN = 20;
+export const DISI_RANGE = 4200;
+/** Giant bosses only lose this share of max HP per salvo instead of dying outright. */
+export const DISI_GIANT_FRACTION = 0.2;
+
+export function mythicHeal(hp: number, maxHp: number): number {
+  return Math.min(maxHp, hp + maxHp * MYTHIC_KILL_HEAL_FRACTION);
+}
+
+export interface MythicAbilityState {
+  armorUntil: number;
+  cloakUntil: number;
+  cloakReadyAt: number;
+  disiReadyAt: number;
+}
+
+export function makeMythicAbilities(): MythicAbilityState {
+  return { armorUntil: -99, cloakUntil: -99, cloakReadyAt: 0, disiReadyAt: 0 };
+}
+
+export const armorActive = (s: MythicAbilityState, t: number) => t < s.armorUntil;
+export const cloakActive = (s: MythicAbilityState, t: number) => t < s.cloakUntil;
+/** Enemies cannot see the jet on radar while armored after a kill or cloaked. */
+export const radarStealth = (s: MythicAbilityState, t: number) =>
+  armorActive(s, t) || cloakActive(s, t);
+
+/** Kill reward: refresh 8 s armor (never shortens an active one) and heal 5 %. */
+export function onMythicKill(s: MythicAbilityState, t: number, hp: number, maxHp: number): number {
+  s.armorUntil = Math.max(s.armorUntil, t + MYTHIC_ARMOR_DURATION);
+  return mythicHeal(hp, maxHp);
+}
+
+export function tryCloak(s: MythicAbilityState, t: number): boolean {
+  if (cloakActive(s, t) || t < s.cloakReadyAt) return false;
+  s.cloakUntil = t + MYTHIC_CLOAK_DURATION;
+  s.cloakReadyAt = s.cloakUntil + MYTHIC_CLOAK_COOLDOWN;
+  return true;
+}
+
+/** 0 = solid jet, 1 = fully faded to outline. Smooth fade in at start and out at end. */
+export function cloakFade(s: MythicAbilityState, t: number): number {
+  const start = s.cloakUntil - MYTHIC_CLOAK_DURATION;
+  if (t < start || t >= s.cloakUntil) return 0;
+  const k = Math.min((t - start) / MYTHIC_CLOAK_FADE, (s.cloakUntil - t) / MYTHIC_CLOAK_FADE, 1);
+  return k * k * (3 - 2 * k);
+}
+
+export function tryDisi(s: MythicAbilityState, t: number): boolean {
+  if (t < s.disiReadyAt) return false;
+  s.disiReadyAt = t + DISI_COOLDOWN;
+  return true;
+}
+
+/** Split the 20-missile salvo across targets: 4 targets → 5 each, 3 → 7/7/6, etc. */
+export function disiAllocation(targetCount: number): number[] {
+  const n = Math.max(0, Math.min(DISI_MAX_TARGETS, targetCount));
+  if (!n) return [];
+  return Array.from(
+    { length: n },
+    (_, i) => Math.floor(DISI_MISSILES / n) + (i < DISI_MISSILES % n ? 1 : 0),
+  );
+}
+
+/** Damage each Disi missile deals so the salvo destroys its target (giants lose a fixed share). */
+export function disiMissileDamage(maxHp: number, giant: boolean, missilesOnTarget: number): number {
+  // Any single Disi hit is lethal to a normal target; giants share a fixed chunk across the volley.
+  return giant ? (maxHp * DISI_GIANT_FRACTION) / Math.max(1, missilesOnTarget) : maxHp * 1.05;
 }

@@ -20,6 +20,7 @@ import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
+import { MythicPhase } from "./fx/MythicPhase";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -527,6 +528,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
           <GlbModel id={world.lo.aircraft} tint={paint} world={world} fallback={<ProxyJet color="#9aa" />} />
         </Suspense>
       </SafeBoundary>
+      {world.ac.id === "mythic34" && <SafeBoundary name="mythic-phase"><MythicPhase world={world} /></SafeBoundary>}
       {world.ac.fx === "mythic" ? <MythicAfterburner world={world} nozzles={world.ac.nozzles} /> : world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );

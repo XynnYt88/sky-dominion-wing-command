@@ -9,6 +9,7 @@ import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, bra
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { signatureMissile, splashDamage } from "./grezy-missile-rules";
+import { DISI_MAX_TARGETS, DISI_RANGE, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi } from "./mythic-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
@@ -54,6 +55,8 @@ export interface Ent {
   baseIndex?: number;
 }
 export interface Missile {
+  /** Mythic Disi 20x salvo missile: never loses its lock and re-homes when its target dies */
+  disi?: boolean;
   pos: THREE.Vector3;
   dir: THREE.Vector3;
   speed: number;
@@ -132,6 +135,16 @@ export class World {
   killBursts: { serial: number; at: number; pos: THREE.Vector3 }[] = [];
   mythicBursts: { serial: number; at: number; pos: THREE.Vector3; scale: number }[] = [];
   mythicFlashAt = -99;
+  /** MYTHIC-GYHU 34 abilities: kill armor, Phase Cloak and Disi 20x salvo timers. */
+  mythic = makeMythicAbilities();
+  get isMythic() { return this.ac.id === "mythic34"; }
+  /** Player hidden from enemy radar (Mythic kill armor or Phase Cloak). */
+  get playerStealth() { return this.isMythic && radarStealth(this.mythic, this.t); }
+  get mythicArmor() { return this.isMythic && armorActive(this.mythic, this.t); }
+  get mythicCloak() { return this.isMythic && cloakActive(this.mythic, this.t); }
+  armorHitAt = -99;
+  /** The (max 4) enemies the current Disi salvo is assigned to. */
+  disiTargets: Ent[] = [];
   /** Recent world-space 3D Voidpiercer impact / kill explosions, exclusive to Jet-Yugyu 820. */
   yugyuBlasts: { serial: number; at: number; pos: THREE.Vector3; scale: number }[] = [];
   addYugyuBlast(pos: THREE.Vector3, scale: number) {
@@ -752,6 +765,46 @@ export class World {
       input.missile = false;
       this.fireMissile();
     }
+    if (input.cloak) {
+      input.cloak = false;
+      if (this.isMythic) {
+        if (tryCloak(this.mythic, this.t)) { sfx.flare(); this.msg("PHASE CLOAK · INVISIBLE TO RADAR", "good"); for (const m of this.missiles) if (m.alive && m.owner === "enemy" && m.target === p) m.target = null; }
+        else this.msg(this.mythicCloak ? "CLOAK ACTIVE" : `CLOAK READY IN ${Math.ceil(this.mythic.cloakReadyAt - this.t)}s`, "warn");
+      }
+    }
+    if (input.disi) {
+      input.disi = false;
+      if (this.isMythic) this.fireDisi();
+    }
+  }
+
+  /** Disi 20x Misil: 20 Crimson Blade missiles split across the 4 nearest enemies, each volley lethal. */
+  fireDisi() {
+    const p = this.player;
+    const targets = this.enemiesAlive()
+      .filter((e) => e.pos.distanceTo(p.pos) < DISI_RANGE && !(e.kind === "shark" && e.pos.y < -4))
+      .sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos))
+      .slice(0, DISI_MAX_TARGETS);
+    if (!targets.length) { this.msg("DISI · NO TARGETS IN RANGE", "warn"); return; }
+    if (!tryDisi(this.mythic, this.t)) { this.msg(`DISI READY IN ${Math.ceil(this.mythic.disiReadyAt - this.t)}s`, "warn"); return; }
+    this.disiTargets = targets;
+    const alloc = disiAllocation(targets.length);
+    const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(p.q);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(p.q);
+    let k = 0;
+    targets.forEach((tgt, ti) => {
+      const count = alloc[ti] ?? 0;
+      for (let i = 0; i < count; i++, k++) {
+        const ang = (k / 20) * Math.PI * 2;
+        const pos = p.pos.clone().addScaledVector(r, Math.cos(ang) * 5).addScaledVector(up, Math.sin(ang) * 2.5 - 1);
+        const dir = p.dir.clone().addScaledVector(r, Math.cos(ang) * 0.35).addScaledVector(up, Math.sin(ang) * 0.25 + 0.1).normalize();
+        this.missiles.push({ pos, dir, speed: p.speed + 220, maxSpeed: 900, turn: 5.5, target: tgt, owner: "player", life: 10, dmg: disiMissileDamage(tgt.maxHp, !!tgt.giant, count), model: "crimsonblade", blastScale: 0.9, alive: true, trail: 0, disi: true });
+      }
+    });
+    this.shotsFired += 20;
+    this.missileFiredAt = this.t;
+    sfx.missile();
+    this.msg(`DISI 20x MISIL · ${targets.length} TARGETS`, "good");
   }
 
   get weaponDef() {
@@ -999,6 +1052,12 @@ export class World {
           else if (r < (e.kind === "boss" ? 0.95 : 0.65) || !friends.length) e.target = p;
           else e.target = friends[Math.floor(Math.random() * friends.length)] ?? p;
         }
+        if (e.target === p && this.playerStealth) {
+          // the Mythic is off enemy radar: look for someone else to fight
+          const others = this.ents.filter((x) => x.team === "friend" && x.alive && !x.isPlayer && (x.kind === "air" || x === this.escort || x === this.defend));
+          e.target = others[Math.floor(Math.random() * Math.max(1, others.length))] ?? null;
+          e.retarget = 1.5;
+        }
         // evade when player on tail
         const behind = distP < 600 && p.dir.dot(tv3.copy(e.pos).sub(p.pos).normalize()) > 0.9;
         if (behind && e.evade <= 0 && Math.random() < dt * (e.kind === "boss" ? 1.2 : 0.5)) {
@@ -1012,7 +1071,7 @@ export class World {
         } else if (e.target) {
           this.attack(e, e.target, dt, desired);
           e.speed += (e.baseSpeed - e.speed) * dt;
-        }
+        } else desired.copy(e.dir);
       }
     }
     // terrain avoidance
@@ -1069,6 +1128,7 @@ export class World {
     e.fireCd -= dt;
     e.mslCd -= dt;
     const p = this.mission.type === "strike" && this.escort?.alive && e.pos.distanceTo(this.escort.pos) < distP ? this.escort : this.player;
+    if (p === this.player && this.playerStealth) return;
     distP = e.pos.distanceTo(p.pos);
     if (distP < range * 0.5 && e.fireCd <= 0) {
       e.fireCd = 0.18;
@@ -1085,8 +1145,16 @@ export class World {
   }
 
   stepMissiles(dt: number) {
+    const stealth = this.playerStealth;
     for (const m of this.missiles) {
       if (!m.alive) continue;
+      if (stealth && m.owner === "enemy" && m.target === this.player) m.target = null;
+      if (m.disi && (!m.target || !m.target.alive)) {
+        // re-home onto another salvo target that is still alive, never onto a 5th enemy
+        let best: Ent | null = null, bd = Infinity;
+        for (const x of this.disiTargets) { const d = x.alive ? x.pos.distanceTo(m.pos) : Infinity; if (d < bd) { bd = d; best = x; } }
+        m.target = best;
+      }
       m.life -= dt;
       m.speed = Math.min(m.maxSpeed, m.speed + 220 * dt);
       if (m.target && m.target.alive) {
@@ -1103,9 +1171,9 @@ export class World {
         const tt = dist / Math.max(m.speed, 1);
         const aim = tv.copy(m.target.pos).addScaledVector(tvel, m.target.speed * tt * 0.9).sub(m.pos).normalize();
         const ang = m.dir.angleTo(aim);
-        if (ang > 1.5 && dist > 60) m.target = null; // overshoot
-        else if (ang > 1e-4) m.dir.lerp(aim, Math.min(1, (m.turn * dt) / ang)).normalize();
-        if (m.target && dist < m.target.radius + 6) {
+        if (ang > 1.5 && dist > 60 && !m.disi) m.target = null; // overshoot
+        else if (ang > 1e-4) m.dir.lerp(aim, Math.min(1, ((m.disi && dist < 400 ? m.turn * 2.5 : m.turn) * dt) / ang)).normalize();
+        if (m.target && dist < m.target.radius + (m.disi ? 18 : 6)) {
           this.damage(m.target, m.dmg, m.owner === "player" ? "missile" : m.owner === "friend" ? "wing" : "enemy");
           if (m.owner === "player" && m.blastRadius) {
             for (const nearby of this.ents) {
@@ -1172,6 +1240,12 @@ export class World {
     if (!e.alive) return;
     if (e.kind === "shark" && e.pos.y < -4 && src !== "crash") return;
     if (e.wing) { e.hp = e.maxHp; if (Math.random() < 0.02) this.say(e.name as Speaker, "I'm hit! Still flying!", 2); return; }
+    if (e.isPlayer && src !== "crash" && this.mythicArmor) {
+      // Mythic kill armor absorbs every hit for 8 s
+      this.armorHitAt = this.t;
+      fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, 0.35, 4, 3, 1, 0.15, 0.2, 1, 1.5);
+      return;
+    }
     e.hp -= amount;
     if (e.isPlayer) {
       this.dmgTaken += amount;
@@ -1219,7 +1293,12 @@ export class World {
             for (let i = 0; i < 40; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 140, (Math.random() - 0.3) * 140, (Math.random() - 0.5) * 140, 0.7 + Math.random() * 0.7, 7, 34, 0.62, 0.22, 1, 0.95, 1.2);
             for (let i = 0; i < 18; i++) fx.smoke.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 50, Math.random() * 30, (Math.random() - 0.5) * 50, 3 + Math.random() * 2, 14, 60, 0.22, 0.12, 0.32, 0.7, 1);
           }
-          if (this.player.alive) this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
+          if (this.player.alive) {
+            if (this.isMythic) {
+              this.player.hp = onMythicKill(this.mythic, this.t, this.player.hp, this.player.maxHp);
+              for (const m of this.missiles) if (m.alive && m.owner === "enemy" && m.target === this.player) m.target = null;
+            } else this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
+          }
           if (src === "gun") this.gunKills++;
           if (e.kind === "ship") this.shipKills++;
           this.msg(e.kind === "ship" ? "SHIP SUNK" : e.kind === "sam" ? "TARGET DESTROYED" : "SPLASH! DESTROYED", "good");
