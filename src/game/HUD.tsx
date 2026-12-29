@@ -109,6 +109,45 @@ function Joystick({ scale = 1 }: { scale?: number }) {
   );
 }
 
+/**
+ * Mecha form only: drag anywhere on the empty screen to look around. The camera turns with the
+ * finger, the head follows it and (on foot) the body turns after it once the finger lets go.
+ */
+function MechaLookZone({ world }: { world: World }) {
+  const last = useRef<{ id: number; x: number; y: number } | null>(null);
+  const end = (e: React.PointerEvent) => {
+    if (!last.current || last.current.id !== e.pointerId) return;
+    last.current = null;
+    input.looking = false;
+  };
+  return <div className="mecha-look-zone"
+    onPointerDown={(e) => {
+      if (last.current) return;
+      last.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      input.looking = true;
+      try { (e.target as HTMLElement).setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+    }}
+    onPointerMove={(e) => {
+      const l = last.current;
+      if (!l || l.id !== e.pointerId) return;
+      const dx = e.clientX - l.x, dy = e.clientY - l.y;
+      l.x = e.clientX; l.y = e.clientY;
+      const k = 0.0055 * Math.min(1.6, Math.max(0.5, state.settings.sensitivity));
+      // finger right = look right, finger up = look up
+      world.lookYaw -= dx * k;
+      world.lookPitch = Math.max(-0.8, Math.min(0.8, world.lookPitch + dy * k * 0.8));
+    }}
+    onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} />;
+}
+/** Mecha on foot: RUN sits right above the joystick and toggles auto-run (the stick still steers). */
+function MechaRunButton({ world, layout }: { world: World; layout: ControlLayout }) {
+  const it = layout.items.joystick;
+  const on = world.mechaRun;
+  return <div className="ctl-slot ctl-mecha-run" style={{ left: `${it.x}%`, top: `calc(${it.y}% - ${Math.round(92 * it.scale)}px)`, transform: "translate(-50%, -50%)" }}>
+    <Btn style={{ width: 64, height: 40, fontSize: 13 }} title="Auto-run on / off (2)" label={on ? "RUN ●" : "RUN"} onDown={() => (input.mechaRun = true)} className={`mythic-skill mecha-run ${on ? "engaged" : ""}`} />
+  </div>;
+}
+
 function Throttle() {
   const ref = useRef<HTMLDivElement>(null);
   const [v, setV] = useState(input.throttle);
@@ -196,7 +235,7 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
       <At id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Auto-grab the nearest enemy jet and throw it at another enemy (Y)" label={world.mechaGrab ? "..." : grabCd > 0 ? `${Math.ceil(grabCd)}s` : "GRAB"} disabled={!!world.mechaGrab || grabCd > 0} onDown={() => (input.grab = true)} className={`mythic-skill ${world.mechaGrab ? "engaged" : ""}`} /></At>
       <At id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.62)} title="Missile Lockdown: every launcher fires at all enemies (U)" label={world.lockdownActive ? "..." : lockCd > 0 ? `${Math.ceil(lockCd)}s` : "LOCK DOWN"} disabled={world.lockdownActive || lockCd > 0} onDown={() => (input.lockdown = true)} className={`mythic-skill disi ${world.lockdownActive ? "engaged" : ""}`} /></At>
       <At id="flare" layout={layout}><Btn style={btnSize("flare", 0.85)} title={world.mechaGrounded ? "Jump and fly (1)" : "Land and lock on foot (1)"} label={world.mechaGrounded ? (world.mechaJumpAt >= 0 ? "..." : "FLY") : world.mechaLanding ? "CANCEL" : "LAND"} disabled={!!world.mechaGrab} onDown={() => (input.mechaLand = true)} className={`mythic-skill ${world.mechaLanding ? "engaged" : ""}`} /></At>
-      {world.mechaGrounded && <At id="brake" layout={layout}><Btn style={btnSize("brake", 0.85)} title="Walk / Run (2)" label={world.mechaRun ? "RUN" : "WALK"} onDown={() => (input.mechaRun = true)} className={`mythic-skill ${world.mechaRun ? "engaged" : ""}`} /></At>}
+      {world.mechaGrounded && <At id="brake" layout={layout}><Btn style={btnSize("brake", 0.85)} title="Boost jump (3)" label={world.mechaHopAt >= 0 ? "..." : "JUMP"} disabled={world.mechaJumpAt >= 0} onDown={() => (input.mechaHop = true)} className={`mythic-skill ${world.mechaHopAt >= 0 ? "engaged" : ""}`} /></At>}
     </>}
   </>;
 }
@@ -223,7 +262,9 @@ function TouchControls({ world }: { world: World }) {
   const mecha = world.mythicMecha;
   return (
     <div className="controls custom" style={{ opacity: layout.opacity }}>
+      {mecha && <MechaLookZone world={world} />}
       <Slot id="joystick" layout={layout}><Joystick scale={layout.items.joystick.scale} /></Slot>
+      {mecha && world.mechaGrounded && !world.mythicTransforming && <MechaRunButton world={world} layout={layout} />}
       {!(mecha && world.mechaGrounded) && <Slot id="throttle" layout={layout}><Throttle /></Slot>}
       {!mecha && <>
       <Slot id="psm" layout={layout}><Btn style={btnSize("psm", 0.9)} label={world.psmCooldown > 0 ? `${Math.ceil(world.psmCooldown)}s` : "PSM"} title={`PSM ${world.nextPsmMode === "kulbit" ? "Kulbit" : "Flat spin"}`} disabled={world.psmTime >= 0 || world.cobraTime >= 0 || world.psmCooldown > 0 || p.speed < PSM.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < PSM.clearance} onDown={() => { input.psm = true; }} className="maneuver" /></Slot>

@@ -23,7 +23,8 @@ export const input = {
   grab: false, // edge · Mythic Mecha auto-grab enemy jet and throw it
   lockdown: false, // edge · Mythic Mecha missile lockdown cinematic
   mechaLand: false, // edge · Mythic Mecha LAND (in flight) / FLY jump (on foot)
-  mechaRun: false, // edge · Mythic Mecha walk <-> run toggle on foot
+  mechaRun: false, // edge · Mythic Mecha auto-run toggle on foot
+  mechaHop: false, // edge · Mythic Mecha Gundam-style boost jump on foot
   joyActive: false,
 };
 
@@ -49,6 +50,7 @@ export function bindKeyboard(onPause: () => void) {
     if (e.code === "KeyO") input.kick = true;
     if (e.code === "Digit1") input.mechaLand = true;
     if (e.code === "Digit2") input.mechaRun = true;
+    if (e.code === "Digit3") input.mechaHop = true;
     if (e.code === "Escape" || e.code === "KeyP") onPause();
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   };

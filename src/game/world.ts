@@ -4,6 +4,8 @@ import { makeHeight, rng, START_Z, WORLD } from "./terrain";
 import { explosion, fx } from "./particles";
 import { waterBurst } from "./fx/gpu-pool";
 import { sfx } from "./audio";
+import { mythicVoice } from "./mythic-voice";
+import { newRobotVoiceState, pickRobotLine, robotLinePriority, type RobotVoiceEvent } from "./mythic-voice-rules";
 import { input } from "./input";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
@@ -11,7 +13,7 @@ import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { signatureMissile, splashDamage } from "./grezy-missile-rules";
 import { DISI_MAX_TARGETS, DISI_RANGE, MYTHIC_TRANSFORM_DURATION, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi, tryTransform } from "./mythic-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
-import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, absorbDamage, formPool, mechaFloor, shieldEarned } from "./mecha-combat-rules";
+import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, MECHA_HOP_CROUCH, MECHA_HOP_GRAVITY, MECHA_HOP_VELOCITY, MECHA_FOOT_TURN_RUN, MECHA_FOOT_TURN_WALK, mechaMoveYaw, absorbDamage, formPool, mechaFloor, shieldEarned } from "./mecha-combat-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
 import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, routeProgress, squadTriggers, type C2Spec } from "./campaign2-rules";
@@ -149,7 +151,7 @@ export class World {
   transformAt = -99;
   transformDir: "toMecha" | "toJet" = "toMecha";
   transformCamZoom = 0;
-  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" = "hover";
+  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" | "hop" = "hover";
   /** Mecha shield points (granted every 10 kills, absorbs damage before the hull). */
   mechaShield = 0;
   mechaShieldAt = -99;
@@ -163,6 +165,11 @@ export class World {
   /** FLY button on the ground: crouch start time (-1 when not jumping) and push-off velocity. */
   mechaJumpAt = -1;
   mechaJumpVel = 0;
+  /** Boost hop on foot: start time (-1 = none), height above the feet floor, vertical speed, carried ground speed. */
+  mechaHopAt = -1;
+  mechaHopY = 0;
+  mechaHopV = 0;
+  mechaHopCarry = 0;
   mechaLiftAt = -99;
   /** Mecha flight attitude: path pitch (rad, + = climb), visual bank and afterburner lean (0..1). */
   mechaPitch = 0;
@@ -557,6 +564,11 @@ export class World {
       this.lightning = 1;
       sfx.thunder();
     }
+    // MYTHIC robot greets the pilot, then calls out the enemy once the mission is live
+    if (this.isMythic) {
+      if (!this.robotGreeted && this.t > 0.6) { this.robotGreeted = true; mythicVoice.preload(["backup", "youfly", "nocrash", "lockdown"]); this.robotVoice("missionStart"); }
+      if (this.status === "play" && !this.robotCombat && this.t > 3.2) { this.robotCombat = true; this.robotVoice("combatStart"); }
+    }
     // subtitles
     if (!this.sub && this.subs.length) {
       const s = this.subs.shift()!;
@@ -599,7 +611,9 @@ export class World {
     fx.fire.step(dt);
     fx.smoke.step(dt);
     this.messages = this.messages.filter((m) => m.until > this.t);
+    const wasWarn = this.warn;
     this.warn = this.missiles.some((m) => m.alive && m.owner === "enemy" && m.target === this.player);
+    if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
     sfx.update({ throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t });
   }
 
@@ -643,10 +657,14 @@ export class World {
     }
     if (input.mechaRun) {
       input.mechaRun = false;
-      if (this.mythicMecha) { this.mechaRun = !this.mechaRun; this.msg(this.mechaRun ? "MECHA · RUN" : "MECHA · WALK", "hud"); }
+      if (this.mythicMecha) { this.mechaRun = !this.mechaRun; this.msg(this.mechaRun ? "MECHA · AUTO RUN" : "MECHA · WALK", "hud"); }
+    }
+    if (input.mechaHop) {
+      input.mechaHop = false;
+      if (this.mythicMecha && this.mechaGrounded && !this.mythicTransforming && this.status === "play" && !this.mechaGrab) this.startMechaHop();
     }
     if (this.mythicMecha && !intro && this.mechaGrounded) {
-      this.stepMechaGround(dt, pitchIn, rollIn);
+      this.stepMechaGround(dt);
       this.stepPlayerWeapons(dt);
       return;
     }
@@ -799,9 +817,15 @@ export class World {
     this.stepPlayerWeapons(dt);
   }
 
-  /** Mecha on its feet: joystick walks (forward/back, turn and sidestep), pull back to take off. */
-  stepMechaGround(dt: number, pitchIn: number, rollIn: number) {
+  /**
+   * Mecha on its feet, played like a third-person game: the stick moves relative to the camera
+   * (up = away from the camera) and the body turns to face where it walks. Dragging on the screen
+   * turns the camera, the head follows the finger and the body turns after it when standing.
+   * RUN toggles auto-run; JUMP is a Gundam-style boost hop that lands back on the feet.
+   */
+  stepMechaGround(dt: number) {
     const p = this.player;
+    const playing = this.status === "play";
     this.mechaBank *= Math.exp(-8 * dt);
     this.mechaLean *= Math.exp(-6 * dt);
     this.mechaPitch = 0;
@@ -812,6 +836,8 @@ export class World {
       if (this.t - this.mechaJumpAt >= MECHA_JUMP_CROUCH) {
         this.mechaJumpAt = -1;
         this.mechaGrounded = false;
+        this.mechaRun = false;
+        this.mechaHopY = 0; this.mechaHopV = 0; this.mechaHopAt = -1;
         this.mechaJumpVel = MECHA_JUMP_VELOCITY;
         this.mechaLiftAt = this.t;
         p.pos.y += 1;
@@ -824,31 +850,64 @@ export class World {
     }
     const flat = tv.set(p.dir.x, 0, p.dir.z);
     let heading = flat.lengthSq() > 1e-6 ? Math.atan2(flat.x, flat.z) : 0;
-    const fwdIn = this.status === "play" ? -Math.min(0, pitchIn) - Math.max(0, pitchIn) * 0.6 : 0;
-    const sideIn = this.status === "play" ? rollIn : 0;
-    const moving = Math.abs(fwdIn) > 0.15;
-    // turn with the joystick while walking, sidestep when standing
-    heading -= sideIn * (moving ? 1.5 : 0.5) * dt;
-    // when the player stops looking around, the body turns to where the head is looking
-    if (!input.looking && Math.abs(this.lookYaw) > 0.02 && Math.abs(input.lookX) < 0.05) {
-      const s = this.lookYaw * Math.min(1, dt * 2.2);
-      heading += s;
-      this.lookYaw -= s;
-    }
-    const fwd = tv2.set(Math.sin(heading), 0, Math.cos(heading));
-    const left = tv3.set(fwd.z, 0, -fwd.x);
-    const move = new THREE.Vector3().addScaledVector(fwd, fwdIn).addScaledVector(left, moving ? 0 : -sideIn);
-    const amount = Math.min(1, move.length());
+    // the camera yaw stays fixed in the world while the body turns underneath it
+    const camYaw = heading + this.lookYaw;
+    // walking reads the stick raw (the flight "invert pitch" setting never flips walking)
+    let sx = playing ? input.roll : 0;
+    let sy = playing ? -input.pitch : 0;
+    if (Math.hypot(sx, sy) < 0.12) { sx = 0; sy = 0; }
+    if (this.mechaRun && playing && sx === 0 && sy === 0) sy = 1; // auto-run straight ahead of the camera
+    if (this.lockdownActive || this.mechaGrab) { sx = 0; sy = 0; } // plants its feet for LOCKDOWN / GRAB
+    const mv = mechaMoveYaw(camYaw, sx, sy);
+    const moving = mv.amount > 0.01;
     const run = this.mechaRun;
-    const speed = amount * (run ? MECHA_RUN_SPEED : MECHA_WALK_SPEED);
-    if (amount > 0.01) move.normalize();
-    p.pos.addScaledVector(move, speed * dt);
+    const turnTo = (yaw: number, rate: number) => {
+      const diff = Math.atan2(Math.sin(yaw - heading), Math.cos(yaw - heading));
+      heading += THREE.MathUtils.clamp(diff, -rate * dt, rate * dt);
+    };
+    if (moving) turnTo(mv.yaw, run ? MECHA_FOOT_TURN_RUN : MECHA_FOOT_TURN_WALK);
+    else if (!input.looking && Math.abs(this.lookYaw) > 0.02) {
+      // standing still: once the finger lets go, the body turns to where the head is looking
+      const diff = Math.atan2(Math.sin(camYaw - heading), Math.cos(camYaw - heading));
+      heading += diff * Math.min(1, dt * 2.2);
+    }
+    this.lookYaw = Math.atan2(Math.sin(camYaw - heading), Math.cos(camYaw - heading));
+    const fwd = tv2.set(Math.sin(heading), 0, Math.cos(heading));
+    const move = tv3.set(Math.sin(mv.yaw), 0, Math.cos(mv.yaw));
+    const airborne = this.mechaHopAt >= 0;
+    let speed = moving ? Math.max(run ? 1 : 0.35, mv.amount) * (run ? MECHA_RUN_SPEED : MECHA_WALK_SPEED) : 0;
+    if (airborne) speed = Math.max(speed, this.mechaHopCarry);
+    if (this.mechaHopAt >= 0 && this.t - this.mechaHopAt < MECHA_HOP_CROUCH) speed *= 0.3;
+    p.pos.addScaledVector(moving ? move : fwd, speed * dt);
     const lim = (this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
     const limX = this.c2 ? C2.corridorHalf - 700 : lim;
     p.pos.x = THREE.MathUtils.clamp(p.pos.x, -limX, limX);
     p.pos.z = THREE.MathUtils.clamp(p.pos.z, -lim, lim);
     const gh = this.height(p.pos.x, p.pos.z);
-    p.pos.y += (mechaFloor(gh) - p.pos.y) * (1 - Math.exp(-12 * dt));
+    // boost hop: crouch, thruster jump, fall and land back on the feet
+    if (this.mechaHopAt >= 0) {
+      const el = this.t - this.mechaHopAt;
+      if (el >= MECHA_HOP_CROUCH && this.mechaHopV === 0 && this.mechaHopY === 0) {
+        this.mechaHopV = MECHA_HOP_VELOCITY;
+        if (gh < 0) this.splash(new THREE.Vector3(p.pos.x, 0, p.pos.z), 10);
+        else for (let i = 0; i < 14; i++) fx.smoke.emit(p.pos.x + (Math.random() - 0.5) * 12, gh + 0.5, p.pos.z + (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 40, 5, (Math.random() - 0.5) * 40, 2.6, 5, 18, 0.55, 0.5, 0.45, 0.45, 0.4);
+        sfx.flare();
+      }
+      if (this.mechaHopV !== 0 || this.mechaHopY > 0) {
+        this.mechaHopV -= MECHA_HOP_GRAVITY * dt;
+        this.mechaHopY += this.mechaHopV * dt;
+        if (this.mechaHopY <= 0 && this.mechaHopV < 0) {
+          this.mechaHopY = 0; this.mechaHopV = 0; this.mechaHopAt = -1;
+          this.mechaLandAt = this.t;
+          this.mechaAction = "land";
+          this.mechaActionUntil = this.t + 0.35;
+          if (gh < 0) this.splash(new THREE.Vector3(p.pos.x, 0, p.pos.z), 12);
+          else for (let i = 0; i < 18; i++) { const a = Math.random() * Math.PI * 2, v = 20 + Math.random() * 40; fx.smoke.emit(p.pos.x + Math.cos(a) * 4, gh + 1, p.pos.z + Math.sin(a) * 4, Math.cos(a) * v, 3 + Math.random() * 5, Math.sin(a) * v, 3, 4, 22, 0.55, 0.5, 0.42, 0.5, 0.45); }
+          sfx.hit();
+        }
+      }
+      p.pos.y = mechaFloor(gh) + this.mechaHopY;
+    } else p.pos.y += (mechaFloor(gh) - p.pos.y) * (1 - Math.exp(-12 * dt));
     p.q.setFromAxisAngle(UP, heading);
     p.dir.copy(fwd);
     p.speed = speed;
@@ -856,12 +915,42 @@ export class World {
     this.g = 1;
     this.rollRate = 0; this.pitchRate = 0;
     // footsteps: dust on land, spray on water
-    if (speed > 1 && Math.random() < dt * (run ? 9 : 5)) {
+    if (!airborne && speed > 1 && Math.random() < dt * (run ? 9 : 5)) {
       const fy = Math.max(gh, 0);
       if (gh < 0) this.splash(new THREE.Vector3(p.pos.x, 0, p.pos.z), 1);
       else fx.smoke.emit(p.pos.x + (Math.random() - 0.5) * 6, fy + 0.5, p.pos.z + (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, 2, (Math.random() - 0.5) * 6, 1.6, 2.5, 9, 0.5, 0.46, 0.4, 0.35, 0.2);
     }
-    if (this.t >= this.mechaActionUntil) this.mechaAction = speed > 1 ? (run ? "run" : "walk") : "idle";
+    if (airborne) {
+      if (this.mechaAction !== "land") this.mechaAction = "hop";
+    } else if (this.t >= this.mechaActionUntil) this.mechaAction = speed > 1 ? (run ? "run" : "walk") : "idle";
+  }
+
+  /** On foot: the direction the camera looks (body heading + camera yaw, camera pitch). */
+  mechaAimDir(out = new THREE.Vector3()) {
+    const p = this.player;
+    const yaw = Math.atan2(p.dir.x, p.dir.z) + this.lookYaw;
+    const pitch = -this.lookPitch * 0.8 + 0.05;
+    return out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)).normalize();
+  }
+
+  /** MYTHIC-GYHU 34 robot voice lines (only for the Mythic skin; the player itself is browser-only). */
+  robotVoice(event: RobotVoiceEvent) {
+    if (!this.isMythic) return;
+    const line = pickRobotLine(event, this.robotVoiceState, this.t);
+    if (line) mythicVoice.play(line, robotLinePriority(line));
+  }
+  robotVoiceState = newRobotVoiceState();
+  private robotGreeted = false;
+  private robotCombat = false;
+
+  /** JUMP button on foot: a short Gundam-style boost hop that lands back on the feet. */
+  startMechaHop() {
+    if (!this.mechaGrounded || this.mechaJumpAt >= 0 || this.mechaHopAt >= 0) return;
+    this.mechaHopAt = this.t;
+    this.mechaHopY = 0; this.mechaHopV = 0;
+    this.mechaHopCarry = Math.max(this.player.speed, this.mechaRun ? MECHA_RUN_SPEED : 0) * 1.25;
+    this.mechaAction = "hop";
+    this.mechaActionUntil = -99;
   }
 
   /** Heavy, harmless landing with dust (or a water splash). */
@@ -872,6 +961,9 @@ export class World {
     this.mechaLanding = false;
     this.mechaJumpVel = 0;
     this.mechaJumpAt = -1;
+    this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
+    this.mechaRun = false;
+    this.robotVoice("land");
     const gh = this.height(p.pos.x, p.pos.z);
     const hard = p.speed > 20 || p.dir.y < -0.3;
     const flat = tv.set(p.dir.x, 0, p.dir.z);
@@ -891,9 +983,23 @@ export class World {
   /** FLY button on foot: crouch and jump into flight. */
   startMechaJump() {
     if (!this.mechaGrounded || this.mechaJumpAt >= 0) return;
+    if (this.mechaHopAt >= 0 && this.mechaHopY > 2) {
+      // FLY in the middle of a boost hop: the thrusters keep going straight into flight
+      this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
+      this.mechaGrounded = false;
+      this.mechaRun = false;
+      this.mechaJumpVel = MECHA_JUMP_VELOCITY * 0.7;
+      this.mechaLiftAt = this.t;
+      this.mechaAction = "jump";
+      this.mechaActionUntil = this.t + MECHA_JUMP_TIME;
+      this.robotVoice("takeoff");
+      this.msg("MECHA · TAKE OFF", "hud");
+      return;
+    }
     this.mechaJumpAt = this.t;
     this.mechaAction = "jump";
     this.mechaActionUntil = this.t + MECHA_JUMP_CROUCH + MECHA_JUMP_TIME;
+    this.robotVoice("takeoff");
     this.msg("MECHA · TAKE OFF", "hud");
   }
 
@@ -918,13 +1024,21 @@ export class World {
       const diff = Math.atan2(Math.sin(back - heading), Math.cos(back - heading));
       heading += diff * Math.min(1, dt * 0.8);
     }
+    // after a screen drag the flight camera eases back behind the mecha
+    if (!input.looking) {
+      this.lookYaw *= Math.exp(-1.6 * dt); this.lookPitch *= Math.exp(-1.6 * dt);
+      if (Math.abs(this.lookYaw) < 0.01) this.lookYaw = 0;
+      if (Math.abs(this.lookPitch) < 0.01) this.lookPitch = 0;
+    }
     const pitchTarget = this.mechaLanding ? MECHA_LAND_PITCH : THREE.MathUtils.clamp(pitchIn, -1, 1) * MECHA_MAX_PITCH;
     this.mechaPitch += (pitchTarget - this.mechaPitch) * (1 - Math.exp(-4 * dt));
     // speed: throttle sets cruise, afterburner boosts; LAND slows to a controlled descent
     let target = Math.max(0, (this.throttle - 0.12) / 0.88) * MECHA_FLY_SPEED;
     if (this.ab) target = MECHA_AB_SPEED;
     if (this.mechaLanding) target = Math.min(target, 24);
-    p.speed += (target - p.speed) * (1 - Math.exp(-(this.ab ? 1.4 : 2.2) * dt));
+    // LOCKDOWN cinematic: the mecha brakes to a hover so the close-up camera never ends up inside it
+    if (this.lockdownActive) { target = 0; this.ab = false; }
+    p.speed += (target - p.speed) * (1 - Math.exp(-(this.ab ? 1.4 : this.lockdownActive ? 5 : 2.2) * dt));
     if (input.brake && playing) p.speed *= Math.exp(-3 * dt);
     p.speed = Math.max(0, p.speed);
     const speedK = Math.min(1, p.speed / MECHA_FLY_SPEED);
@@ -1006,7 +1120,7 @@ export class World {
       if (step > 0) p.pos.addScaledVector(to.normalize(), step);
       p.speed = step / Math.max(dt, 1e-3);
       for (let i = 0; i < 2; i++) fx.fire.emit(p.pos.x - p.dir.x * 6, p.pos.y - 4, p.pos.z - p.dir.z * 6, -p.dir.x * 60, -40, -p.dir.z * 60, 0.25, 3, 2, 1, 0.45, 0.15, 0.9, 0);
-      if (dist < 24 || el > GRAB_REACH_MAX) { g.phase = "hold"; g.t0 = this.t; this.mechaAction = "hold"; sfx.hit(); this.msg("ENEMY JET CAUGHT", "good"); }
+      if (dist < 24 || el > GRAB_REACH_MAX) { g.phase = "hold"; g.t0 = this.t; this.mechaAction = "hold"; sfx.hit(); this.robotVoice("grab"); this.msg("ENEMY JET CAUGHT", "good"); }
     } else {
       jet.pos.copy(hand);
       jet.speed = 0;
@@ -1025,6 +1139,7 @@ export class World {
         g.phase = "fly"; g.t0 = this.t;
         this.mechaActionUntil = this.t + 0.5;
         sfx.missile();
+        this.robotVoice("throw");
         this.msg(g.target ? `JET THROWN → ${g.target.name}` : "JET THROWN", "good");
       }
     }
@@ -1092,6 +1207,7 @@ export class World {
     this.mechaAction = "lockdown";
     this.mechaActionUntil = this.t + LOCKDOWN_DURATION;
     sfx.flare();
+    this.robotVoice("lockdown");
     this.msg(`MISSILE LOCKDOWN · ${targets.length} TARGETS`, "good");
   }
 
@@ -1184,11 +1300,14 @@ export class World {
         if (dist < 900 && toT.normalize().dot(p.dir) > 0.985) d.lerp(toT, 0.7).normalize();
       }
       if (this.mythicMecha && this.mechaRigReady) {
-        // mecha fires from its left hand, toward the target when it is ahead
+        // mecha fires from its left hand, toward the target when it is ahead; on foot it shoots
+        // where the camera looks, so it can run one way and fire another
         this.mechaGunUntil = this.t + 0.25;
+        const aim = this.mechaGrounded ? this.mechaAimDir(new THREE.Vector3()) : p.dir;
+        if (this.mechaGrounded) d.copy(aim).add(new THREE.Vector3((Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread)).normalize();
         const tgt = this.lockTarget && this.lockTarget.alive ? this.lockTarget : null;
         const toT = tgt ? tgt.pos.clone().sub(this.mechaHandL) : null;
-        if (toT && toT.length() < 1500 && toT.clone().normalize().dot(p.dir) > 0.3) d.copy(toT.normalize()).add(new THREE.Vector3((Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread)).normalize();
+        if (toT && toT.length() < 1500 && toT.clone().normalize().dot(aim) > 0.3) d.copy(toT.normalize()).add(new THREE.Vector3((Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread, (Math.random() - 0.5) * spread)).normalize();
         this.bullets.push({ pos: this.mechaHandL.clone().addScaledVector(d, 2), vel: d.multiplyScalar(1000 + p.speed), life: 1.1, owner: "player", alive: true });
         if (Math.random() < 0.6) fx.fire.emit(this.mechaHandL.x, this.mechaHandL.y, this.mechaHandL.z, d.x * 0.02, d.y * 0.02, d.z * 0.02, 0.6, 0.08, 0.5, 1, 0.35, 0.12, 1, 0);
       } else this.bullets.push({ pos: p.pos.clone().addScaledVector(p.dir, 9), vel: d.multiplyScalar(1000 + p.speed), life: 1.1, owner: "player", alive: true });
@@ -1225,6 +1344,9 @@ export class World {
           this.mechaLanding = false;
           this.mechaJumpAt = -1;
           this.mechaJumpVel = 0;
+          this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
+          this.mechaRun = false;
+          this.robotVoice(nextForm === "mecha" ? "toMecha" : "toJet");
           if (nextForm === "mecha") {
             this.mechaPitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(p.dir.y, -1, 1)), -MECHA_MAX_PITCH, MECHA_MAX_PITCH);
             this.mechaBank = 0; this.mechaLean = 0;
@@ -1788,6 +1910,10 @@ export class World {
     } else e.hp -= amount;
     if (e.isPlayer) {
       this.dmgTaken += amount;
+      if (this.isMythic && this.status === "play") {
+        if (e.hp < e.maxHp * 0.3 || (this.activeArmor <= 0 && amount > 0 && e.hp < e.maxHp * 0.6)) this.robotVoice("lowHealth");
+        else if (amount >= e.maxHp * 0.04) this.robotVoice("heavyHit");
+      }
       if (amount > 5) sfx.hit();
       if (e.hp < e.maxHp * 0.3 && !this.fired.has("lowhp")) {
         this.fired.add("lowhp");
@@ -2247,6 +2373,7 @@ export class World {
     this.status = "win";
     this.endT = this.t;
     this.trigger("win");
+    this.robotVoice("win");
     this.msg("MISSION ACCOMPLISHED", "good");
   }
   fail(reason: string) {

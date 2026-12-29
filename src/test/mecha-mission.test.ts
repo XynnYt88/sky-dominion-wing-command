@@ -164,3 +164,82 @@ describe("MYTHIC mecha in missions", () => {
     expect(w.missiles.length).toBeGreaterThan(before);
   });
 });
+
+describe("MYTHIC mecha on foot (third-person)", () => {
+  function grounded() {
+    const w = mechaWorld();
+    w.player.pos.y = Math.max(w.height(w.player.pos.x, w.player.pos.z), 0) + MECHA_STAND + 120;
+    input.mechaLand = true;
+    for (let i = 0; i < 400 && !w.mechaGrounded; i++) w.step(0.02);
+    for (let i = 0; i < 30; i++) w.step(0.02);
+    return w;
+  }
+  it("stick up walks away from the camera and stick down walks toward it", () => {
+    const w = grounded();
+    const camYaw = Math.atan2(w.player.dir.x, w.player.dir.z) + w.lookYaw;
+    const away = { x: Math.sin(camYaw), z: Math.cos(camYaw) };
+    let start = w.player.pos.clone();
+    input.pitch = -1;
+    for (let i = 0; i < 80; i++) w.step(0.02);
+    input.pitch = 0;
+    let d = w.player.pos.clone().sub(start);
+    expect(d.x * away.x + d.z * away.z).toBeGreaterThan(10);
+    start = w.player.pos.clone();
+    input.pitch = 1; // stick pulled down
+    for (let i = 0; i < 120; i++) w.step(0.02);
+    input.pitch = 0;
+    d = w.player.pos.clone().sub(start);
+    expect(d.x * away.x + d.z * away.z).toBeLessThan(-10);
+    // the body turned round to face where it walks
+    expect(w.player.dir.x * away.x + w.player.dir.z * away.z).toBeLessThan(-0.8);
+    expect(w.mechaGrounded).toBe(true);
+  });
+  it("ignores the flight invert setting when walking", () => {
+    const w = new World(3, { ...loadout, invert: true });
+    w.status = "play"; w.t = w.introLen + 1; input.transform = true; w.step(0.02);
+    for (let i = 0; i < 100; i++) w.step(0.02);
+    w.player.pos.y = Math.max(w.height(w.player.pos.x, w.player.pos.z), 0) + MECHA_STAND + 120;
+    input.mechaLand = true;
+    for (let i = 0; i < 400 && !w.mechaGrounded; i++) w.step(0.02);
+    const camYaw = Math.atan2(w.player.dir.x, w.player.dir.z) + w.lookYaw;
+    const start = w.player.pos.clone();
+    input.pitch = -1;
+    for (let i = 0; i < 80; i++) w.step(0.02);
+    input.pitch = 0;
+    const d = w.player.pos.clone().sub(start);
+    expect(d.x * Math.sin(camYaw) + d.z * Math.cos(camYaw)).toBeGreaterThan(10);
+  });
+  it("auto-runs with RUN and keeps shooting while running", () => {
+    const w = grounded();
+    input.mechaRun = true;
+    w.step(0.02);
+    for (let i = 0; i < 40; i++) w.step(0.02);
+    expect(w.mechaAction).toBe("run");
+    const shots = w.bullets.length;
+    input.gun = true;
+    for (let i = 0; i < 20; i++) w.step(0.02);
+    input.gun = false;
+    expect(w.bullets.length).toBeGreaterThan(shots);
+    expect(w.mechaAction).toBe("run");
+    input.mechaRun = true; w.step(0.02);
+  });
+  it("JUMP on foot is a boost hop that lands back on the feet", () => {
+    const w = grounded();
+    const floor = w.player.pos.y;
+    input.mechaHop = true;
+    let peak = floor;
+    for (let i = 0; i < 200; i++) { w.step(0.02); peak = Math.max(peak, w.player.pos.y); }
+    expect(peak).toBeGreaterThan(floor + 12);
+    expect(w.mechaGrounded).toBe(true);
+    expect(w.mechaHopAt).toBe(-1);
+    expect(Math.abs(w.player.pos.y - floor)).toBeLessThan(2);
+  });
+  it("hovers during lockdown so the close-up camera stays outside the robot", () => {
+    const w = mechaWorld();
+    w.player.pos.y = 900;
+    for (let i = 0; i < 3; i++) w.spawnFighter(["su27"], 1, w.player.pos.clone().add(w.player.dir.clone().multiplyScalar(800 + i * 100)));
+    input.lockdown = true;
+    for (let i = 0; i < 60; i++) w.step(0.02);
+    expect(w.player.speed).toBeLessThan(25);
+  });
+});

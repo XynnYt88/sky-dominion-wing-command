@@ -23,7 +23,8 @@ import {
   idle,
   type Pose,
 } from "../../mecha/poses";
-import { MECHA_JUMP_TIME } from "../mecha-combat-rules";
+import { MECHA_HOP_CROUCH, MECHA_JUMP_TIME } from "../mecha-combat-rules";
+import { input } from "../input";
 
 /**
  * Flight pose torn by the wind: with `w` (0..1, afterburner lean) the arms and legs sweep back and
@@ -67,6 +68,8 @@ export function MythicMechaForm({ world }: { world: World }) {
   const lastTransformAt = useRef<number>(-99);
   const loadedRef = useRef(false);
   const clipW = useRef({ walk: 0, run: 0 });
+  /** Smoothed head/body look (degrees) so the head glides between the finger and enemies. */
+  const look = useRef({ yaw: 0, pitch: 0, w: 0 });
 
   useEffect(() => {
     let alive = true;
@@ -176,6 +179,16 @@ export function MythicMechaForm({ world }: { world: World }) {
           pose = el < 0.45 ? AIR_TUCK : blend(AIR_TUCK, hover(t), Math.min(1, (el - 0.45) / 0.55));
           thrustPower = 1; k = 12;
         }
+      } else if (act === "hop") {
+        // Gundam-style boost hop: crouch, thrusters on full, tuck in the air, open up for landing
+        const el = t - world.mechaHopAt;
+        if (world.mechaHopAt >= 0 && el < MECHA_HOP_CROUCH) { pose = CROUCH; thrustPower = 0.5; k = 18; }
+        else {
+          pose = world.mechaHopV > 6 ? AIR_TUCK : blend(AIR_TUCK, STAND, Math.min(1, Math.max(0, -world.mechaHopV / 30)));
+          thrustPower = world.mechaHopV > 0 ? 1 : 0.55; k = 12;
+        }
+        // keep running legs going under the jump when it was a running hop
+        if (world.mechaHopCarry > 20) runW = 0.35;
       } else if (act === "walk" || act === "run") {
         pose = STAND;
         if (act === "run") runW = 0.9; else walkW = 0.9;
@@ -226,6 +239,8 @@ export function MythicMechaForm({ world }: { world: World }) {
       let lookYaw = THREE.MathUtils.clamp(deg(world.lookYaw), -110, 110);
       let lookPitch = THREE.MathUtils.clamp(deg(world.lookPitch), -45, 45);
       let headW = Math.min(1, (Math.abs(world.lookYaw) + Math.abs(world.lookPitch)) * 6);
+      // walking/running on foot faces the way it moves; the head only follows the camera while the finger drags
+      if (grounded && spd > 1 && !input.looking) headW = 0;
 
       const aimOn = t < world.mechaAimUntil;
       const gunOn = t < world.mechaGunUntil;
@@ -255,7 +270,26 @@ export function MythicMechaForm({ world }: { world: World }) {
         overlay.lHand = [0, 0, 0];
         if (!aimOn) { lookYaw = a.yaw * 0.6; lookPitch = -a.pitch * 0.7; headW = 1; }
       }
+      // no finger on the screen and no arm aiming: the head tracks the locked or nearest enemy
+      if (!aimOn && !gunOn && !input.looking && (Math.abs(world.lookYaw) < 0.35 || grounded)) {
+        let tgtPos = lockTgt;
+        if (!tgtPos) {
+          let best = 3200;
+          for (const e of world.enemiesAlive()) {
+            if (e.captured) continue;
+            const dd = e.pos.distanceTo(world.player.pos);
+            if (dd < best) { best = dd; tgtPos = e.pos; }
+          }
+        }
+        if (tgtPos) {
+          const a = aimAt(tgtPos, robot.bones.head.bone, 0);
+          if (Math.abs(a.yaw) < 115) { lookYaw = a.yaw; lookPitch = -a.pitch * 0.8; headW = 1; }
+        }
+      }
       if (act === "lockdown" || act === "grab" || act === "throw") headW = 0;
+      const lk = look.current, ls = 1 - Math.exp(-7 * d);
+      lk.yaw += (lookYaw - lk.yaw) * ls; lk.pitch += (lookPitch - lk.pitch) * ls; lk.w += (headW - lk.w) * ls;
+      lookYaw = lk.yaw; lookPitch = lk.pitch; headW = lk.w;
       robot.overlay(overlay, 1);
       if (headW > 0.01) {
         // head turns first, the chest takes over past ±50°
