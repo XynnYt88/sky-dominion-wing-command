@@ -711,8 +711,10 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
-    world.lookYaw += input.lookX * dt * 1.8;
-    world.lookPitch = Math.max(-0.8, Math.min(0.8, world.lookPitch + input.lookY * dt * 1.4));
+    // look pad / J-L-I-K: right looks right, up looks up (lookYaw + turns the view to the left,
+    // lookPitch + tilts it down, matching the orbit camera and the mecha head)
+    world.lookYaw -= input.lookX * dt * 1.8;
+    world.lookPitch = Math.max(-0.8, Math.min(0.8, world.lookPitch - input.lookY * dt * 1.4));
     if (world.duoActive && world.duoStart !== null) {
       const t = world.t - world.duoStart;
       desired.copy(p.pos).addScaledVector(fwd, t < 3 ? 18 : -45).addScaledVector(right, t < 3 ? 50 : 25).add(new THREE.Vector3(0, t < 3 ? 9 : 14, 0));
@@ -814,14 +816,17 @@ function CameraRig({ world }: { world: World }) {
       wantUp.set(0, 1, 0);
       if (el < LOCKDOWN_FIRE_AT) {
         const u = el / LOCKDOWN_FIRE_AT;
-        desired.copy(head).addScaledVector(flat, 7 - u * 2.5).addScaledVector(side, 1.5 - u).add(new THREE.Vector3(0, 0.6, 0));
-        target = head.clone().add(new THREE.Vector3(0, 0.3, 0));
-        fov = 40 - u * 8; k = el < 0.05 ? 1 : 1 - Math.exp(-7 * dt);
+        // keep well outside the helmet and chest armor (the head is ~4 m wide): a slow push from
+        // 17 m to 12 m, a little to the side and above, locked to the head so it can never sink in
+        desired.copy(head).addScaledVector(flat, 17 - u * 5).addScaledVector(side, 4 - u * 1.5).add(new THREE.Vector3(0, 1.8 - u * 0.6, 0));
+        target = head.clone().add(new THREE.Vector3(0, 0.2, 0));
+        fov = 42 - u * 8; k = 1;
       } else {
         const u = Math.min(1, (el - LOCKDOWN_FIRE_AT) / 1.2);
-        desired.copy(head).addScaledVector(flat, -6 - u * 22).addScaledVector(side, -3 - u * 8).add(new THREE.Vector3(0, 3 + u * 9, 0));
+        desired.copy(head).addScaledVector(flat, -12 - u * 18).addScaledVector(side, -5 - u * 6).add(new THREE.Vector3(0, 5 + u * 8, 0));
         target = head.clone().addScaledVector(flat, 60).add(new THREE.Vector3(0, 25 + u * 20, 0));
-        fov = 60 + u * 6; k = 1 - Math.exp(-5 * dt);
+        // hard cut behind the head at launch (a smooth swing would pass through the robot)
+        fov = 60 + u * 6; k = el - LOCKDOWN_FIRE_AT < 0.06 ? 1 : 1 - Math.exp(-6 * dt);
         if (el - LOCKDOWN_FIRE_AT < 0.4) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 0.8));
       }
       desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);

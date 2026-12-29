@@ -29,6 +29,28 @@ export const MECHA_MAX_BANK = 0.42;
 export const MECHA_JUMP_CROUCH = 0.2;
 export const MECHA_JUMP_VELOCITY = 58;
 export const MECHA_JUMP_TIME = 0.8;
+/** Gundam-style boost hop on foot: short crouch, thruster jump, then land back on the feet. */
+export const MECHA_HOP_CROUCH = 0.16;
+export const MECHA_HOP_VELOCITY = 44;
+export const MECHA_HOP_GRAVITY = 52;
+/** How fast the body turns toward the joystick direction on foot (rad/s). */
+export const MECHA_FOOT_TURN_WALK = 5;
+export const MECHA_FOOT_TURN_RUN = 7;
+
+/**
+ * Camera-relative walking: the stick is read like a third-person game — up walks away from the
+ * camera, down walks toward it, sideways strafes across the screen. `camYaw` uses the flight
+ * heading convention (direction = sin(yaw), cos(yaw)); stickX + = right, stickY + = forward.
+ */
+export function mechaMoveYaw(camYaw: number, stickX: number, stickY: number): { yaw: number; amount: number } {
+  const amount = Math.min(1, Math.hypot(stickX, stickY));
+  if (amount < 1e-6) return { yaw: camYaw, amount: 0 };
+  // screen-right is the camera forward turned 90° clockwise seen from above
+  const x = Math.sin(camYaw) * stickY - Math.cos(camYaw) * stickX;
+  const z = Math.cos(camYaw) * stickY + Math.sin(camYaw) * stickX;
+  return { yaw: Math.atan2(x, z), amount };
+}
+
 /** LAND button: descent speed and dive pitch while the mecha brings itself down. */
 export const MECHA_LAND_PITCH = -0.85;
 

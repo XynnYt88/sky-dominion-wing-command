@@ -881,6 +881,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 /* ---- custom touch-control layout (positions/sizes from Settings → Controls → Customize) ---- */
 .controls.custom { inset: 0; height: auto; }
 .ctl-slot { position: absolute; pointer-events: auto; transform-origin: center; }
+/* mecha form: drag on the empty screen to look around (sits under every control) */
+.mecha-look-zone { position: absolute; inset: 0; pointer-events: auto; touch-action: none; }
+.ctl-mecha-run .hud-btn { border-radius: 12px; letter-spacing: .08em; }
 .ctl-slot .hud-btn { padding: 0; letter-spacing: .04em; }
 .ctl-slot .throttle { position: relative; right: auto; bottom: auto; }
 .ctl-joystick { width: 36vw; max-width: 64vh; height: 62vh; }
