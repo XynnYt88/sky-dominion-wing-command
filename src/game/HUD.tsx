@@ -174,9 +174,17 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
   const cloakOn = world.mythicCloak;
   const cloakCd = Math.max(0, m.cloakReadyAt - t);
   const disiCd = Math.max(0, m.disiReadyAt - t);
+  const trCd = Math.max(0, m.transformReadyAt - t);
+  const inMecha = world.mythicMecha;
+  const transforming = world.mythicTransforming;
   return <>
+    <Slot id="transform" layout={layout}><Btn style={btnSize("transform", 0.72)} title="Transform Jet <-> Mecha (M)" label={transforming ? "..." : trCd > 0 ? `${Math.ceil(trCd)}s` : inMecha ? "JET" : "MECHA"} disabled={transforming || trCd > 0} onDown={() => (input.transform = true)} className={`mythic-skill ${inMecha || transforming ? "engaged" : ""}`} /></Slot>
     <Slot id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.8)} title="Phase Cloak · invisible 20s (G)" label={cloakOn ? `${Math.ceil(m.cloakUntil - t)}s` : cloakCd > 0 ? `${Math.ceil(cloakCd)}s` : "CLOAK"} disabled={!cloakOn && cloakCd > 0} onDown={() => (input.cloak = true)} className={`mythic-skill ${cloakOn ? "engaged" : ""}`} /></Slot>
     <Slot id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Disi 20x Misil · destroys 4 enemies (H)" label={disiCd > 0 ? `${Math.ceil(disiCd)}s` : "DISI 20x"} disabled={disiCd > 0} onDown={() => (input.disi = true)} className="mythic-skill disi" /></Slot>
+    {inMecha && !transforming && <>
+      <div className="ctl-slot" style={{ left: "72%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Punch" label="PUNCH" onDown={() => (input.punch = true)} className="mythic-skill" /></div>
+      <div className="ctl-slot" style={{ left: "63%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Kick" label="KICK" onDown={() => (input.kick = true)} className="mythic-skill disi" /></div>
+    </>}
   </>;
 }
 

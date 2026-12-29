@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { ActionId } from "./controller";
-import type { MechEngine } from "./engine";
+import type { MechEngine, UnitForm } from "./engine";
 
 const BUTTONS: { id: ActionId | "punch"; label: string }[] = [
   { id: "idle", label: "Idle" }, { id: "walk", label: "Walk" }, { id: "run", label: "Run" }, { id: "fly", label: "Fly" },
@@ -19,7 +19,9 @@ export function MechaStudio() {
   const [progress, setProgress] = useState(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [current, setCurrent] = useState({ id: "idle", label: "Idle" });
+  const [current, setCurrent] = useState({ id: "hover", label: "Hover" });
+  const [form, setForm] = useState<UnitForm>("jet");
+  const [transforming, setTransforming] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -30,6 +32,11 @@ export function MechaStudio() {
         if (!alive || !host.current || !hud.current) return;
         eng = new MechEngine(host.current, hud.current);
         engine.current = eng;
+        eng.onFormChange = (f, tr) => {
+          if (!alive) return;
+          setForm(f);
+          setTransforming(tr);
+        };
         await eng.load((p) => alive && setProgress(p));
         if (!alive) return;
         eng.ctl.onAction = (id, label) => setCurrent({ id, label });
@@ -45,18 +52,31 @@ export function MechaStudio() {
 
   const trigger = (id: ActionId | "punch") => {
     const e = engine.current;
-    if (!e?.ctl) return;
+    if (!e?.ctl || e.form !== "mecha" || e.transforming) return;
     if (id === "punch") { e.play(punchSide.current); punchSide.current = punchSide.current === "punchL" ? "punchR" : "punchL"; }
     else e.play(id);
   };
 
+  const triggerTransform = () => {
+    engine.current?.transform();
+  };
+
   useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => { const id = KEYS[ev.key.toLowerCase()]; if (id) trigger(id); };
+    const onKey = (ev: KeyboardEvent) => {
+      const k = ev.key.toLowerCase();
+      if (k === "m") { triggerTransform(); return; }
+      const id = KEYS[k];
+      if (id) trigger(id);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const activeBtn = current.id === "punchL" || current.id === "punchR" ? "punch" : current.id;
+  const actionsDisabled = transforming || form === "jet";
+  const statusLabel = transforming
+    ? form === "jet" ? "Transforming → Mecha" : "Transforming → Jet"
+    : form === "jet" ? "Jet Flight" : current.label;
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-black text-white select-none" style={{ touchAction: "none" }}>
@@ -70,8 +90,10 @@ export function MechaStudio() {
 
       <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between p-3 sm:p-4">
         <div className="rounded-md border border-red-500/30 bg-black/55 px-3 py-2 backdrop-blur">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.25em] text-red-400">Crimson Obsidian Mech</div>
-          <div className="text-base font-bold sm:text-lg">{current.label}</div>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.25em] text-red-400">
+            {form === "jet" ? "MYTHIC-GYHU 34" : "Crimson Obsidian Mech"}
+          </div>
+          <div className="text-base font-bold sm:text-lg">{statusLabel}</div>
         </div>
         <Link to="/" className="pointer-events-auto rounded-md border border-white/15 bg-black/55 px-3 py-2 text-xs font-semibold backdrop-blur hover:bg-black/70">← Game</Link>
       </div>
@@ -79,25 +101,38 @@ export function MechaStudio() {
       {ready && (
         <div className="absolute bottom-0 left-0 right-0 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-4">
           <div className="mx-auto grid max-w-4xl grid-cols-5 gap-1.5 sm:grid-cols-8 sm:gap-2">
+            <button
+              onPointerDown={(e) => { e.preventDefault(); triggerTransform(); }}
+              disabled={transforming}
+              title="Transform between Jet and Mecha (M)"
+              className={`rounded-md border px-1 py-2.5 text-[11px] font-extrabold uppercase tracking-wide backdrop-blur transition active:scale-95 sm:py-3 sm:text-xs ${
+                transforming
+                  ? "animate-pulse border-red-300 bg-red-600/90 text-white shadow-[0_0_20px_rgba(255,40,30,.9)]"
+                  : "border-red-400/90 bg-gradient-to-b from-red-600/80 to-red-950/85 text-white shadow-[0_0_16px_rgba(255,36,42,.55)] hover:from-red-500/90 hover:to-red-900/90"
+              }`}
+            >
+              {transforming ? "..." : form === "jet" ? "Mecha" : "Jet"}
+            </button>
             {BUTTONS.map((b) => (
               <button
                 key={b.id}
+                disabled={actionsDisabled}
                 onPointerDown={(e) => { e.preventDefault(); trigger(b.id); }}
-                className={`rounded-md border px-1 py-2.5 text-[11px] font-bold uppercase tracking-wide backdrop-blur transition active:scale-95 sm:py-3 sm:text-xs ${
-                  activeBtn === b.id ? "border-red-400 bg-red-600/80 text-white shadow-[0_0_14px_rgba(255,40,20,.6)]" : "border-white/15 bg-black/55 text-white/90 hover:border-red-400/60"
+                className={`rounded-md border px-1 py-2.5 text-[11px] font-bold uppercase tracking-wide backdrop-blur transition active:scale-95 sm:py-3 sm:text-xs disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-white/15 ${
+                  !actionsDisabled && activeBtn === b.id ? "border-red-400 bg-red-600/80 text-white shadow-[0_0_14px_rgba(255,40,20,.6)]" : "border-white/15 bg-black/55 text-white/90 hover:border-red-400/60"
                 }`}
               >
                 {b.label}
               </button>
             ))}
           </div>
-          <div className="mt-1.5 hidden text-center text-[10px] text-white/50 sm:block">Drag to orbit · scroll/pinch to zoom · keys 1–0, G, T, K, S, L</div>
+          <div className="mt-1.5 hidden text-center text-[10px] text-white/50 sm:block">Drag to orbit · scroll/pinch to zoom · M to transform · keys 1–0, G, T, K, S, L</div>
         </div>
       )}
 
       {!ready && !error && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black">
-          <div className="text-xs font-semibold uppercase tracking-[0.3em] text-red-400">Loading mech</div>
+          <div className="text-xs font-semibold uppercase tracking-[0.3em] text-red-400">Loading mythic unit</div>
           <div className="h-1.5 w-56 overflow-hidden rounded bg-white/10"><div className="h-full bg-red-500 transition-all" style={{ width: `${Math.round(progress * 100)}%` }} /></div>
           <div className="text-xs text-white/50">{Math.round(progress * 100)}%</div>
         </div>

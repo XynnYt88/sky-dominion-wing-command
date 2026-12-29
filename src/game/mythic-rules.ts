@@ -264,6 +264,12 @@ export function mythicHeal(hp: number, maxHp: number): number {
   return Math.min(maxHp, hp + maxHp * MYTHIC_KILL_HEAL_FRACTION);
 }
 
+
+/** Jet <-> Mecha Transform: 1.6 s morph animation with cooldown to prevent spamming. */
+export const MYTHIC_TRANSFORM_DURATION = 1.6;
+export const MYTHIC_TRANSFORM_COOLDOWN = 3.0;
+export type MythicForm = "jet" | "mecha";
+
 export interface MythicAbilityState {
   armorUntil: number;
   cloakUntil: number;
@@ -271,10 +277,12 @@ export interface MythicAbilityState {
   disiReadyAt: number;
   /** kills counted toward the next armor trigger */
   killCount: number;
+  form: MythicForm;
+  transformReadyAt: number;
 }
 
 export function makeMythicAbilities(): MythicAbilityState {
-  return { armorUntil: -99, cloakUntil: -99, cloakReadyAt: 0, disiReadyAt: 0, killCount: 0 };
+  return { armorUntil: -99, cloakUntil: -99, cloakReadyAt: 0, disiReadyAt: 0, killCount: 0, form: "jet", transformReadyAt: 0 };
 }
 
 export const armorActive = (s: MythicAbilityState, t: number) => t < s.armorUntil;
@@ -326,4 +334,11 @@ export function disiAllocation(targetCount: number): number[] {
 export function disiMissileDamage(maxHp: number, giant: boolean, missilesOnTarget: number): number {
   // Any single Disi hit is lethal to a normal target; giants share a fixed chunk across the volley.
   return giant ? (maxHp * DISI_GIANT_FRACTION) / Math.max(1, missilesOnTarget) : maxHp * 1.05;
+}
+
+export function tryTransform(s: MythicAbilityState, t: number): MythicForm | null {
+  if (t < s.transformReadyAt) return null;
+  s.form = s.form === "jet" ? "mecha" : "jet";
+  s.transformReadyAt = t + MYTHIC_TRANSFORM_COOLDOWN;
+  return s.form;
 }
