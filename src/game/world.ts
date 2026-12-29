@@ -9,7 +9,7 @@ import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, bra
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { signatureMissile, splashDamage } from "./grezy-missile-rules";
-import { DISI_MAX_TARGETS, DISI_RANGE, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi } from "./mythic-rules";
+import { DISI_MAX_TARGETS, DISI_RANGE, MYTHIC_TRANSFORM_DURATION, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi, tryTransform } from "./mythic-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
@@ -143,6 +143,14 @@ export class World {
   get mythicArmor() { return this.isMythic && armorActive(this.mythic, this.t); }
   get mythicCloak() { return this.isMythic && cloakActive(this.mythic, this.t); }
   armorHitAt = -99;
+  transformAt = -99;
+  transformDir: "toMecha" | "toJet" = "toMecha";
+  transformCamZoom = 0;
+  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" = "hover";
+  mechaActionUntil = -99;
+  private mechaPunchSide: "punchL" | "punchR" = "punchL";
+  get mythicMecha() { return this.isMythic && this.mythic.form === "mecha"; }
+  get mythicTransforming() { return this.isMythic && this.t >= this.transformAt && this.t - this.transformAt < MYTHIC_TRANSFORM_DURATION; }
   /** The (max 4) enemies the current Disi salvo is assigned to. */
   disiTargets: Ent[] = [];
   /** Recent world-space 3D Voidpiercer impact / kill explosions, exclusive to Jet-Yugyu 820. */
@@ -624,13 +632,16 @@ export class World {
     }
     p.q.normalize();
     p.dir.set(0, 0, 1).applyQuaternion(p.q);
-    // speed
-    const top = (90 + ac.speed * 130) * (1 + this.lo.upgrades.engine * 0.06);
-    let target = 45 + (top - 45) * Math.min(1, this.throttle / 0.85) + (this.ab ? top * 0.28 : 0);
-    if (this.throttle < 0.08) target = 40;
-    p.speed += (target - p.speed) * (1 - Math.exp(-(this.throttle < 0.08 ? 0.9 : 0.45) * dt));
-    p.speed -= p.dir.y * 38 * dt;
-    if (!intro || !this.takeoff) p.speed = Math.max(this.takeoff && intro ? 0 : 38, p.speed);
+    // speed (in mecha form: hover & slow flight with no stall)
+    const inMecha = this.mythicMecha;
+    const top = inMecha ? 72 : (90 + ac.speed * 130) * (1 + this.lo.upgrades.engine * 0.06);
+    let target = inMecha
+      ? Math.max(0, (this.throttle - 0.12) / 0.88) * top
+      : 45 + (top - 45) * Math.min(1, this.throttle / 0.85) + (this.ab ? top * 0.28 : 0);
+    if (!inMecha && this.throttle < 0.08) target = 40;
+    p.speed += (target - p.speed) * (1 - Math.exp(-(inMecha ? 2.2 : this.throttle < 0.08 ? 0.9 : 0.45) * dt));
+    if (!inMecha) p.speed -= p.dir.y * 38 * dt;
+    if (!intro || !this.takeoff) p.speed = Math.max(inMecha || (this.takeoff && intro) ? 0 : 38, p.speed);
     if (intro && this.takeoff) p.speed = Math.min(p.speed + 32 * dt, 160);
     if (input.brake && this.status === "play" && !maneuvering) { p.speed = brakedSpeed(p.speed, dt); this.ab = false; }
     if (this.psmTime >= 0) {
@@ -657,7 +668,7 @@ export class World {
       p.pos.y = Math.max(p.pos.y, safeFlightAltitude(this.height, p.pos.x, p.pos.z, 800));
     }
     // stall
-    if (p.speed < 55 && !intro && !maneuvering) {
+    if (p.speed < 55 && !intro && !maneuvering && !this.mythicMecha) {
       tmpQ.setFromAxisAngle(tv.set(1, 0, 0), 0.6 * dt);
       p.q.multiply(tmpQ);
     }
@@ -776,6 +787,43 @@ export class World {
       input.disi = false;
       if (this.isMythic) this.fireDisi();
     }
+    if (input.transform) {
+      input.transform = false;
+      if (this.isMythic && !this.mythicTransforming) {
+        const nextForm = tryTransform(this.mythic, this.t);
+        if (nextForm) {
+          this.transformAt = this.t;
+          this.transformDir = nextForm === "mecha" ? "toMecha" : "toJet";
+          this.mechaAction = "hover";
+          this.mechaActionUntil = -99;
+          this.ab = false;
+          sfx.flare();
+          this.msg(nextForm === "mecha" ? "TRANSFORM · MECHA MODE" : "TRANSFORM · JET MODE", "good");
+        } else {
+          this.msg(`TRANSFORM READY IN ${Math.ceil(this.mythic.transformReadyAt - this.t)}s`, "warn");
+        }
+      }
+    }
+    if (input.punch) {
+      input.punch = false;
+      if (this.mythicMecha && !this.mythicTransforming) {
+        this.mechaAction = this.mechaPunchSide;
+        this.mechaPunchSide = this.mechaPunchSide === "punchL" ? "punchR" : "punchL";
+        this.mechaActionUntil = this.t + 0.55;
+        this.mechaMeleeHit(280, 95);
+      }
+    }
+    if (input.kick) {
+      input.kick = false;
+      if (this.mythicMecha && !this.mythicTransforming) {
+        this.mechaAction = "kick";
+        this.mechaActionUntil = this.t + 0.7;
+        this.mechaMeleeHit(360, 115);
+      }
+    }
+    if (this.mythicMecha && this.t >= this.mechaActionUntil) {
+      this.mechaAction = p.speed > 18 ? "fly" : "hover";
+    }
   }
 
   /** Disi 20x Misil: 20 Crimson Blade missiles split across the 4 nearest enemies, each volley lethal. */
@@ -803,8 +851,26 @@ export class World {
     });
     this.shotsFired += 20;
     this.missileFiredAt = this.t;
+    if (this.mythicMecha) { this.mechaAction = "missile"; this.mechaActionUntil = this.t + 0.75; }
     sfx.missile();
     this.msg(`DISI 20x MISIL · ${targets.length} TARGETS`, "good");
+  }
+
+
+  /** Close-range melee strike while in MYTHIC mecha form (punch / kick). */
+  mechaMeleeHit(dmg: number, range: number) {
+    const p = this.player;
+    let hits = 0;
+    for (const e of this.enemiesAlive()) {
+      const to = e.pos.clone().sub(p.pos);
+      const d = to.length();
+      if (d <= range && (d < 12 || to.normalize().dot(p.dir) > 0.25)) {
+        this.damage(e, dmg, "missile");
+        hits++;
+      }
+    }
+    sfx.gun();
+    if (hits > 0) this.msg(`MECHA STRIKE ×${hits}`, "good");
   }
 
   get weaponDef() {

@@ -14,7 +14,9 @@ import {
   onMythicKill,
   radarStealth,
   tryCloak,
+  MYTHIC_TRANSFORM_COOLDOWN,
   tryDisi,
+  tryTransform,
 } from "../game/mythic-rules";
 
 describe("MYTHIC-GYHU 34 abilities", () => {
@@ -60,5 +62,15 @@ describe("MYTHIC-GYHU 34 abilities", () => {
     expect(tryDisi(s, 1)).toBe(true);
     expect(tryDisi(s, 1 + DISI_COOLDOWN - 0.1)).toBe(false);
     expect(tryDisi(s, 1 + DISI_COOLDOWN)).toBe(true);
+  });
+
+  it("Transform toggles jet <-> mecha with cooldown to prevent spamming", () => {
+    const s = makeMythicAbilities();
+    expect(s.form).toBe("jet");
+    expect(tryTransform(s, 2)).toBe("mecha");
+    expect(s.form).toBe("mecha");
+    expect(tryTransform(s, 2 + MYTHIC_TRANSFORM_COOLDOWN - 0.1)).toBeNull();
+    expect(tryTransform(s, 2 + MYTHIC_TRANSFORM_COOLDOWN)).toBe("jet");
+    expect(s.form).toBe("jet");
   });
 });

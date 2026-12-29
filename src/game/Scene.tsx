@@ -21,6 +21,7 @@ import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { MythicPhase } from "./fx/MythicPhase";
+import { MythicMechaForm } from "./fx/MythicMechaForm";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -529,6 +530,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
         </Suspense>
       </SafeBoundary>
       {world.ac.id === "mythic34" && <SafeBoundary name="mythic-phase"><MythicPhase world={world} /></SafeBoundary>}
+      {world.ac.id === "mythic34" && <SafeBoundary name="mythic-mecha"><MythicMechaForm world={world} /></SafeBoundary>}
       {world.ac.fx === "mythic" ? <MythicAfterburner world={world} nozzles={world.ac.nozzles} /> : world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
@@ -817,7 +819,7 @@ function CameraRig({ world }: { world: World }) {
       return;
     } else {
       // third-person chase sits close behind the jet (it fills more of the screen); "far" is a wider view
-      const dist = world.cam === "far" ? CHASE_CAM.farDistance : CHASE_CAM.distance;
+      const dist = (world.cam === "far" ? CHASE_CAM.farDistance : CHASE_CAM.distance) * (1 - world.transformCamZoom * 0.22);
       desired.copy(p.pos).addScaledVector(fwd, -dist).addScaledVector(pu, world.cam === "far" ? CHASE_CAM.farHeight : CHASE_CAM.height);
       // the camera eases toward `desired` (k = 1 − e^(−8·dt)); at flight speed that easing alone trails
       // speed/8 metres behind (≈25 m at cruise). Lead the target by that amount so the real distance
