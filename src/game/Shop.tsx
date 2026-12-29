@@ -164,7 +164,7 @@ export function Shop() {
               <img src={mythicLogoUrl} alt="MYTHIC" className="ml-stage-logo" />
               <div className="ml-stage-copy">
                 <small>Guaranteed in Spin 10×</small>
-                <p>Armor 8s / 10 kill · Phase Cloak 20s · Disi 20× Misil</p>
+                <p>Armor 8s · kill 10 & 20 · Phase Cloak 20s · Disi 20× Misil</p>
               </div>
               <Nameplate id={MYTHIC_ID} owned={s.owned.includes(MYTHIC_ID)} onEye={() => setPreview(MYTHIC_ID)} />
               <div className="ml-prices">
