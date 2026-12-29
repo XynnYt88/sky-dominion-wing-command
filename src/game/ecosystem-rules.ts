@@ -1,3 +1,4 @@
+import { C2, c2Pads, c2Spec, isC2 } from "./campaign2-rules";
 /**
  * Dynamic Ecosystem rules: pure, deterministic and render-free so they can be unit tested.
  * The ecosystem is purely visual: it never touches physics, AI, missions or the HUD.
@@ -347,7 +348,7 @@ export function ecosystemProfile(
     .map((id) => tune(biome, SPECIES[id], effective.id))
     .filter((s) => s.perChunk > 0);
   const hasRiver =
-    mission.type !== "strike" && mission.id !== 23 && RIVER_MAPS.includes(effective.id);
+    mission.type !== "strike" && mission.id !== 23 && !isC2(mission.id) && RIVER_MAPS.includes(effective.id);
   return {
     biome,
     species: species.filter((s) => s.near !== "river" || hasRiver),
@@ -443,7 +444,14 @@ export function exclusionsFor(
   const circles: Zone[] = ground.map((g) => ({ x: g.x, z: g.z, r: 55 }));
   const rects: RectZone[] = [];
   let size = WORLD;
-  if (mission.id === 23) {
+  if (isC2(mission.id)) {
+    size = C2.worldSize;
+    const spec = c2Spec(mission.id);
+    if (spec)
+      c2Pads(spec).forEach((p) =>
+        rects.push({ x0: p.x - C2.padHalfX - 30, x1: p.x + C2.padHalfX + 30, z0: p.z - C2.padHalfZ - 30, z1: p.z + C2.padHalfZ + 30 }),
+      );
+  } else if (mission.id === 23) {
     size = BASTION.worldSize;
     circles.push({ x: 0, z: BASTION.targetZ, r: 650 });
     BASTION_SITES.forEach((s) => circles.push({ x: s.x, z: s.z, r: 70 }));

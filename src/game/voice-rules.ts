@@ -5,6 +5,6 @@ export function chooseEnglishVoice<T extends { lang: string; name: string; local
   const best = sorted[0];
   if (!best) return undefined;
   const preferred = sorted.filter((v) => score(v) >= score(best) - 1);
-  const index: Record<string, number> = { HQ: 0, VIPER: 1, BLAZE: 2, GHOST: 3, "GEN. HAYES": 4, "CRIMSON FANG": 5 };
+  const index: Record<string, number> = { HQ: 0, VIPER: 1, BLAZE: 2, GHOST: 3, "GEN. HAYES": 4, "CRIMSON FANG": 5, HAWK: 6, FALCON: 7, LANCE: 8, LEVIATHAN: 5 };
   return preferred[(index[speaker] ?? 0) % preferred.length];
 }
