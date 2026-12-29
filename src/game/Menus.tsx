@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
+import mythicLogoUrl from "@/assets/fx/mythic-logo.webp";
 import { sfx } from "./audio";
 import { MenuBackdrop } from "./MenuBackdrop";
 import { SafeBoundary } from "./SafeBoundary";
@@ -234,6 +235,12 @@ export function Hangar() {
           <>
             <div className="kicker">Kill explosion · {ac.name}</div>
             <div className="fx-view sm"><ExplosionPreview aircraftId={sel} /></div>
+            {sel === "mythic34" && (
+              <div className="mythic-hangar-badge">
+                <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />
+                <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Hangar tint is locked to preserve Mythic armor.</small>
+              </div>
+            )}
             {(sel === "grezy345" || sel === "yugyu820") && (
               <>
                 <div className="kicker">Signature missile · {sel === "grezy345" ? "Voidreaver" : "Voidpiercer"}</div>

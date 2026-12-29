@@ -32,12 +32,22 @@ export const YUGYU_MISSILE = {
   splashRatio: 0.5,
 } as const;
 
-export type SignatureMissile = typeof GREZY_MISSILE | typeof YUGYU_MISSILE;
+export const MYTHIC_MISSILE = {
+  model: "crimsonblade" as const,
+  speed: 680,
+  damage: 260,
+  blastRadius: 145,
+  blastScale: 2.35,
+  splashRatio: 0.5,
+} as const;
+
+export type SignatureMissile = typeof GREZY_MISSILE | typeof YUGYU_MISSILE | typeof MYTHIC_MISSILE;
 
 /** Aircraft that carry their own signature missile instead of the selected weapon's model and stats. */
 export function signatureMissile(aircraftId: string): SignatureMissile | null {
   if (aircraftId === "grezy345") return GREZY_MISSILE;
   if (aircraftId === "yugyu820") return YUGYU_MISSILE;
+  if (aircraftId === "mythic34") return MYTHIC_MISSILE;
   return null;
 }
 

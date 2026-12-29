@@ -1,3 +1,4 @@
+import mythicLogoUrl from "@/assets/fx/mythic-logo.webp";
 import { useEffect, useRef, useState } from "react";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
@@ -65,7 +66,10 @@ function Radar({ world }: { world: World }) {
     }, 120);
     return () => clearInterval(id);
   }, [world]);
-  return <canvas ref={ref} width={140} height={140} className="hud-radar" />;
+  return <canvas ref={ref} width={140} height={140} className="hud-radar" />
+      {world.ac.id === "mythic34" && world.t - world.mythicFlashAt >= 0 && world.t - world.mythicFlashAt < 1.05 && (
+        <img key={Math.round(world.mythicFlashAt * 100)} src={mythicLogoUrl} alt="MYTHIC" className="mythic-kill-flash" />
+      )};
 }
 
 function Joystick({ scale = 1 }: { scale?: number }) {

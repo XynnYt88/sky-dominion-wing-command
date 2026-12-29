@@ -57,7 +57,7 @@ export interface Missile {
   owner: "player" | "enemy" | "friend";
   life: number;
   dmg: number;
-  model: "misil" | "misil1" | "voidreaver" | "voidpiercer";
+  model: "misil" | "misil1" | "voidreaver" | "voidpiercer" | "crimsonblade";
   blastRadius?: number;
   splashRatio?: number;
   blastScale?: number;
@@ -124,6 +124,8 @@ export class World {
   /** Recent world-space 3D kill blasts, exclusive to Jet Grezy-345. */
   killFxSerial = 0;
   killBursts: { serial: number; at: number; pos: THREE.Vector3 }[] = [];
+  mythicBursts: { serial: number; at: number; pos: THREE.Vector3; scale: number }[] = [];
+  mythicFlashAt = -99;
   /** Recent world-space 3D Voidpiercer impact / kill explosions, exclusive to Jet-Yugyu 820. */
   yugyuBlasts: { serial: number; at: number; pos: THREE.Vector3; scale: number }[] = [];
   addYugyuBlast(pos: THREE.Vector3, scale: number) {
@@ -622,7 +624,8 @@ export class World {
     if (this.g > 3.2 || p.speed > 230) {
       for (const s of [-1, 1]) {
         const wx = p.pos.x + r.x * 6 * s - p.dir.x * 3, wy = p.pos.y + r.y * 6 * s - p.dir.y * 3, wz = p.pos.z + r.z * 6 * s - p.dir.z * 3;
-        fx.smoke.emit(wx, wy, wz, 0, 0, 0, 1.6, 1.2, 4, 1, 1, 1, 0.55, 0);
+        const isMythicTrail = this.ac.id === "mythic34";
+        fx.smoke.emit(wx, wy, wz, 0, 0, 0, 1.6, 1.2, 4, 1, isMythicTrail ? 0.1 : 1, isMythicTrail ? 0.12 : 1, isMythicTrail ? 0.72 : 0.55, 0);
       }
       if (this.g > 4.5) for (let i = 0; i < 3; i++) fx.smoke.emit(p.pos.x + u.x + (Math.random() - 0.5) * 8 * r.x, p.pos.y + u.y * 1.5, p.pos.z + (Math.random() - 0.5) * 8 * r.z, p.dir.x * -20, 0, p.dir.z * -20, 0.35, 3, 7, 1, 1, 1, 0.3, 2);
     }
@@ -1055,6 +1058,11 @@ export class World {
           }
           explosion(m.pos.x, m.pos.y, m.pos.z, m.blastScale ?? 0.6);
           if (m.model === "voidpiercer") this.addYugyuBlast(m.pos, 1);
+          if (m.model === "crimsonblade") {
+            const serial = ++this.killFxSerial;
+            this.mythicBursts.push({ serial, at: this.t, pos: m.pos.clone(), scale: 1 });
+            if (this.mythicBursts.length > 4) this.mythicBursts.shift();
+          }
           sfx.explosion(m.pos.distanceTo(this.player.pos));
           if (m.owner === "player") this.shotsHit++;
           m.alive = false;
@@ -1137,6 +1145,12 @@ export class World {
             this.killBursts.push({ serial, at: this.t, pos: e.pos.clone() });
             if (this.killBursts.length > 4) this.killBursts.shift();
             for (let i = 0; i < 24; i++) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 90, (Math.random() - 0.3) * 90, (Math.random() - 0.5) * 90, 0.55 + Math.random() * 0.5, 5, 24, 0.72, 0.2, 1, 0.95, 1.5);
+          }
+          if (this.ac.id === "mythic34") {
+            const serial = ++this.killFxSerial;
+            this.mythicBursts.push({ serial, at: this.t, pos: e.pos.clone(), scale: e.kind === "air" ? 1.15 : 1.55 });
+            if (this.mythicBursts.length > 4) this.mythicBursts.shift();
+            this.mythicFlashAt = this.t;
           }
           if (this.ac.id === "yugyu820") {
             this.addYugyuBlast(e.pos, e.kind === "air" ? 1.6 : 2.2);

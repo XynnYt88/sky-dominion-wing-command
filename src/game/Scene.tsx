@@ -16,6 +16,8 @@ import { BASTION, bastionHeight } from "./bastion-rules";
 import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
+import { MythicAfterburner } from "./fx/MythicAfterburner";
+import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -518,7 +520,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
           <GlbModel id={world.lo.aircraft} tint={paint} world={world} fallback={<ProxyJet color="#9aa" />} />
         </Suspense>
       </SafeBoundary>
-      {world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
+      {world.ac.fx === "mythic" ? <MythicAfterburner world={world} nozzles={world.ac.nozzles} /> : world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
 }
@@ -628,6 +630,8 @@ function Missiles({ world }: { world: World }) {
         if (g.children[0]) g.children[0].visible = ms.model === "voidreaver";
       } else if (world.ac.id === "yugyu820") {
         if (g.children[0]) g.children[0].visible = ms.model === "voidpiercer";
+      } else if (world.ac.id === "mythic34") {
+        if (g.children[0]) g.children[0].visible = ms.model === "crimsonblade";
       } else {
         if (g.children[0]) g.children[0].visible = ms.model === "misil";
         if (g.children[1]) g.children[1].visible = ms.model === "misil1";
@@ -638,7 +642,7 @@ function Missiles({ world }: { world: World }) {
     <Suspense fallback={null}>
       {Array.from({ length: SLOTS }).map((_, i) => (
         <group key={i} ref={(el) => { refs.current[i] = el; }} visible={false}>
-          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} fallback={<VoidreaverStandIn length={3.8} />} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : <>
+          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} fallback={<VoidreaverStandIn length={3.8} />} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : world.ac.id === "mythic34" ? <GlbModel id="crimsonblade" length={5.2} /> : <>
             <group><GlbModel id="misil" length={4.5} /></group>
             <group><GlbModel id="misil1" length={3.8} /></group>
           </>}
@@ -908,6 +912,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="gpu-particles"><GpuParticles quality={effectiveQuality} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>
       <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
+      <SafeBoundary name="mythic-fx"><MythicKillBlasts world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
       {usePost && graphics && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={msaaSamples} config={graphics} /></SafeBoundary>}

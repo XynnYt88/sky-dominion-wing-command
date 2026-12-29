@@ -7,6 +7,7 @@ import { SafeBoundary } from "./SafeBoundary";
 import { Afterburner, puffTexture, terrainSplatMaterial } from "./Scene";
 import { makeHeight, rng } from "./terrain";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
+import { MythicAfterburner } from "./fx/MythicAfterburner";
 import type { World } from "./world";
 import { FrameLimiter } from "./FrameLimiter";
 
@@ -256,7 +257,9 @@ function Flyby({ aircraftId }: { aircraftId: string }) {
           <GlbModel id={ac.id} length={16} />
         </Suspense>
         <SafeBoundary name="menu-flame">
-          {ac.fx === "violet" ? (
+          {ac.fx === "mythic" ? (
+            <MythicAfterburner world={w} nozzles={ac.nozzles} />
+          ) : ac.fx === "violet" ? (
             <VioletAfterburner world={w} nozzles={ac.nozzles} sheet={ac.flame ?? "grezy"} />
           ) : (
             <Afterburner world={w} nozzles={ac.nozzles} />

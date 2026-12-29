@@ -16,7 +16,7 @@ import { MOTION, animateOut, useButtonFx, useEnter } from "./ui-motion";
 import { createPortal } from "react-dom";
 import { ControlLayoutEditor } from "./ControlLayoutEditor";
 
-type Tab = "graphics" | "audio" | "controls";
+type Tab = "graphics" | "afterburner" | "audio" | "controls";
 type Preset = "low" | "medium" | "high" | "ultra";
 
 const PRESETS: { id: Preset; label: string }[] = [
@@ -61,7 +61,7 @@ const CLOUDS: { id: CloudQuality; label: string }[] = [
   { id: "high", label: "HIGH" },
 ];
 
-const clone = (s: Settings): Settings => ({ ...s, graphics: { ...s.graphics } });
+const clone = (s: Settings): Settings => ({ ...s, graphics: { ...s.graphics }, afterburner: { ...s.afterburner, sockets: s.afterburner.sockets.map((x) => ({ offset: [...x.offset] as [number, number, number], rotation: [...x.rotation] as [number, number, number], scale: x.scale })) as Settings["afterburner"]["sockets"] } });
 const nearestScale = (v: number) =>
   SCALES.reduce((a, b) => (Math.abs(b.id - v) < Math.abs(a.id - v) ? b : a)).id;
 
@@ -189,6 +189,10 @@ export function SettingsPanel({
   const g = draft.graphics;
   const preset: Preset | "custom" = g.preset === "very_low" ? "low" : g.preset;
 
+  const setAB = <K extends keyof Settings["afterburner"]>(k: K, v: Settings["afterburner"][K]) => {
+    setStatus("");
+    setDraft((d) => ({ ...d, afterburner: { ...d.afterburner, [k]: v } }));
+  };
   const setG = <K extends keyof GraphicsConfig>(k: K, v: GraphicsConfig[K]) => {
     setStatus("");
     setDraft((d) => ({ ...d, graphics: { ...d.graphics, [k]: v, preset: "custom" } }));
@@ -252,7 +256,7 @@ export function SettingsPanel({
       <header className="set-head">
         <h2>SETTINGS</h2>
         <nav className="set-tabs">
-          {(["graphics", "audio", "controls"] as Tab[]).map((t) => (
+          {(["graphics", "afterburner", "audio", "controls"] as Tab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -329,6 +333,40 @@ export function SettingsPanel({
                 Advanced graphics ▸
               </button>
             )}
+          </>
+        )}
+        {tab === "afterburner" && (
+          <>
+            <Row label="Afterburner" hint="MYTHIC-GYHU 34 quad exhaust flames">
+              <Toggle value={draft.afterburner.enabled} onChange={(v) => setAB("enabled", v)} />
+            </Row>
+            <Row label="Flame Length">
+              <Slider value={draft.afterburner.flameLength} min={0.4} max={2} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setAB("flameLength", v)} />
+            </Row>
+            <Row label="Flame Intensity">
+              <Slider value={draft.afterburner.flameIntensity} min={0.3} max={2} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setAB("flameIntensity", v)} />
+            </Row>
+            <Row label="Flame Speed">
+              <Slider value={draft.afterburner.flameSpeed} min={0.3} max={2.5} step={0.05} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => setAB("flameSpeed", v)} />
+            </Row>
+            <Row label="Particle Amount" hint="Energy sparks around exhausts">
+              <Slider value={draft.afterburner.particleAmount} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setAB("particleAmount", v)} />
+            </Row>
+            <Row label="Glow Intensity">
+              <Slider value={draft.afterburner.glowIntensity} min={0} max={2} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setAB("glowIntensity", v)} />
+            </Row>
+            <Row label="Sequential Mode" hint="Cycle 1 → 2 → 3 → 4 → 1 smoothly">
+              <Toggle value={draft.afterburner.sequentialMode} onChange={(v) => setAB("sequentialMode", v)} />
+            </Row>
+            <Row label="Sequence Speed">
+              <Slider value={draft.afterburner.sequenceSpeed} min={0.3} max={3} step={0.05} format={(v) => `${v.toFixed(2)}×`} onChange={(v) => setAB("sequenceSpeed", v)} />
+            </Row>
+            <Row label="Delay Between Exhaust">
+              <Slider value={draft.afterburner.delayBetweenExhaust} min={0} max={0.6} step={0.02} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => setAB("delayBetweenExhaust", v)} />
+            </Row>
+            <Row label="Synchronize Mode" hint="Fire all 4 exhausts simultaneously">
+              <Toggle value={draft.afterburner.synchronizeMode} onChange={(v) => setAB("synchronizeMode", v)} />
+            </Row>
           </>
         )}
         {tab === "audio" && (

@@ -4,6 +4,7 @@ import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type Upgr
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { buildRecommendedConfig, clonePreset, legacyQualityFromConfig, sanitizeGraphicsConfig } from "./graphics/presets";
 import type { GraphicsConfig, GraphicsPresetId } from "./graphics/types";
+import { makeDefaultAfterburnerSettings, sanitizeAfterburnerSettings, type AfterburnerSettings } from "./mythic-rules";
 
 export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "graphics" | "achievements" | "shop" | "game" | "debrief";
 
@@ -27,6 +28,7 @@ export interface Save {
 export interface Settings {
   quality: Quality;
   graphics: GraphicsConfig;
+  afterburner: AfterburnerSettings;
   sensitivity: number;
   invert: boolean;
   /** master volume 0..1 */
@@ -66,6 +68,7 @@ export function makeDefaultSettings(): Settings {
   return {
     quality: legacyQualityFromConfig(graphics),
     graphics,
+    afterburner: makeDefaultAfterburnerSettings(),
     sensitivity: 1,
     invert: false,
     volume: 0.8,
@@ -106,6 +109,7 @@ function loadSettings(): Settings {
       ...def,
       ...parsed,
       graphics: mergedGraphics,
+      afterburner: sanitizeAfterburnerSettings(parsed.afterburner),
       quality: legacyQualityFromConfig(mergedGraphics),
     };
     return merged;
@@ -174,6 +178,7 @@ export function applySettings(next: Settings) {
     s.settings = {
       ...next,
       graphics,
+      afterburner: sanitizeAfterburnerSettings(next.afterburner),
       quality: legacyQualityFromConfig(graphics),
       sensitivity: Math.max(0.4, Math.min(2, next.sensitivity)),
       volume: clamp01(next.volume),

@@ -27,12 +27,26 @@ function GlbModelInner({ id, length = 16, tint, onReady, world }: GlbProps) {
     const fix = MODEL_FIX[id] ?? [0, 0, 0];
     const { result: wrap, inner } = normalizedModel(gltf.scene, fix, length);
     wrap.name = `model-${id}`;
-    const tc = tint && tint !== "#ffffff" ? new THREE.Color(tint) : null;
+    const isMythic = id === "mythic34";
+    const tc = !isMythic && tint && tint !== "#ffffff" ? new THREE.Color(tint) : null;
     inner.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.castShadow = true;
-        if (tc) {
+        if (isMythic) {
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          const styled = mats.map((mt) => {
+            const c = (mt as THREE.MeshStandardMaterial).clone();
+            if (c.metalness !== undefined) c.metalness = Math.max(c.metalness, 0.72);
+            if (c.roughness !== undefined) c.roughness = Math.min(c.roughness, 0.36);
+            if (c.emissive) {
+              c.emissive.set("#7a080d");
+              c.emissiveIntensity = 0.55;
+            }
+            return c;
+          });
+          m.material = Array.isArray(m.material) ? styled : (styled[0] ?? m.material);
+        } else if (tc) {
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           const tinted = mats.map((mt) => {
             const c = (mt as THREE.MeshStandardMaterial).clone();

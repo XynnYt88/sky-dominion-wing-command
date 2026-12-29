@@ -21,6 +21,9 @@ import grezy345Url from "@/assets/models/grezy345.glb?url";
 // Neon Talon (Jet-Yugyu 820) and Voidpiercer missile, optimized: 20k / 6k tris, WebP textures, quantized.
 import yugyu820Url from "@/assets/models/yugyu820.glb?url";
 import voidpiercerUrl from "@/assets/models/voidpiercer.glb?url";
+// MYTHIC-GYHU 34 & Crimson Blade missile, optimized: WebP textures, meshopt, exact bbox preserved.
+import mythic34Url from "@/assets/models/mythic34.glb?url";
+import crimsonbladeUrl from "@/assets/models/crimsonblade.glb?url";
 
 export const MODEL_URLS: Record<string, string> = {
   pine: pine.url, oak: oakTreeUrl, shrubs: desertShrubsUrl, daisies: daisiesUrl,
@@ -35,6 +38,8 @@ export const MODEL_URLS: Record<string, string> = {
   grezy345: grezy345Url,
   yugyu820: yugyu820Url,
   voidpiercer: voidpiercerUrl,
+  mythic34: mythic34Url,
+  crimsonblade: crimsonbladeUrl,
   j20: chengdu.url,
   misil: misil.url,
   misil1: misil1.url,
@@ -57,6 +62,10 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   yugyu820: [0, Math.PI / 2, 0],
   // Voidpiercer missile: measured nose at -X, cruciform fins at +X.
   voidpiercer: [0, Math.PI / 2, 0],
+  // MYTHIC-GYHU 34: measured nose at -X, tail at +X, top at +Y. Ry(+90 deg) maps -X -> +Z.
+  mythic34: [0, Math.PI / 2, 0],
+  // Crimson Blade missile: measured nose at -X, fins at +X.
+  crimsonblade: [0, Math.PI / 2, 0],
   misil: [0, 0, 0],
   misil1: [0, 0, 0],
   // The uploaded missile's nose is local +Y; rotate it onto flight +Z.
@@ -64,7 +73,7 @@ export const MODEL_FIX: Record<string, [number, number, number]> = {
   megalodon: [0, 0, 0],
 };
 
-export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57" | "gd55" | "grezy345" | "yugyu820";
+export type AircraftId = "jet" | "su47" | "su27" | "j20" | "f22" | "su57" | "gd55" | "grezy345" | "yugyu820" | "mythic34";
 
 export interface Aircraft {
   id: AircraftId;
@@ -78,7 +87,7 @@ export interface Aircraft {
   missiles: number;
   gunAmmo: number;
   nozzles: [number, number, number][]; // in normalized model space (length 16, +Z nose)
-  fx?: "violet"; // signature engine flame and kill effect
+  fx?: "violet" | "mythic"; // signature engine flame and kill effect
   gacha?: boolean; // only obtainable from the COIN GENERAL shop
   flame?: "grezy" | "yugyu"; // which violet flame sprite sheet the nozzles use (default grezy)
   desc: string;
@@ -93,6 +102,7 @@ export const AIRCRAFT: [Aircraft, ...Aircraft[]] = [
   { id: "su57", name: "Su-57 Felon", role: "5th Gen Superiority", cost: 95000, rank: 4, speed: 0.99, turn: 0.9, armor: 0.9, missiles: 90, gunAmmo: 1100, nozzles: [[1.0, 0.1, -7.5], [-1.0, 0.1, -7.5]], desc: "Supermaneuverable flagship. Reserved for aces." },
   { id: "grezy345", name: "Jet Grezy-345", role: "Void Striker", gacha: true, cost: 0, rank: 0, speed: 0.97, turn: 0.9, armor: 0.84, missiles: 64, gunAmmo: 1000, nozzles: [[0.79, -0.67, -7.45], [-0.79, -0.67, -7.45]], fx: "violet", desc: "Twin violet afterburners and Voidreaver missiles: 520 m/s, 165 damage, 80 m blast." },
   { id: "yugyu820", name: "Jet-Yugyu 820", role: "Neon Talon Apex", gacha: true, cost: 0, rank: 0, speed: 1, turn: 0.95, armor: 1, missiles: 96, gunAmmo: 1400, nozzles: [[0.73, -0.72, -6.76], [-0.73, -0.72, -6.76]], fx: "violet", flame: "yugyu", desc: "Neon Talon heavy striker. Twin plasma nozzles and Voidpiercer missiles: 640 m/s, 240 damage, 130 m 3D blast." },
+  { id: "mythic34", name: "MYTHIC-GYHU 34", role: "Crimson Starblade", gacha: true, cost: 0, rank: 0, speed: 1, turn: 0.98, armor: 1, missiles: 108, gunAmmo: 1600, nozzles: [[-2.208, 1.182, -1.327], [2.236, 1.18, -1.322], [2.243, -1.133, -1.32], [-2.199, -1.132, -1.32]], fx: "mythic", desc: "Quad-exhaust crimson starblade with sequential afterburners, red aura, and Crimson Blade missiles: 680 m/s, 260 damage, 145 m slash blast." },
 ];
 
 export type WeaponId = "aam" | "qaam" | "lraam" | "4aam";

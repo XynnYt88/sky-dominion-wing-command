@@ -17,6 +17,8 @@ import { ExplosionPreview, MissilePreview } from "./fx/FxPreview";
 import { HangarScene, TopBar } from "./Menus";
 import { update, useGame } from "./store";
 import { sfx } from "./audio";
+import mythicLogoUrl from "@/assets/fx/mythic-logo.webp";
+import { MYTHIC_ID, MYTHIC_SPIN_10_COST, canAffordMythicSpin, spinMythic10, type MythicSpinItem } from "./mythic-rules";
 
 function ResultCard({ r, i }: { r: SpinResult; i: number }) {
   const style = { animationDelay: `${i * 90}ms` } as React.CSSProperties;
@@ -46,10 +48,22 @@ export function Shop() {
   const s = g.save;
   const [tab, setTab] = useState<"spin" | "fx">("spin");
   const [results, setResults] = useState<SpinResult[] | null>(null);
+  const [mythicResults, setMythicResults] = useState<MythicSpinItem[] | null>(null);
   const [featured, setFeatured] = useState<(typeof GACHA_JETS)[number]>("yugyu820");
   const [fxJet, setFxJet] = useState<string>(s.selected);
   const [fxMissile, setFxMissile] = useState<"voidreaver" | "voidpiercer">("voidpiercer");
   const pity = s.pity ?? 0;
+
+  const doMythicSpin = () => {
+    const r = spinMythic10(s.cg ?? 0, s.owned);
+    if (!r) return;
+    sfx.click();
+    update((st) => {
+      st.save.cg = Math.max(0, r.cg);
+      for (const id of r.owned) if (!st.save.owned.includes(id as never)) st.save.owned.push(id as never);
+    });
+    setMythicResults(r.results);
+  };
 
   const doSpin = (count: SpinCount) => {
     const r = spin({ cg: s.cg ?? 0, pity, owned: s.owned }, count);
@@ -140,6 +154,13 @@ export function Shop() {
                 Earn CG by flying missions: +20 CG per win and +2 CG per kill.
               </small>
             )}
+            <div className="mythic-banner">
+              <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />
+              <div><b>MYTHIC-GYHU 34</b><small>{s.owned.includes(MYTHIC_ID) ? "OWNED · Duplicate converts to CG" : "Guaranteed 1× in Spin 10×"}</small></div>
+              <button className="mil-btn primary spin-btn mythic-spin-btn" disabled={!canAffordMythicSpin(s.cg ?? 0)} onClick={doMythicSpin}>
+                Spin 10× <span>◈ {MYTHIC_SPIN_10_COST} CG</span>
+              </button>
+            </div>
             <div className="kicker">Rates</div>
             <div className="rates">
               <span>
@@ -202,6 +223,26 @@ export function Shop() {
         </div>
       )}
 
+      {mythicResults &&
+        createPortal(
+          <div className="overlay spin-overlay" onClick={() => setMythicResults(null)}>
+            <div className="spin-reveal mythic-reveal" onClick={(e) => e.stopPropagation()}>
+              <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-lg" />
+              <h2 className="mil-title">MYTHIC-GYHU 34</h2>
+              <div className="spin-cards n10">
+                {mythicResults.map((r, i) => (
+                  <div key={i} className={`spin-card ${r.kind === "mythic" ? "jet mythic-card" : "cg"}`} style={{ animationDelay: `${i * 80}ms` }}>
+                    <span className="spin-icon">{r.kind === "mythic" ? "✦" : "◈"}</span>
+                    <b>{r.kind === "mythic" ? "MYTHIC-GYHU 34" : `+${r.cg} CG`}</b>
+                    <small>{r.kind === "mythic" ? (r.duplicate ? `Owned · +${r.refund} CG` : "MYTHIC UNLOCKED") : "COIN GENERAL"}</small>
+                  </div>
+                ))}
+              </div>
+              <button className="mil-btn primary" onClick={() => setMythicResults(null)}>Continue</button>
+            </div>
+          </div>,
+          document.body,
+        )}
       {results &&
         createPortal(
           <div className="overlay spin-overlay" onClick={() => setResults(null)}>
