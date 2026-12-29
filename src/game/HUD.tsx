@@ -165,6 +165,12 @@ function Slot({ id, layout, children }: { id: ControlId; layout: ControlLayout; 
   return <div className={`ctl-slot ctl-${id}`} style={{ left: `${it.x}%`, top: `${it.y}%`, transform: tf }}>{children}</div>;
 }
 
+/** A mecha button that takes over the spot of a jet control hidden in mecha form (ignores its hidden flag). */
+function At({ id, layout, children }: { id: ControlId; layout: ControlLayout; children: React.ReactNode }) {
+  const it = layout.items[id];
+  return <div className={`ctl-slot ctl-mecha-${id}`} style={{ left: `${it.x}%`, top: `${it.y}%`, transform: `translate(-50%, -50%) scale(${it.scale})` }}>{children}</div>;
+}
+
 const btnSize = (id: ControlId, fontScale = 1): React.CSSProperties => {
   const d = CONTROL_SIZE[id];
   return { width: d, height: d, fontSize: Math.max(9, Math.round(d * 0.2 * fontScale)) };
@@ -182,13 +188,15 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
   const lockCd = cooldownLeft(world.lockdownReadyAt, t);
   return <>
     <Slot id="transform" layout={layout}><Btn style={btnSize("transform", 0.72)} title="Transform Jet <-> Mecha (M)" label={transforming ? "..." : trCd > 0 ? `${Math.ceil(trCd)}s` : inMecha ? "JET" : "MECHA"} disabled={transforming || trCd > 0} onDown={() => (input.transform = true)} className={`mythic-skill ${inMecha || transforming ? "engaged" : ""}`} /></Slot>
-    <Slot id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.8)} title="Phase Cloak · invisible 20s (G)" label={cloakOn ? `${Math.ceil(m.cloakUntil - t)}s` : cloakCd > 0 ? `${Math.ceil(cloakCd)}s` : "CLOAK"} disabled={!cloakOn && cloakCd > 0} onDown={() => (input.cloak = true)} className={`mythic-skill ${cloakOn ? "engaged" : ""}`} /></Slot>
-    <Slot id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Disi 20x Misil · destroys 4 enemies (H)" label={disiCd > 0 ? `${Math.ceil(disiCd)}s` : "DISI 20x"} disabled={disiCd > 0} onDown={() => (input.disi = true)} className="mythic-skill disi" /></Slot>
+    {!inMecha && <Slot id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.8)} title="Phase Cloak · invisible 20s (G)" label={cloakOn ? `${Math.ceil(m.cloakUntil - t)}s` : cloakCd > 0 ? `${Math.ceil(cloakCd)}s` : "CLOAK"} disabled={!cloakOn && cloakCd > 0} onDown={() => (input.cloak = true)} className={`mythic-skill ${cloakOn ? "engaged" : ""}`} /></Slot>}
+    {!inMecha && <Slot id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Disi 20x Misil · destroys 4 enemies (H)" label={disiCd > 0 ? `${Math.ceil(disiCd)}s` : "DISI 20x"} disabled={disiCd > 0} onDown={() => (input.disi = true)} className="mythic-skill disi" /></Slot>}
     {inMecha && !transforming && <>
-      <div className="ctl-slot" style={{ left: "72%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Punch" label="PUNCH" onDown={() => (input.punch = true)} className="mythic-skill" /></div>
-      <div className="ctl-slot" style={{ left: "63%", top: "54%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Mecha Kick" label="KICK" onDown={() => (input.kick = true)} className="mythic-skill disi" /></div>
-      <div className="ctl-slot" style={{ left: "63%", top: "42%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 10 }} title="Auto-grab the nearest enemy jet and throw it at another enemy (Y)" label={world.mechaGrab ? "..." : grabCd > 0 ? `${Math.ceil(grabCd)}s` : "GRAB"} disabled={!!world.mechaGrab || grabCd > 0} onDown={() => (input.grab = true)} className={`mythic-skill ${world.mechaGrab ? "engaged" : ""}`} /></div>
-      <div className="ctl-slot" style={{ left: "72%", top: "42%", transform: "translate(-50%, -50%)" }}><Btn style={{ width: 54, height: 54, fontSize: 9 }} title="Missile Lockdown: every launcher fires at all enemies (U)" label={world.lockdownActive ? "..." : lockCd > 0 ? `${Math.ceil(lockCd)}s` : "LOCK DOWN"} disabled={world.lockdownActive || lockCd > 0} onDown={() => (input.lockdown = true)} className={`mythic-skill disi ${world.lockdownActive ? "engaged" : ""}`} /></div>
+      <At id="psm" layout={layout}><Btn style={btnSize("psm", 0.8)} title="Mecha Punch (Z)" label="PUNCH" onDown={() => (input.punch = true)} className="mythic-skill" /></At>
+      <At id="cobra" layout={layout}><Btn style={btnSize("cobra", 0.8)} title="Mecha Kick (O)" label="KICK" onDown={() => (input.kick = true)} className="mythic-skill disi" /></At>
+      <At id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Auto-grab the nearest enemy jet and throw it at another enemy (Y)" label={world.mechaGrab ? "..." : grabCd > 0 ? `${Math.ceil(grabCd)}s` : "GRAB"} disabled={!!world.mechaGrab || grabCd > 0} onDown={() => (input.grab = true)} className={`mythic-skill ${world.mechaGrab ? "engaged" : ""}`} /></At>
+      <At id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.62)} title="Missile Lockdown: every launcher fires at all enemies (U)" label={world.lockdownActive ? "..." : lockCd > 0 ? `${Math.ceil(lockCd)}s` : "LOCK DOWN"} disabled={world.lockdownActive || lockCd > 0} onDown={() => (input.lockdown = true)} className={`mythic-skill disi ${world.lockdownActive ? "engaged" : ""}`} /></At>
+      <At id="flare" layout={layout}><Btn style={btnSize("flare", 0.85)} title={world.mechaGrounded ? "Jump and fly (1)" : "Land and lock on foot (1)"} label={world.mechaGrounded ? (world.mechaJumpAt >= 0 ? "..." : "FLY") : world.mechaLanding ? "CANCEL" : "LAND"} disabled={!!world.mechaGrab} onDown={() => (input.mechaLand = true)} className={`mythic-skill ${world.mechaLanding ? "engaged" : ""}`} /></At>
+      {world.mechaGrounded && <At id="brake" layout={layout}><Btn style={btnSize("brake", 0.85)} title="Walk / Run (2)" label={world.mechaRun ? "RUN" : "WALK"} onDown={() => (input.mechaRun = true)} className={`mythic-skill ${world.mechaRun ? "engaged" : ""}`} /></At>}
     </>}
   </>;
 }
@@ -198,13 +206,12 @@ function MythicStatus({ world }: { world: World }) {
   const armor = Math.max(0, m.armorUntil - t), cloak = Math.max(0, m.cloakUntil - t);
   const next = killsToNextArmor(m.killCount);
   return <div className="mythic-status">
-    {armor <= 0 && next && <div className="mythic-chip pending"><b>ARMOR</b><span>{next.left} kill</span><i style={{ width: `${((next.span - next.left) / next.span) * 100}%` }} /></div>}
-    {armor > 0 && <div className="mythic-chip armor"><b>ARMOR</b><span>{armor.toFixed(1)}s</span><i style={{ width: `${(armor / 8) * 100}%` }} /></div>}
+    {armor <= 0 && next && <div className="mythic-chip pending"><b>KILL ARMOR</b><span>{next.left} kill</span><i style={{ width: `${((next.span - next.left) / next.span) * 100}%` }} /></div>}
+    {armor > 0 && <div className="mythic-chip armor"><b>KILL ARMOR</b><span>{armor.toFixed(1)}s</span><i style={{ width: `${(armor / 8) * 100}%` }} /></div>}
     {cloak > 0 && <div className="mythic-chip cloak"><b>CLOAK</b><span>{cloak.toFixed(1)}s</span><i style={{ width: `${(cloak / 20) * 100}%` }} /></div>}
     {world.playerStealth && <div className="mythic-chip stealth"><b>RADAR STEALTH</b></div>}
-    <div className="mythic-chip armor"><b>HP</b><span>{Math.ceil(world.player.hp)} / {Math.round(world.player.maxHp)}</span><i style={{ width: `${(world.player.hp / world.player.maxHp) * 100}%` }} /></div>
-    {world.mechaShield > 0 ? <div className="mythic-chip cloak"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${(world.mechaShield / MECHA_SHIELD) * 100}%` }} /></div>
-      : <div className="mythic-chip pending"><b>SHIELD</b><span>{killsToNextShield(m.killCount)} kill</span><i style={{ width: `${((MECHA_SHIELD_KILLS - killsToNextShield(m.killCount)) / MECHA_SHIELD_KILLS) * 100}%` }} /></div>}
+    {world.mythicMecha && (world.mechaShield > 0 ? <div className="mythic-chip cloak"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${(world.mechaShield / MECHA_SHIELD) * 100}%` }} /></div>
+      : <div className="mythic-chip pending"><b>SHIELD</b><span>{killsToNextShield(m.killCount)} kill</span><i style={{ width: `${((MECHA_SHIELD_KILLS - killsToNextShield(m.killCount)) / MECHA_SHIELD_KILLS) * 100}%` }} /></div>)}
     {world.mythicMecha && <div className="mythic-chip stealth"><b>{world.mechaGrounded ? "ON FOOT" : "MECHA FLIGHT"}</b></div>}
   </div>;
 }
@@ -212,18 +219,24 @@ function MythicStatus({ world }: { world: World }) {
 function TouchControls({ world }: { world: World }) {
   const layout = getControlLayout();
   const p = world.player;
+  // in mecha form the jet-only controls disappear and the mecha buttons take their places
+  const mecha = world.mythicMecha;
   return (
     <div className="controls custom" style={{ opacity: layout.opacity }}>
       <Slot id="joystick" layout={layout}><Joystick scale={layout.items.joystick.scale} /></Slot>
-      <Slot id="throttle" layout={layout}><Throttle /></Slot>
+      {!(mecha && world.mechaGrounded) && <Slot id="throttle" layout={layout}><Throttle /></Slot>}
+      {!mecha && <>
       <Slot id="psm" layout={layout}><Btn style={btnSize("psm", 0.9)} label={world.psmCooldown > 0 ? `${Math.ceil(world.psmCooldown)}s` : "PSM"} title={`PSM ${world.nextPsmMode === "kulbit" ? "Kulbit" : "Flat spin"}`} disabled={world.psmTime >= 0 || world.cobraTime >= 0 || world.psmCooldown > 0 || p.speed < PSM.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < PSM.clearance} onDown={() => { input.psm = true; }} className="maneuver" /></Slot>
       <Slot id="cobra" layout={layout}><Btn style={btnSize("cobra", 0.8)} label={world.cobraCooldown > 0 ? `${Math.ceil(world.cobraCooldown)}s` : "COBRA"} title="Cobra maneuver" disabled={world.cobraCooldown > 0 || p.speed < MANEUVER.minimumSpeed || p.pos.y - Math.max(0, world.height(p.pos.x, p.pos.z)) < MANEUVER.clearance} onDown={() => { input.cobra = true; }} className="maneuver" /></Slot>
       <Slot id="brake" layout={layout}><Btn style={btnSize("brake", 0.8)} label="BRAKE" title="Air brake" onDown={() => setTouchBrake(true)} onUp={() => setTouchBrake(false)} className={`maneuver ${input.brake ? "engaged" : ""}`} /></Slot>
       <Slot id="weapon" layout={layout}><Btn style={btnSize("weapon")} label="WPN" onDown={() => (input.weapon = true)} /></Slot>
+      </>}
       <Slot id="target" layout={layout}><Btn style={btnSize("target")} label="TGT" onDown={() => (input.target = true)} /></Slot>
       <Slot id="camera" layout={layout}><Btn style={btnSize("camera")} label="CAM" onDown={() => { world.cam = world.cam === "chase" ? "far" : world.cam === "far" ? "cockpit" : "chase"; }} /></Slot>
+      {!mecha && <>
       <Slot id="wing" layout={layout}><Btn style={btnSize("wing")} label="WING" onDown={() => (input.wing = true)} /></Slot>
       <Slot id="flare" layout={layout}><Btn style={btnSize("flare")} label="FLR" onDown={() => (input.flare = true)} /></Slot>
+      </>}
       <Slot id="missile" layout={layout}><Btn style={btnSize("missile")} label="MSL" onDown={() => (input.missile = true)} className="msl" /></Slot>
       {world.isMythic && <MythicButtons world={world} layout={layout} />}
       <Slot id="gun" layout={layout}><Btn style={btnSize("gun")} label="GUN" onDown={() => setTouchGun(true)} onUp={() => setTouchGun(false)} className="gun" /></Slot>
@@ -311,7 +324,8 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
             <div className="hud-small">G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}</div>
           </div>
           <div className="hud-right">
-            <div className="hud-hp"><span>HULL</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div></div>
+            <div className="hud-hp"><span>{world.mythicMecha ? "MECHA HP" : "HULL"}</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div>{world.isMythic && <span>{Math.ceil(p.hp)}/{Math.round(p.maxHp)}</span>}</div>
+            {world.isMythic && <div className="hud-hp armor-hp"><span>ARMOR</span><div className="bar"><div style={{ width: `${(world.activeArmor / world.formArmorMax) * 100}%`, background: "#7ec8ff" }} /></div><span>{Math.ceil(world.activeArmor)}</span></div>}
             {world.bombers.map(b => <div className="hud-hp bomber-hp" key={b.id}><span>{b.name}</span><div className="bar"><div className={b.hp < b.maxHp * 0.3 ? "crit" : ""} style={{ width: `${b.hp / b.maxHp * 100}%` }} /></div><span>{Math.round(b.hp / b.maxHp * 100)}%</span></div>)}
             <div className="hud-small">GUN {world.gunAmmo}</div>
             <div className="hud-small"><b className={world.weapon === 1 ? "hl" : ""}>{wd.name}</b> ×{ammo}</div>

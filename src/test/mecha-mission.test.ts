@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { input } from "../game/input";
 import { World } from "../game/world";
-import { MECHA_HP, MECHA_SHIELD, MECHA_STAND } from "../game/mecha-combat-rules";
+import { JET_ARMOR, JET_HP, MECHA_AB_SPEED, MECHA_ARMOR, MECHA_HP, MECHA_SHIELD, MECHA_STAND } from "../game/mecha-combat-rules";
 
 const loadout = { aircraft: "mythic34" as const, special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
 
@@ -56,17 +56,85 @@ describe("MYTHIC mecha in missions", () => {
     input.pitch = 0;
     for (let i = 0; i < 40; i++) w.step(0.02);
     expect(w.mechaAction).toBe("idle");
+    // on foot the mecha is locked: pulling the stick back walks backward instead of taking off
     input.pitch = 1;
-    w.step(0.02);
-    expect(w.mechaGrounded).toBe(false);
+    for (let i = 0; i < 10; i++) w.step(0.02);
+    expect(w.mechaGrounded).toBe(true);
     input.pitch = 0;
+    // FLY button: crouch first, then jump off the ground
+    input.mechaLand = true;
+    w.step(0.02);
+    expect(w.mechaAction).toBe("jump");
+    expect(w.mechaGrounded).toBe(true);
+    const y0 = w.player.pos.y;
+    for (let i = 0; i < 40; i++) w.step(0.02);
+    expect(w.mechaGrounded).toBe(false);
+    expect(w.player.pos.y).toBeGreaterThan(y0 + 15);
+  });
+  it("LAND button brings the mecha down and locks it on foot; RUN toggles running", () => {
+    const w = mechaWorld();
+    w.player.pos.y = Math.max(w.height(w.player.pos.x, w.player.pos.z), 0) + MECHA_STAND + 120;
+    input.mechaLand = true;
+    for (let i = 0; i < 400 && !w.mechaGrounded; i++) w.step(0.02);
+    expect(w.mechaGrounded).toBe(true);
+    expect(w.mechaLanding).toBe(false);
+    input.mechaRun = true;
+    input.pitch = -1;
+    for (let i = 0; i < 60; i++) w.step(0.02);
+    expect(w.mechaAction).toBe("run");
+    input.pitch = 0;
+  });
+  it("turns in flight by yaw without rolling, and leans forward on afterburner", () => {
+    const w = mechaWorld();
+    w.player.pos.y = 900;
+    input.roll = 1;
+    const h0 = Math.atan2(w.player.dir.x, w.player.dir.z);
+    for (let i = 0; i < 100; i++) w.step(0.02);
+    const up = w.player.pos.clone().set(0, 1, 0).applyQuaternion(w.player.q);
+    const side = w.player.pos.clone().set(1, 0, 0).applyQuaternion(w.player.q);
+    expect(Math.abs(side.y)).toBeLessThan(0.02); // no roll on the body attitude
+    expect(up.y).toBeGreaterThan(0.6);
+    expect(Math.abs(Math.atan2(w.player.dir.x, w.player.dir.z) - h0)).toBeGreaterThan(1);
+    expect(w.mechaBank).toBeGreaterThan(0.2);
+    input.roll = 0;
+    input.throttle = 1;
+    for (let i = 0; i < 200; i++) w.step(0.02);
+    expect(w.ab).toBe(true);
+    expect(w.mechaLean).toBeGreaterThan(0.8);
+    expect(w.player.speed).toBeGreaterThan(MECHA_AB_SPEED * 0.8);
+    input.throttle = 0.6;
+  });
+  it("keeps separate jet (1200) and mecha (12000) health and armor", () => {
+    const w = new World(3, loadout);
+    w.status = "play";
+    w.t = w.introLen + 1;
+    expect(w.player.maxHp).toBe(JET_HP);
+    expect(w.activeArmor).toBe(JET_ARMOR);
+    w.damage(w.player, JET_ARMOR + 200, "enemy");
+    expect(w.activeArmor).toBe(0);
+    expect(w.player.hp).toBe(JET_HP - 200);
+    input.transform = true;
+    w.step(0.02);
+    expect(w.mythicMecha).toBe(true);
+    expect(w.player.maxHp).toBe(MECHA_HP);
+    expect(w.player.hp).toBe(MECHA_HP);
+    expect(w.activeArmor).toBe(MECHA_ARMOR);
+    w.damage(w.player, 1000, "enemy");
+    expect(w.activeArmor).toBe(MECHA_ARMOR - 1000);
+    expect(w.player.hp).toBe(MECHA_HP);
+    for (let i = 0; i < 170; i++) w.step(0.02);
+    input.transform = true;
+    w.step(0.02);
+    expect(w.mythicMecha).toBe(false);
+    expect(w.player.maxHp).toBe(JET_HP);
+    expect(w.player.hp).toBe(JET_HP - 200);
   });
   it("grabs the nearest enemy jet, throws it, then waits 20 s", () => {
     const w = mechaWorld();
     const jet = w.spawnFighter(["su27"], 1, w.player.pos.clone().add(w.player.dir.clone().multiplyScalar(300)));
     expect(jet).toBeTruthy();
     input.grab = true;
-    let phases = new Set<string>();
+    const phases = new Set<string>();
     for (let i = 0; i < 400; i++) { w.step(0.02); if (w.mechaGrab) phases.add(w.mechaGrab.phase); if (!w.mechaGrab && phases.size) break; }
     expect([...phases]).toEqual(expect.arrayContaining(["reach", "hold", "throw", "fly"]));
     expect(w.mechaGrab).toBeNull();

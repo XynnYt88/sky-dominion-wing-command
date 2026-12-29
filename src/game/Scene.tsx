@@ -849,6 +849,17 @@ function CameraRig({ world }: { world: World }) {
       target = p.pos.clone().addScaledVector(viewDir, 20).add(new THREE.Vector3(0, 4 - Math.sin(world.lookPitch) * 14, 0));
       wantUp.set(0, 1, 0); fov = 60; k = 1 - Math.exp(-6 * dt);
       desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
+    } else if (world.mythicMecha && !world.mechaGrounded && world.cam !== "cockpit" && world.cam !== "cinematic" && !input.looking && Math.abs(world.lookYaw) < 0.01 && Math.abs(world.lookPitch) < 0.01) {
+      // mecha flight: level chase behind the heading, the horizon never rolls with turns
+      const flat = new THREE.Vector3(p.dir.x, 0, p.dir.z);
+      if (flat.lengthSq() < 1e-4) flat.set(0, 0, 1);
+      flat.normalize();
+      const dist = (world.cam === "far" ? 48 : 30) + world.mechaLean * 6;
+      desired.copy(p.pos).addScaledVector(flat, -dist).add(new THREE.Vector3(0, 9 - world.mechaPitch * 6, 0)).addScaledVector(p.dir, p.speed / 8);
+      target = p.pos.clone().addScaledVector(p.dir, 24).add(new THREE.Vector3(0, 3, 0));
+      wantUp.set(0, 1, 0); fov = 60 + world.mechaLean * 8;
+      if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.25, (Math.random() - 0.5) * 0.25, 0));
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 3);
     } else if ((world.psmTime >= 0 || world.cobraTime >= 0) && world.cam !== "cockpit") {
       desired.copy(p.pos).addScaledVector(world.cobraVelocity, -38).add(new THREE.Vector3(0, 10, 0));
       target = p.pos.clone().addScaledVector(world.cobraVelocity, 50); wantUp.set(0, 1, 0); fov = 72;

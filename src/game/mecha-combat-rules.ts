@@ -3,8 +3,12 @@
  * simulation (world.ts), the HUD and the regression tests.
  */
 
-/** Hull points of the MYTHIC-GYHU 34 (jet and mecha share one hull). */
+/** MYTHIC-GYHU 34 keeps two separate health pools: the jet hull and the mecha body. */
 export const MECHA_HP = 12000;
+export const JET_HP = 1200;
+/** Armor plating per form, absorbed after the shield and before health. */
+export const MECHA_ARMOR = 4000;
+export const JET_ARMOR = 400;
 /** Shield points granted on every 10th kill; the shield absorbs damage before the hull. */
 export const MECHA_SHIELD = 3000;
 export const MECHA_SHIELD_KILLS = 10;
@@ -12,8 +16,21 @@ export const MECHA_SHIELD_KILLS = 10;
 export const MECHA_STAND = 9;
 export const MECHA_WALK_SPEED = 16;
 export const MECHA_RUN_SPEED = 34;
-/** Joystick pulled back past this lifts the mecha off the ground. */
+/** Joystick pulled back past this lifts the mecha off the ground (free mode only; LAND locks it on foot). */
 export const MECHA_TAKEOFF_PULL = 0.55;
+
+/** Mecha flight: yaw turn (no barrel roll), pitch limited, small visual bank, afterburner boost. */
+export const MECHA_FLY_SPEED = 72;
+export const MECHA_AB_SPEED = 150;
+export const MECHA_TURN_RATE = 1.5;
+export const MECHA_MAX_PITCH = 0.95;
+export const MECHA_MAX_BANK = 0.42;
+/** Jump into flight: crouch, then push off with thrusters. */
+export const MECHA_JUMP_CROUCH = 0.2;
+export const MECHA_JUMP_VELOCITY = 58;
+export const MECHA_JUMP_TIME = 0.8;
+/** LAND button: descent speed and dive pitch while the mecha brings itself down. */
+export const MECHA_LAND_PITCH = -0.85;
 
 /** Auto-grab: catch the nearest enemy jet with one hand, then throw it at another enemy. */
 export const GRAB_COOLDOWN = 20;
@@ -59,13 +76,22 @@ export function absorbDamage(
   hp: number,
   shield: number,
   amount: number,
-  opts: { mecha: boolean; crash: boolean },
-): { hp: number; shield: number; absorbed: number } {
-  if (opts.mecha && opts.crash) return { hp, shield, absorbed: 0 };
-  const absorbed = Math.min(Math.max(0, shield), Math.max(0, amount));
-  let next = hp - (amount - absorbed);
+  opts: { mecha: boolean; crash: boolean; armor?: number },
+): { hp: number; shield: number; armor: number; absorbed: number; armorAbsorbed: number } {
+  const armor = Math.max(0, opts.armor ?? 0);
+  if (opts.mecha && opts.crash) return { hp, shield, armor, absorbed: 0, armorAbsorbed: 0 };
+  const dmg = Math.max(0, amount);
+  // crashes go straight through to the hull; the shield is mecha-only
+  const absorbed = opts.crash ? 0 : Math.min(Math.max(0, shield), dmg);
+  const armorAbsorbed = opts.crash ? 0 : Math.min(armor, dmg - absorbed);
+  let next = hp - (dmg - absorbed - armorAbsorbed);
   if (opts.mecha) next = Math.max(1, next);
-  return { hp: next, shield: shield - absorbed, absorbed };
+  return { hp: next, shield: shield - absorbed, armor: armor - armorAbsorbed, absorbed, armorAbsorbed };
+}
+
+/** Health pools for one form. */
+export function formPool(form: "jet" | "mecha") {
+  return form === "mecha" ? { hp: MECHA_HP, armor: MECHA_ARMOR } : { hp: JET_HP, armor: JET_ARMOR };
 }
 
 export function cooldownLeft(readyAt: number, t: number): number {

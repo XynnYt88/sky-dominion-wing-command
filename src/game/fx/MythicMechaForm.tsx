@@ -6,6 +6,7 @@ import { Robot } from "../../mecha/robot";
 import { TransformFx } from "../../mecha/transformFx";
 import { detectDeviceCapabilities } from "../graphics/deviceDetect";
 import {
+  AIR_TUCK,
   CROUCH,
   FRONT_KICK,
   HERO_LAND,
@@ -18,9 +19,36 @@ import {
   THROW_WIND,
   fly,
   hover,
+  blend,
   idle,
   type Pose,
 } from "../../mecha/poses";
+import { MECHA_JUMP_TIME } from "../mecha-combat-rules";
+
+/**
+ * Flight pose torn by the wind: with `w` (0..1, afterburner lean) the arms and legs sweep back and
+ * every limb flutters at its own phase, so high-speed flight never looks rigid.
+ */
+function windFly(t: number, w: number, bankDeg: number): Pose {
+  const base = fly(t, bankDeg);
+  if (w < 0.01) return base;
+  const s = Math.sin, f = t * 9;
+  const n = (ph: number, amp: number, mul = 1) => s(f * mul + ph) * amp * w;
+  return {
+    b: {
+      ...base.b,
+      spine: [-4 - 8 * w, n(0.3, 2), bankDeg * 0.2], spine1: [-6 - 6 * w, 0, n(1.1, 1.5)], neck: [-26 - 16 * w, 0, 0],
+      head: [-34 - 12 * w + n(0, 2, 0.7), -bankDeg * 0.5 + n(2, 3, 0.5), 0],
+      lArm: [52 + 34 * w + n(0, 6), n(0.6, 3, 0.8), -14 - 8 * w + n(1.2, 4, 1.3)], rArm: [52 + 34 * w + n(1.7, 6), n(2.2, 3, 0.8), 14 + 8 * w + n(0.5, 4, 1.1)],
+      lFore: [-8 - 10 * w + n(0.4, 5, 1.6), 0, 0], rFore: [-8 - 10 * w + n(2.4, 5, 1.6), 0, 0],
+      lHand: [20 + n(0.9, 8, 2), 0, n(0.2, 5, 1.7)], rHand: [20 + n(2.9, 8, 2), 0, n(1.4, 5, 1.7)],
+      lUpLeg: [10 + 18 * w + n(0, 5, 0.9), 0, -4], rUpLeg: [14 + 14 * w + n(2, 5, 0.9), 0, 4],
+      lLeg: [10 + 12 * w + n(0.5, 6, 1.4), 0, 0], rLeg: [18 + 10 * w + n(1.5, 6, 1.4), 0, 0],
+      lFoot: [45 + 15 * w + n(0.8, 8, 2.1), 0, 0], rFoot: [45 + 15 * w + n(2.8, 8, 2.1), 0, 0],
+    },
+    fistL: 1, fistR: 1,
+  };
+}
 
 const rootQ = new THREE.Quaternion();
 const tmpA = new THREE.Vector3();
@@ -117,6 +145,14 @@ export function MythicMechaForm({ world }: { world: World }) {
       afterburner.visible = false;
     }
 
+    // visual lean (afterburner, into the wind) and bank into turns: the host only, never the flight attitude
+    if (world.mythicMecha && !world.mechaGrounded) {
+      group.rotation.set(world.mechaLean * 0.6, 0, world.mechaBank, "YXZ");
+    } else {
+      const a = 1 - Math.exp(-8 * Math.min(dt, 0.05));
+      group.rotation.set(group.rotation.x * (1 - a), 0, group.rotation.z * (1 - a), "YXZ");
+    }
+
     // Drive mecha poses, IK and thrusters while visible
     if (loadedRef.current && robot && robot.root.visible) {
       const d = Math.min(dt, 0.05);
@@ -124,14 +160,23 @@ export function MythicMechaForm({ world }: { world: World }) {
       const t = world.t;
       const grounded = world.mechaGrounded;
       const spd = world.player.speed;
-      let pose: Pose = grounded ? idle(t) : spd > 18 ? fly(t, 0) : hover(t);
+      const bankDeg = THREE.MathUtils.radToDeg(world.mechaBank);
+      let pose: Pose = grounded ? idle(t) : spd > 18 ? windFly(t, world.mechaLean, bankDeg) : blend(hover(t), fly(t, bankDeg), Math.min(1, Math.abs(world.mechaBank) * 1.5));
       let openLaunchers = 0;
-      let thrustPower = grounded ? 0.08 : spd > 18 ? 0.95 : 0.5;
+      let thrustPower = grounded ? 0.08 : world.ab ? 1 : spd > 18 ? 0.95 : 0.5;
       let k = 8;
       let glow = 1;
       let walkW = 0, runW = 0;
 
-      if (act === "walk" || act === "run") {
+      if (act === "jump") {
+        // crouch, push off, tuck, then open up into flight
+        if (grounded) { pose = CROUCH; thrustPower = 0.3; k = 16; }
+        else {
+          const el = (t - world.mechaLiftAt) / MECHA_JUMP_TIME;
+          pose = el < 0.45 ? AIR_TUCK : blend(AIR_TUCK, hover(t), Math.min(1, (el - 0.45) / 0.55));
+          thrustPower = 1; k = 12;
+        }
+      } else if (act === "walk" || act === "run") {
         pose = STAND;
         if (act === "run") runW = 0.9; else walkW = 0.9;
       } else if (act === "land") {
