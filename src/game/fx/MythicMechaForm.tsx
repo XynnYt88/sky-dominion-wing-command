@@ -371,7 +371,18 @@ export function MythicMechaForm({ world }: { world: World }) {
       const gs = world.grauySkill;
       let skillAim = false;
       let swordOn = 0;
-      if (gs) {
+      const duelO = world.duelOutro;
+      if (duelO && duelO.kind === "lose" && duelO.stabbed) {
+        // Mission 40 lose: impaled from behind — chest thrown forward, arms hanging, then the laser rocks it
+        const shake = duelO.beam ? Math.sin(t * 60) * 6 : 0;
+        pose = add(STAND, { spine: [28 + shake, 0, 0], spine1: [14, 0, 0], spine2: [8, 0, 0], head: [-26, shake, 0], lArm: [-20, 0, 25], rArm: [-20, 0, -25], lFore: [-30, 0, 0], rFore: [-30, 0, 0], lUpLeg: [-8, 0, 0], rUpLeg: [6, 0, 0] });
+        pose = { ...pose, footIK: false };
+        thrustPower = 0.05; k = 22; glow = Math.floor(t * 18) % 2 ? 2.5 : 0.2;
+      } else if (duelO && duelO.kind === "win") {
+        // Mission 40 win: guard stance watching the wreck fall, then the teleport
+        pose = { ...blend(hover(t), GUARD, 0.7), footIK: false };
+        thrustPower = 0.45; k = 8; glow = 1.6 + Math.max(0, world.t - duelO.t0 - 3.6) * 2;
+      } else if (gs) {
         const r = grauyPose(gs, world.t, t);
         pose = r.pose; thrustPower = r.thrust; glow = r.glow; k = r.k; openLaunchers = r.launchers; skillAim = r.aim; swordOn = r.sword;
       } else if (world.phantom) {

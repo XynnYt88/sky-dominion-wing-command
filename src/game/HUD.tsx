@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
 import { MANEUVER } from "./flight-rules";
@@ -273,6 +274,52 @@ function GrauySkillButtons({ world }: { world: World }) {
   </div>;
 }
 
+/** Mission 40 boss bar: name, health (GRAUY-36 has 12 000) and its Void shield, sliding in with GSAP. */
+function BossBar({ world }: { world: World }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const e = world.redMecha!;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ctx = gsap.context(() => {
+      const tl = gsap.timeline();
+      tl.fromTo(el, { autoAlpha: 0, y: -24, scaleX: 0.6 }, { autoAlpha: 1, y: 0, scaleX: 1, duration: 0.5, ease: "back.out(1.8)" })
+        .fromTo(el.querySelectorAll(".boss-fill"), { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: "power3.out", stagger: 0.12 }, 0.2);
+    }, el);
+    return () => ctx.revert();
+  }, [e]);
+  const hp = Math.max(0, e.hp), sh = Math.max(0, e.shield ?? 0);
+  const hit = world.t - (e.mecha?.hitAt ?? -99) < 0.15 || world.t - (e.shieldHitAt ?? -99) < 0.15;
+  const isVoid = e.model === "void-mecha";
+  return <div ref={ref} className={`boss-bar ${isVoid ? "void" : "crimson"} ${hit ? "hit" : ""}`} data-testid="boss-bar">
+    <div className="boss-name"><b>{e.name}</b><span>{world.duelVsVoid ? "VOID SERAPH · MYTHIC" : "MYTHIC BOSS"}</span></div>
+    {e.maxShield ? <div className="boss-row shield"><small>SHIELD</small><div className="boss-track"><div className="boss-fill" style={{ width: `${(sh / e.maxShield) * 100}%` }} /></div><em>{Math.ceil(sh)}</em></div> : null}
+    <div className="boss-row hp"><small>HP</small><div className="boss-track"><div className="boss-fill" style={{ width: `${(hp / e.maxHp) * 100}%` }} /></div><em>{Math.ceil(hp)} / {e.maxHp}</em></div>
+  </div>;
+}
+
+/** Red square-outline screen pulse (GSAP) when MYTHIC-GYHU 34 teleports. */
+function TeleportFlash({ world }: { world: World }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = useRef(0);
+  const ev = world.teleports.at(-1);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !ev || ev.serial === last.current) return;
+    last.current = ev.serial;
+    if (world.t - ev.at > 0.5 || ev.pos.distanceTo(world.player.pos) > 60) return;
+    el.dataset["color"] = ev.color;
+    const boxes = el.querySelectorAll(".tp-box");
+    const tl = gsap.timeline();
+    tl.set(el, { autoAlpha: 1 })
+      .fromTo(boxes, { scale: ev.kind === "out" ? 1.4 : 0.3, rotate: ev.kind === "out" ? 0 : -45, opacity: 0 }, { scale: ev.kind === "out" ? 0.2 : 1.15, rotate: ev.kind === "out" ? 45 : 0, opacity: 1, duration: 0.35, ease: "power3.inOut", stagger: 0.05 })
+      .to(boxes, { opacity: 0, duration: 0.25, ease: "power2.in" }, 0.32)
+      .set(el, { autoAlpha: 0 });
+    return () => { tl.kill(); };
+  });
+  return <div ref={ref} className="teleport-flash" aria-hidden="true"><i className="tp-box" /><i className="tp-box" /><i className="tp-box" /></div>;
+}
+
 function MythicStatus({ world }: { world: World }) {
   const t = world.t, m = world.mythic;
   const armor = Math.max(0, m.armorUntil - t), cloak = Math.max(0, m.cloakUntil - t);
@@ -283,7 +330,6 @@ function MythicStatus({ world }: { world: World }) {
     {cloak > 0 && <div className="mythic-chip cloak"><b>CLOAK</b><span>{cloak.toFixed(1)}s</span><i style={{ width: `${(cloak / 20) * 100}%` }} /></div>}
     {world.playerStealth && <div className="mythic-chip stealth"><b>RADAR STEALTH</b></div>}
     {world.isGrauy && <div className="mythic-chip cloak grauy-shield"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${Math.min(1, world.mechaShield / GRAUY_SHIELD_MAX) * 100}%` }} /></div>}
-    {world.redMecha && world.redMecha.alive && <div className="mythic-chip armor"><b>{world.redMecha.name}</b><span>{Math.ceil((world.redMecha.hp / world.redMecha.maxHp) * 100)}%</span><i style={{ width: `${(world.redMecha.hp / world.redMecha.maxHp) * 100}%` }} /></div>}
     {world.mythicMecha && !world.isGrauy && (world.mechaShield > 0 ? <div className="mythic-chip cloak"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${(world.mechaShield / MECHA_SHIELD) * 100}%` }} /></div>
       : <div className="mythic-chip pending"><b>SHIELD</b><span>{killsToNextShield(m.killCount)} kill</span><i style={{ width: `${((MECHA_SHIELD_KILLS - killsToNextShield(m.killCount)) / MECHA_SHIELD_KILLS) * 100}%` }} /></div>)}
     {world.mythicMecha && <div className="mythic-chip stealth"><b>{world.mechaGrounded ? "ON FOOT" : "MECHA FLIGHT"}</b></div>}
@@ -380,10 +426,13 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
         <Button variant="ghost" className="cinematic-action" disabled={recording} onClick={onContinue}>CONTINUE →</Button>
         {recordingError && <span role="alert">{recordingError}</span>}
       </div>}
-      {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}</div>}
+      {ending && <div className={`end-banner ${world.status}`}>{world.status === "win" ? "MISSION ACCOMPLISHED" : "MISSION FAILED"}{world.duelOutroDone && <small className="end-ending">{world.duelOutroDone.kind === "win" ? world.duelOutroDone.ending?.title : "ENDING · BACKSTAB"}</small>}</div>}
+      {world.redMecha && !ending && world.status !== "intro" && (world.redMecha.alive || world.duelOutro) && <BossBar world={world} />}
+      <TeleportFlash world={world} />
       {cut && <div className="intro-title"><div className="intro-kicker">{cut.kind === "boss" ? "WARNING · GIANT CONTACT" : `${cut.ent.name} · TALON FLIGHT`}</div><div className="intro-name">{cut.kind === "boss" ? "LEVIATHAN" : cut.crashed ? `${cut.ent.name} DOWN` : cut.hitAt >= 0 ? "HIT · GOING DOWN" : "MISSILE ON HIS SIX"}</div></div>}
       {duo && <div className="intro-title"><div className="intro-kicker">TALON 1 · VIPER</div><div className="intro-name">DUO INTERCEPT</div></div>}
-      {outro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
+      {outro && world.duelOutro && <div className="intro-title duel-ending"><div className="intro-kicker">{world.duelOutro.kind === "win" ? "GRAUY-36 DEFEATED" : "MYTHIC-GYHU 34 DOWN"}</div><div className="intro-name">{world.duelOutro.kind === "win" ? world.duelOutro.ending?.title ?? "VICTORY" : "ENDING · BACKSTAB"}</div></div>}
+      {outro && !world.duelOutro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
 
       {!cinematic && !ending && (
         <>

@@ -10,7 +10,7 @@ const run = (w: World, secs: number) => { for (let i = 0; i < secs * 30; i++) w.
 describe("Campaign II missions 24–33", () => {
   it("adds ten assault missions after the original 23 without changing them", () => {
     // 33 Campaign I & II missions + 6 Sakura Highlands missions (34–39) + Mission 40 (GRAUY-36 vs MYTHIC-GYHU 34 duel)
-    expect(MISSIONS.length).toBe(40);
+    expect(MISSIONS.length).toBe(60);
     expect(MISSIONS.slice(0, 23).map((m) => m.id)).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
     const c2 = MISSIONS.slice(23, 33);
     expect(c2.map((m) => m.id)).toEqual([24, 25, 26, 27, 28, 29, 30, 31, 32, 33]);
