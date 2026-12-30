@@ -13,7 +13,7 @@ import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { signatureMissile, splashDamage } from "./grezy-missile-rules";
 import { DISI_MAX_TARGETS, DISI_RANGE, MYTHIC_TRANSFORM_DURATION, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi, tryTransform } from "./mythic-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
-import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, MECHA_HOP_CROUCH, MECHA_HOP_GRAVITY, MECHA_HOP_VELOCITY, MECHA_FOOT_TURN_RUN, MECHA_FOOT_TURN_WALK, mechaMoveYaw, absorbDamage, formPool, mechaFloor, shieldEarned } from "./mecha-combat-rules";
+import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, MECHA_HOP_CROUCH, MECHA_HOP_GRAVITY, MECHA_HOP_VELOCITY, MECHA_FOOT_TURN_RUN, MECHA_FOOT_TURN_WALK, mechaMoveYaw, absorbDamage, formPool, mechaFloor, shieldEarned, MELEE_DASH_SPEED, MELEE_DASH_TOP, MELEE_SEEK_RANGE, MELEE_STOP, STRIKE_DAMAGE, STRIKE_FINISHER, STRIKE_MOVES, STRIKE_TIMING, meleeDashTime, nextComboMove, type StrikeKind, PHANTOM_COOLDOWN, PHANTOM_RANGE, PHANTOM_SLAM_RADIUS, PHANTOM_THROW_SPEED, PHANTOM_T } from "./mecha-combat-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
 import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, routeProgress, squadTriggers, type C2Spec } from "./campaign2-rules";
@@ -151,7 +151,7 @@ export class World {
   transformAt = -99;
   transformDir: "toMecha" | "toJet" = "toMecha";
   transformCamZoom = 0;
-  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" | "hop" = "hover";
+  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" | "hop" | "phantom" = "hover";
   /** Mecha shield points (granted every 10 kills, absorbs damage before the hull). */
   mechaShield = 0;
   mechaShieldAt = -99;
@@ -200,6 +200,21 @@ export class World {
   private lockdownTargets: Ent[] = [];
   get lockdownActive() { return this.isMythic && this.t - this.lockdownAt < LOCKDOWN_DURATION; }
   mechaActionUntil = -99;
+  /** Melee strike in progress: dash toward the target, then the keyframed move (see STRIKE_TIMING). */
+  mechaStrike: { kind: StrikeKind; move: number; t0: number; dash: number; target: Ent | null; hit: boolean } | null = null;
+  private mechaComboMove: Record<StrikeKind, number> = { punch: -1, kick: -1 };
+  private mechaStrikeEnd = -99;
+  /** Last melee / slam impact (camera shake) and its strength. */
+  mechaImpactAt = -99;
+  mechaImpactPower = 0;
+  /** PHANTOM STRIKE cinematic: vanish, crush jet A behind it, throw it at B, slam C into the ground. */
+  phantom: {
+    t0: number; a: Ent | null; b: Ent | null; c: Ent | null;
+    aCaught: boolean; thrown: boolean; vel: THREE.Vector3; thrownAt: number; aDone: boolean;
+    cCaught: boolean; carryC: boolean; diveAt: number; diveV: number; impactAt: number;
+    ground: THREE.Vector3; anchor: THREE.Vector3; burst1: boolean; burst2: boolean; crunch: number;
+  } | null = null;
+  phantomReadyAt = 0;
   private mechaPunchSide: "punchL" | "punchR" = "punchL";
   get mythicMecha() { return this.isMythic && this.mythic.form === "mecha"; }
   get mythicTransforming() { return this.isMythic && this.t >= this.transformAt && this.t - this.transformAt < MYTHIC_TRANSFORM_DURATION; }
@@ -642,6 +657,16 @@ export class World {
     if (this.status === "win" || this.status === "fail") { pitchIn = 0.05; rollIn = 0.15; thr = 0.6; }
     this.throttle += (thr - this.throttle) * (1 - Math.exp(-3 * dt));
     if (!this.mythicMecha) this.mechaGrounded = false;
+    if (this.phantom && (!this.mythicMecha || intro)) this.endPhantom();
+    if (this.mythicMecha && !intro && this.phantom) {
+      this.stepPhantom(dt);
+      this.stepPlayerWeapons(dt);
+      return;
+    }
+    if (this.mythicMecha && !intro && this.mechaStrike && !this.mechaGrab && this.stepMechaStrike(dt)) {
+      this.stepPlayerWeapons(dt);
+      return;
+    }
     if (this.mythicMecha && !intro && this.mechaGrab && this.mechaGrab.phase !== "fly") {
       // the grab sequence steers the mecha itself
       this.stepMechaGrab(dt);
@@ -1078,7 +1103,7 @@ export class World {
   startMechaGrab() {
     const p = this.player;
     if (!this.mythicMecha || this.mythicTransforming) { this.msg("GRAB · MECHA FORM ONLY", "warn"); return; }
-    if (this.mechaGrab) return;
+    if (this.mechaGrab || this.phantom) return;
     if (this.t < this.grabReadyAt) { this.msg(`GRAB READY IN ${Math.ceil(this.grabReadyAt - this.t)}s`, "warn"); return; }
     const jet = this.nearestEnemy(p.pos, (e) => (e.kind === "air" || e.kind === "bomber" || e.kind === "boss") && !e.giant && !e.captured && e.pos.distanceTo(p.pos) < GRAB_RANGE);
     if (!jet) { this.msg("GRAB · NO ENEMY JET IN RANGE", "warn"); return; }
@@ -1193,7 +1218,7 @@ export class World {
   startLockdown() {
     const p = this.player;
     if (!this.mythicMecha || this.mythicTransforming) { this.msg("LOCKDOWN · MECHA FORM ONLY", "warn"); return; }
-    if (this.lockdownActive) return;
+    if (this.lockdownActive || this.phantom) return;
     if (this.t < this.lockdownReadyAt) { this.msg(`LOCKDOWN READY IN ${Math.ceil(this.lockdownReadyAt - this.t)}s`, "warn"); return; }
     const targets = this.enemiesAlive()
       .filter((e) => !e.captured && e.pos.distanceTo(p.pos) < LOCKDOWN_RANGE && !(e.kind === "shark" && e.pos.y < -4))
@@ -1243,6 +1268,7 @@ export class World {
     if (this.status !== "play") return;
     if (input.grab) { input.grab = false; this.startMechaGrab(); }
     if (input.lockdown) { input.lockdown = false; this.startLockdown(); }
+    if (input.phantom) { input.phantom = false; this.startPhantom(); }
     if (this.lockdownActive) {
       if (!this.lockdownGrounded()) p.speed *= Math.exp(-4 * dt);
       if (!this.lockdownFired && this.t - this.lockdownAt >= LOCKDOWN_FIRE_AT) this.fireLockdown();
@@ -1331,7 +1357,8 @@ export class World {
     }
     if (input.transform) {
       input.transform = false;
-      if (this.isMythic && !this.mythicTransforming) {
+      if (this.isMythic && !this.mythicTransforming && !this.phantom) {
+        if (this.mechaStrike) { this.mechaStrike = null; this.mechaStrikeEnd = this.t; }
         const nextForm = tryTransform(this.mythic, this.t);
         if (nextForm) {
           this.transformAt = this.t;
@@ -1373,20 +1400,11 @@ export class World {
     }
     if (input.punch) {
       input.punch = false;
-      if (this.mythicMecha && !this.mythicTransforming) {
-        this.mechaAction = this.mechaPunchSide;
-        this.mechaPunchSide = this.mechaPunchSide === "punchL" ? "punchR" : "punchL";
-        this.mechaActionUntil = this.t + 0.55;
-        this.mechaMeleeHit(280, 95);
-      }
+      if (this.mythicMecha && !this.mythicTransforming && !this.phantom && !this.mechaGrab && !this.lockdownActive) this.startMechaStrike("punch");
     }
     if (input.kick) {
       input.kick = false;
-      if (this.mythicMecha && !this.mythicTransforming) {
-        this.mechaAction = "kick";
-        this.mechaActionUntil = this.t + 0.7;
-        this.mechaMeleeHit(360, 115);
-      }
+      if (this.mythicMecha && !this.mythicTransforming && !this.phantom && !this.mechaGrab && !this.lockdownActive) this.startMechaStrike("kick");
     }
     if (this.mythicMecha && !this.mechaGrounded && !this.mechaGrab && this.t >= this.mechaActionUntil) {
       this.mechaAction = p.speed > 18 ? "fly" : "hover";
@@ -1423,6 +1441,360 @@ export class World {
     this.msg(`DISI 20x MISIL · ${targets.length} TARGETS`, "good");
   }
 
+
+  // ---------------------------------------------------------------- melee
+  /** PUNCH / KICK: pick the locked or nearest enemy (air or ground), dash to it and strike. */
+  startMechaStrike(kind: StrikeKind) {
+    const p = this.player;
+    const cur = this.mechaStrike;
+    // a new press is buffered out until the current blow has landed
+    if (cur && this.t < cur.t0 + cur.dash + STRIKE_TIMING[cur.kind].hit) return;
+    if (cur) this.mechaStrikeEnd = this.t;
+    const move = nextComboMove(this.mechaComboMove[kind], this.mechaStrikeEnd, this.t, STRIKE_MOVES[kind]);
+    this.mechaComboMove[kind] = move;
+    const ok = (e: Ent) => !e.captured && !e.wing && !(e.kind === "shark" && e.pos.y < -4) && e.pos.distanceTo(p.pos) < MELEE_SEEK_RANGE;
+    const lk = this.lockTarget;
+    const target = lk && lk.alive && lk.team === "enemy" && ok(lk) ? lk : this.nearestEnemy(p.pos, ok);
+    const dist = target ? Math.max(0, target.pos.distanceTo(p.pos) - target.radius) : Infinity;
+    const dash = meleeDashTime(dist);
+    this.mechaStrike = { kind, move, t0: this.t, dash, target, hit: false };
+    this.mechaAction = kind === "kick" ? "kick" : move % 2 === 0 ? "punchL" : "punchR";
+    this.mechaActionUntil = this.t + dash + STRIKE_TIMING[kind].total;
+    this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
+    this.mechaJumpAt = -1;
+    if (dash > 0.05) sfx.flare();
+  }
+
+  /** Dash + strike: the strike steers the mecha itself. Returns false once the move is over. */
+  stepMechaStrike(dt: number): boolean {
+    const s = this.mechaStrike!;
+    const p = this.player;
+    const el = this.t - s.t0;
+    const tm = STRIKE_TIMING[s.kind];
+    if (el >= s.dash + tm.total) {
+      this.mechaStrike = null;
+      this.mechaStrikeEnd = this.t;
+      if (!this.mechaGrounded) { this.mechaPitch = 0; p.speed = Math.min(p.speed, 20); }
+      return false;
+    }
+    const tgt = s.target && s.target.alive ? s.target : null;
+    const floorAt = () => mechaFloor(this.height(p.pos.x, p.pos.z));
+    const flat = tv.set(p.dir.x, 0, p.dir.z);
+    const heading = flat.lengthSq() > 1e-6 ? Math.atan2(flat.x, flat.z) : 0;
+    const camYaw = heading + this.lookYaw;
+    if (tgt) {
+      const to = tv2.copy(tgt.pos).sub(p.pos);
+      const dist = to.length();
+      const stop = tgt.radius + MELEE_STOP;
+      // the enemy is in the air: boost off the ground and meet it there
+      if (this.mechaGrounded && tgt.pos.y > floorAt() + 22) {
+        this.mechaGrounded = false; this.mechaLiftAt = this.t; this.mechaRun = false; this.mechaJumpVel = 0; this.mechaLanding = false;
+      }
+      const dirN = tv3.copy(to).normalize();
+      if (el < s.dash && dist <= stop + 3) {
+        // arrived: the blow starts right now
+        s.dash = el;
+        this.mechaActionUntil = this.t + tm.total;
+      }
+      if (el < s.dash) {
+        const v = Math.min(MELEE_DASH_TOP, Math.max(MELEE_DASH_SPEED, (dist - stop) / Math.max(0.06, s.dash - el)));
+        const step = Math.min(Math.max(0, dist - stop), v * dt);
+        p.pos.addScaledVector(dirN, step);
+        p.speed = step / Math.max(dt, 1e-3);
+        for (let i = 0; i < 2; i++) fx.fire.emit(p.pos.x - dirN.x * 6, p.pos.y - 2, p.pos.z - dirN.z * 6, -dirN.x * 80, -dirN.y * 80 - 10, -dirN.z * 80, 0.22, 3, 1.5, 1, 0.45, 0.15, 0.9, 0);
+      } else {
+        // stay glued to a moving target so the blow connects
+        if (dist > stop) p.pos.addScaledVector(dirN, Math.min(dist - stop, 320 * dt));
+        p.speed = 0;
+      }
+      if (this.mechaGrounded) {
+        const yaw = Math.atan2(to.x, to.z);
+        const d = Math.atan2(Math.sin(yaw - heading), Math.cos(yaw - heading));
+        const nh = heading + d * Math.min(1, dt * 16);
+        p.q.setFromAxisAngle(UP, nh);
+        p.dir.set(Math.sin(nh), 0, Math.cos(nh));
+        this.lookYaw = Math.atan2(Math.sin(camYaw - nh), Math.cos(camYaw - nh));
+      } else this.faceToward(to, dt, 14);
+    } else if (el < tm.hit) {
+      // nothing in reach: a short step-in lunge
+      p.pos.addScaledVector(tv3.set(p.dir.x, 0, p.dir.z).normalize(), 22 * dt);
+    }
+    const floor = floorAt();
+    if (this.mechaGrounded) p.pos.y += (floor - p.pos.y) * (1 - Math.exp(-14 * dt));
+    else if (p.pos.y < floor) p.pos.y = floor;
+    if (!s.hit && el >= s.dash + tm.hit) { s.hit = true; this.mechaStrikeImpact(s, tgt); }
+    this.ab = false; this.g = 1; this.rollRate = 0; this.pitchRate = 0;
+    return true;
+  }
+
+  private mechaStrikeImpact(s: NonNullable<World["mechaStrike"]>, tgt: Ent | null) {
+    const p = this.player;
+    const fin = s.move === STRIKE_MOVES[s.kind] - 1;
+    const dmg = STRIKE_DAMAGE[s.kind] * (fin ? STRIKE_FINISHER : 1);
+    const at = tgt ? tgt.pos.clone() : p.pos.clone().addScaledVector(p.dir, 16).add(new THREE.Vector3(0, 4, 0));
+    const push = tgt ? tgt.pos.clone().sub(p.pos).normalize() : p.dir.clone();
+    let hits = 0;
+    for (const e of this.enemiesAlive()) {
+      if (e.captured) continue;
+      const reach = e.pos.distanceTo(e === tgt ? p.pos : at);
+      if (e === tgt ? reach > e.radius + MELEE_STOP + 30 : reach > 40 + e.radius) continue;
+      this.damage(e, dmg, "missile");
+      if (e.alive && !e.giant) {
+        e.pos.addScaledVector(push, fin ? 34 : 12);
+        if (e.kind === "air" || e.kind === "bomber") e.dir.lerp(push, fin ? 0.7 : 0.3).normalize();
+      }
+      hits++;
+    }
+    for (let i = 0; i < (fin ? 26 : 14); i++) {
+      const v = 30 + Math.random() * 70;
+      fx.fire.emit(at.x, at.y, at.z, (Math.random() - 0.5) * v + push.x * 40, (Math.random() - 0.5) * v + 10, (Math.random() - 0.5) * v + push.z * 40, 0.25 + Math.random() * 0.2, 2.5, 0.6, 1, 0.75 + Math.random() * 0.25, 0.35, 1, 2);
+    }
+    if (hits) explosion(at.x, at.y, at.z, fin ? 0.9 : 0.45);
+    this.mechaImpactAt = this.t;
+    this.mechaImpactPower = hits ? (fin ? 1 : 0.55) : 0.2;
+    sfx.hit();
+    if (hits) this.msg(`${s.kind === "kick" ? "KICK" : "PUNCH"}${fin ? " FINISHER" : ""} ×${hits}`, "good");
+  }
+
+  // ---------------------------------------------------------------- phantom strike
+  /** PHANTOM button: vanish, teleport behind an enemy jet, crush and throw it, then slam another into the ground. */
+  startPhantom() {
+    const p = this.player;
+    if (!this.mythicMecha || this.mythicTransforming) { this.msg("PHANTOM · MECHA FORM ONLY", "warn"); return; }
+    if (this.phantom || this.mechaGrab || this.lockdownActive) return;
+    if (this.t < this.phantomReadyAt) { this.msg(`PHANTOM READY IN ${Math.ceil(this.phantomReadyAt - this.t)}s`, "warn"); return; }
+    const ok = (e: Ent) => !e.captured && !e.wing && !(e.kind === "shark" && e.pos.y < -4) && e.pos.distanceTo(p.pos) < PHANTOM_RANGE;
+    const jets = this.enemiesAlive().filter((e) => ok(e) && (e.kind === "air" || e.kind === "bomber" || e.kind === "boss") && !e.giant)
+      .sort((x, y) => x.pos.distanceTo(p.pos) - y.pos.distanceTo(p.pos));
+    const a = jets[0];
+    if (!a) { this.msg("PHANTOM · NO ENEMY JET IN RANGE", "warn"); return; }
+    const others = this.enemiesAlive().filter((e) => e !== a && ok(e)).sort((x, y) => x.pos.distanceTo(a.pos) - y.pos.distanceTo(a.pos));
+    const b = others[0] ?? null;
+    const c = others.find((e) => e !== b) ?? null;
+    this.mechaStrike = null;
+    this.mechaRun = false; this.mechaLanding = false; this.mechaJumpAt = -1;
+    this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
+    this.phantom = {
+      t0: this.t, a, b, c, aCaught: false, thrown: false, vel: new THREE.Vector3(), thrownAt: -1, aDone: false,
+      cCaught: false, carryC: false, diveAt: -1, diveV: 0, impactAt: -1, ground: new THREE.Vector3(), anchor: new THREE.Vector3(),
+      burst1: false, burst2: false, crunch: 0,
+    };
+    this.phantomReadyAt = this.t + 999;
+    this.mechaAction = "phantom";
+    this.mechaActionUntil = this.t + 999;
+    this.lookYaw = 0; this.lookPitch = 0;
+    sfx.flare();
+    this.msg("PHANTOM STRIKE", "good");
+  }
+
+  /** Red / cyan teleport burst where the mecha vanishes or appears. */
+  private phantomBurst(at: THREE.Vector3) {
+    for (let i = 0; i < 46; i++) {
+      const u = Math.random() * 2 - 1, a = Math.random() * Math.PI * 2, r = Math.sqrt(1 - u * u), v = 30 + Math.random() * 80;
+      const cyan = i % 3 === 0;
+      fx.fire.emit(at.x, at.y + 3, at.z, Math.cos(a) * r * v, u * v, Math.sin(a) * r * v, 0.35 + Math.random() * 0.35, 3.2, 0.4, cyan ? 0.3 : 1, cyan ? 0.85 : 0.12, cyan ? 1 : 0.1, 1, 2.6);
+    }
+    this.mythicFlashAt = this.t;
+    sfx.flare();
+  }
+
+  stepPhantom(dt: number) {
+    const ph = this.phantom!;
+    const p = this.player;
+    const T = PHANTOM_T;
+    const el = this.t - ph.t0;
+    const floorAt = (x: number, z: number) => mechaFloor(this.height(x, z));
+    this.ab = false; this.g = 1; this.rollRate = 0; this.pitchRate = 0;
+    this.mechaAction = "phantom";
+    if (el > T.max) { this.endPhantom(); return; }
+    const a = ph.a && ph.a.alive ? ph.a : null;
+    const face = (dir: THREE.Vector3) => {
+      const yaw = Math.atan2(dir.x, dir.z);
+      p.q.setFromAxisAngle(UP, yaw);
+      p.dir.set(Math.sin(yaw), 0, Math.cos(yaw));
+    };
+    p.speed = 0;
+    // 1 · head close-up, dissolve and vanish
+    if (!ph.burst1 && el >= T.vanish) { ph.burst1 = true; this.phantomBurst(p.pos); }
+    // 2 · appear behind jet A and catch it
+    if (!ph.aCaught && el >= T.appear) {
+      ph.aCaught = true;
+      if (a) {
+        a.captured = true;
+        const back = tv.copy(a.dir).setY(0);
+        if (back.lengthSq() < 1e-4) back.set(0, 0, 1);
+        back.normalize();
+        p.pos.copy(a.pos).addScaledVector(back, -20).add(tv2.set(0, 3, 0));
+        face(back);
+        this.mechaGrounded = false; this.mechaLiftAt = this.t; this.mechaPitch = 0; this.mechaJumpVel = 0;
+        this.phantomBurst(p.pos);
+        this.robotVoice("grab");
+        this.msg(`PHANTOM · ${a.name} CAUGHT`, "good");
+      }
+    }
+    if (a && ph.aCaught && !ph.thrown) {
+      // crush it in both hands: the jet shudders, sparks and smoke pour out
+      const grip = tv.copy(p.pos).addScaledVector(p.dir, 15).add(tv2.set(0, 1.5, 0));
+      a.pos.lerp(grip, 1 - Math.exp(-14 * dt));
+      a.pos.add(tv2.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.9));
+      a.speed = 0;
+      a.dir.copy(p.dir);
+      a.bank = Math.sin(this.t * 34) * 0.35;
+      this.orient(a);
+      const crunchAt = [1.15, 1.45, 1.7];
+      if (ph.crunch < crunchAt.length && el >= crunchAt[ph.crunch]!) {
+        ph.crunch++;
+        sfx.hit();
+        this.mechaImpactAt = this.t; this.mechaImpactPower = 0.45;
+        if (a.hp > a.maxHp * 0.3) a.hp = Math.max(a.maxHp * 0.3, a.hp - a.maxHp * 0.2);
+        for (let i = 0; i < 18; i++) fx.fire.emit(a.pos.x, a.pos.y, a.pos.z, (Math.random() - 0.5) * 60, (Math.random() - 0.3) * 50, (Math.random() - 0.5) * 60, 0.3, 2.4, 0.5, 1, 0.8, 0.4, 1, 2);
+      }
+      if (Math.random() < 0.6) fx.smoke.emit(a.pos.x, a.pos.y, a.pos.z, (Math.random() - 0.5) * 8, 6, (Math.random() - 0.5) * 8, 1.6, 3, 10, 0.15, 0.13, 0.12, 0.65, 0.4);
+      // the throw turns the body toward the next enemy during the wind-up
+      if (el >= T.windup && ph.b && ph.b.alive) face(tv3.copy(ph.b.pos).sub(p.pos).setY(0));
+    }
+    // 3 · throw jet A into enemy B
+    if (!ph.thrown && el >= T.release) {
+      ph.thrown = true;
+      if (a && a.captured) {
+        const dir = ph.b && ph.b.alive ? tv.copy(ph.b.pos).sub(a.pos).normalize() : tv.copy(p.dir).add(tv2.set(0, -0.35, 0)).normalize();
+        ph.vel.copy(dir).multiplyScalar(PHANTOM_THROW_SPEED);
+        ph.thrownAt = this.t;
+        sfx.missile();
+        this.robotVoice("throw");
+        this.msg(ph.b && ph.b.alive ? `PHANTOM · THROWN → ${ph.b.name}` : "PHANTOM · THROWN", "good");
+      } else ph.aDone = true;
+    }
+    if (ph.thrown && !ph.aDone) {
+      const jet = ph.a!;
+      if (!jet.alive) ph.aDone = true;
+      else {
+        const b = ph.b && ph.b.alive ? ph.b : null;
+        if (b) ph.vel.lerp(tv.copy(b.pos).sub(jet.pos).normalize().multiplyScalar(PHANTOM_THROW_SPEED), 1 - Math.exp(-5 * dt));
+        else ph.vel.y -= 30 * dt;
+        jet.pos.addScaledVector(ph.vel, dt);
+        jet.dir.copy(ph.vel).normalize();
+        jet.bank += dt * 12;
+        this.orient(jet);
+        for (let i = 0; i < 2; i++) {
+          fx.fire.emit(jet.pos.x, jet.pos.y, jet.pos.z, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10, 0.4, 5, 2, 1, 0.45, 0.12, 0.95, 0);
+          fx.smoke.emit(jet.pos.x, jet.pos.y, jet.pos.z, 0, 2, 0, 2.2, 3.5, 12, 0.15, 0.13, 0.12, 0.7, 0.3);
+        }
+        const hit = b && jet.pos.distanceTo(b.pos) < b.radius + 26;
+        const ground = jet.pos.y < Math.max(this.height(jet.pos.x, jet.pos.z), 0) + 2;
+        if (hit || ground || this.t - ph.thrownAt > 1.8) {
+          if (hit && b) {
+            explosion(b.pos.x, b.pos.y, b.pos.z, 2.4);
+            this.damage(b, b.giant ? b.maxHp * 0.25 : b.maxHp * 1.05, "missile");
+          }
+          if (ground && jet.pos.y < 2) this.splash(jet.pos, 14);
+          jet.captured = false;
+          explosion(jet.pos.x, jet.pos.y, jet.pos.z, 1.6);
+          this.damage(jet, jet.maxHp * 2 + 1, "missile");
+          ph.aDone = true;
+        }
+      }
+    }
+    // 4 · vanish again
+    if (!ph.burst2 && el >= T.vanish2) { ph.burst2 = true; this.phantomBurst(p.pos); }
+    // 5 · appear above enemy C
+    if (!ph.cCaught && el >= T.appear2) {
+      ph.cCaught = true;
+      let c = ph.c && ph.c.alive && !ph.c.captured ? ph.c : null;
+      if (!c) c = this.nearestEnemy(p.pos, (e) => e !== ph.a && !e.captured && !e.wing && !(e.kind === "shark" && e.pos.y < -4) && e.pos.distanceTo(p.pos) < PHANTOM_RANGE);
+      ph.c = c;
+      if (c) {
+        const fw = tv.copy(c.dir).setY(0);
+        if (fw.lengthSq() < 1e-4) fw.set(0, 0, 1);
+        fw.normalize();
+        const airborne = c.kind === "air" || c.kind === "bomber" || c.kind === "boss";
+        ph.carryC = airborne && !c.giant;
+        if (ph.carryC) c.captured = true;
+        p.pos.copy(c.pos).addScaledVector(fw, -5).add(tv2.set(0, ph.carryC ? 16 : 120, 0));
+        face(fw);
+      } else {
+        // nobody left: drop straight down where it is for a ground slam
+        p.pos.y = Math.max(p.pos.y, floorAt(p.pos.x, p.pos.z) + 80);
+      }
+      this.mechaGrounded = false;
+      this.phantomBurst(p.pos);
+      if (ph.carryC) this.robotVoice("grab");
+    }
+    const c = ph.c && ph.c.alive ? ph.c : null;
+    if (ph.cCaught && ph.impactAt < 0) {
+      if (c && ph.carryC) {
+        // hold it below the body, then ride it down
+        c.pos.copy(p.pos).addScaledVector(p.dir, 3).add(tv.set(0, -10, 0));
+        c.speed = 0; c.dir.copy(p.dir); c.bank = Math.sin(this.t * 20) * 0.25;
+        this.orient(c);
+      }
+      if (el >= T.dive) {
+        if (ph.diveAt < 0) {
+          ph.diveAt = this.t;
+          const fl = floorAt(p.pos.x, p.pos.z);
+          ph.diveV = Math.max(260, (p.pos.y - fl) / 0.9);
+          ph.ground.set(p.pos.x, Math.max(0, this.height(p.pos.x, p.pos.z)), p.pos.z);
+          const side = tv.set(p.dir.z, 0, -p.dir.x);
+          ph.anchor.copy(ph.ground).addScaledVector(side, 85).addScaledVector(p.dir, -25).add(tv2.set(0, 7, 0));
+          sfx.missile();
+        }
+        p.pos.y -= ph.diveV * dt;
+        p.pos.addScaledVector(p.dir, 10 * dt);
+        if (c && !ph.carryC) { p.pos.x += (c.pos.x - p.pos.x) * Math.min(1, dt * 6); p.pos.z += (c.pos.z - p.pos.z) * Math.min(1, dt * 6); }
+        for (let i = 0; i < 3; i++) fx.fire.emit(p.pos.x, p.pos.y + 8, p.pos.z, (Math.random() - 0.5) * 20, 90, (Math.random() - 0.5) * 20, 0.3, 4, 1.5, 1, 0.3, 0.12, 0.9, 0);
+        const fl = floorAt(p.pos.x, p.pos.z);
+        if (p.pos.y <= fl || this.t - ph.diveAt > T.maxDive) this.phantomImpact(ph, c);
+      } else p.speed = 0;
+    }
+    if (ph.diveAt < 0 && ph.impactAt < 0) p.pos.y = Math.max(p.pos.y, floorAt(p.pos.x, p.pos.z));
+    if (ph.impactAt >= 0) {
+      p.pos.y = floorAt(p.pos.x, p.pos.z);
+      if (this.t - ph.impactAt > T.after) this.endPhantom();
+    }
+  }
+
+  private phantomImpact(ph: NonNullable<World["phantom"]>, c: Ent | null) {
+    const p = this.player;
+    ph.impactAt = this.t;
+    const gh = this.height(p.pos.x, p.pos.z);
+    p.pos.y = mechaFloor(gh);
+    ph.ground.set(p.pos.x, Math.max(0, gh), p.pos.z);
+    this.mechaGrounded = true;
+    this.mechaLandAt = this.t;
+    this.mechaJumpVel = 0;
+    const at = ph.ground;
+    if (c) {
+      if (ph.carryC) { c.captured = false; c.pos.copy(at).add(tv.set(0, 2, 0)); }
+      this.damage(c, c.giant ? c.maxHp * 0.25 : c.maxHp * 2 + 1, "missile");
+    }
+    for (const e of this.enemiesAlive()) {
+      if (e.captured || e === c) continue;
+      const d = e.pos.distanceTo(at);
+      if (d < PHANTOM_SLAM_RADIUS + e.radius) this.damage(e, e.giant ? e.maxHp * 0.08 : 900 * (1 - d / (PHANTOM_SLAM_RADIUS * 2)), "missile");
+    }
+    explosion(at.x, at.y + 3, at.z, 3);
+    if (gh < 0) this.splash(new THREE.Vector3(at.x, 0, at.z), 36);
+    else for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * Math.PI * 2, v = 60 + Math.random() * 90;
+      fx.smoke.emit(at.x + Math.cos(a) * 6, at.y + 1.5, at.z + Math.sin(a) * 6, Math.cos(a) * v, 4 + Math.random() * 10, Math.sin(a) * v, 2.4 + Math.random(), 6, 30, 0.5, 0.45, 0.4, 0.7, 1.1);
+    }
+    this.mechaImpactAt = this.t;
+    this.mechaImpactPower = 1.6;
+    sfx.hit();
+    this.msg("PHANTOM · GROUND SLAM", "good");
+  }
+
+  endPhantom() {
+    const ph = this.phantom;
+    if (!ph) return;
+    for (const e of [ph.a, ph.c]) if (e && e.alive && e.captured) { e.captured = false; e.speed = Math.max(e.speed, e.baseSpeed * 0.6); }
+    this.phantom = null;
+    this.phantomReadyAt = this.t + PHANTOM_COOLDOWN;
+    this.mechaActionUntil = this.t;
+    this.mechaAction = this.mechaGrounded ? "idle" : "hover";
+    this.mechaPitch = 0;
+    this.lookYaw = 0; this.lookPitch = 0;
+  }
 
   /** Close-range melee strike while in MYTHIC mecha form (punch / kick). */
   mechaMeleeHit(dmg: number, range: number) {
@@ -1889,6 +2261,7 @@ export class World {
     if (e.kind === "shark" && e.pos.y < -4 && src !== "crash") return;
     if (e.wing) { e.hp = e.maxHp; if (Math.random() < 0.02) this.say(e.name as Speaker, "I'm hit! Still flying!", 2); return; }
     if (e.isPlayer && src === "crash" && this.mythicMecha) return;
+    if (e.isPlayer && this.phantom) return; // untouchable while phasing through the Phantom Strike
     if (e.isPlayer && src !== "crash" && this.mythicArmor) {
       // Mythic kill armor absorbs every hit for 8 s
       this.armorHitAt = this.t;
