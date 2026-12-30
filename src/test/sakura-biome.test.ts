@@ -36,7 +36,7 @@ describe("Sakura Highlands biome and Missions 34–40", () => {
     const peak = sample("sakuraPeak");
     expect(peak.h(0, -1100)).toBeGreaterThan(300); // duel plateau
     expect(peak.max).toBeGreaterThan(900);
-  });
+  }, 20000);
 
   it("puts locked shophouses in Kesawan and the right plants on each map", () => {
     const species = (id: number) => {

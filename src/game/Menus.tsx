@@ -1,10 +1,10 @@
 import { GraphicsSettings } from "./GraphicsSettings";
-import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
+import { ContactShadows, Environment, Lightformer, OrbitControls, useGLTF } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Suspense, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import * as THREE from "three";
-import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
+import { ACHIEVEMENTS, AIRCRAFT, MAPS, MODEL_URLS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIALS, UPGRADES, WEAPONS, WINGMEN, getRank, rankIndex, upgradeCost, type Quality } from "./data";
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
 import mythicLogoUrl from "@/assets/fx/mythic-logo.gif";
@@ -118,9 +118,49 @@ function Spin({ children }: { children: React.ReactNode }) {
   useFrame((_, dt) => { if (ref.current) ref.current.rotation.y += dt * 0.25; });
   return <group ref={ref}>{children}</group>;
 }
+const HANGAR_MAX_RETRIES = 3;
+const isPhone = () => typeof navigator !== "undefined" && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+
+/**
+ * Hangar 3D view. A jet that fails to load (weak connection, phone GPU out of memory) is retried
+ * with a fresh download instead of silently leaving an empty stage; a lost WebGL context remounts the view.
+ */
 export function HangarScene({ id, tint }: { id: string; tint: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [ctx, setCtx] = useState(0);
+  const phone = isPhone();
+  useEffect(() => { setAttempt(0); setStatus("loading"); }, [id, tint]);
+  const onReady = useCallback(() => setStatus("ready"), []);
+  const retry = useCallback(() => {
+    const url = MODEL_URLS[id];
+    if (url) { try { useGLTF.clear(url); } catch { /* not cached */ } }
+    setStatus("loading");
+    setAttempt((a) => a + 1);
+  }, [id]);
+  const attemptRef = useRef(0);
+  attemptRef.current = attempt;
+  const onFail = useCallback(() => {
+    const a = attemptRef.current;
+    if (a < HANGAR_MAX_RETRIES) setTimeout(retry, 700 * (a + 1));
+    else setStatus("failed");
+  }, [retry]);
   return (
-    <Canvas camera={{ position: [16, 6, 18], fov: 42 }} dpr={[1, 1.5]} shadows>
+    <>
+      <HangarCanvas key={ctx} id={id} tint={tint} attempt={attempt} phone={phone} onReady={onReady} onFail={onFail} onLost={() => setTimeout(() => { setCtx((c) => c + 1); setStatus("loading"); }, 400)} />
+      {status !== "ready" && (
+        <div className="hangar-loading" onClick={status === "failed" ? () => { setAttempt(0); retry(); } : undefined}>
+          {status === "failed" ? "Model didn't load · tap to retry" : "Loading aircraft…"}
+        </div>
+      )}
+    </>
+  );
+}
+
+function HangarCanvas({ id, tint, attempt, phone, onReady, onFail, onLost }: { id: string; tint: string; attempt: number; phone: boolean; onReady: () => void; onFail: () => void; onLost: () => void }) {
+  return (
+    <Canvas camera={{ position: [16, 6, 18], fov: 42 }} dpr={phone ? [1, 1.25] : [1, 1.5]} shadows={!phone}
+      onCreated={({ gl }) => gl.domElement.addEventListener("webglcontextlost", (ev) => { ev.preventDefault(); onLost(); }, { once: true })}>
       <color attach="background" args={["#14181c"]} />
       <fog attach="fog" args={["#14181c", 40, 120]} />
       <ambientLight intensity={0.35} />
@@ -150,7 +190,7 @@ export function HangarScene({ id, tint }: { id: string; tint: string }) {
         <meshStandardMaterial color="#232830" />
       </mesh>
       <Suspense fallback={null}>
-        <Spin><GlbModel key={id + tint} id={id} length={18} tint={tint} /></Spin>
+        <Spin><GlbModel key={`${id}${tint}${attempt}`} id={id} length={18} tint={tint} onReady={onReady} onFail={onFail} /></Spin>
       </Suspense>
       <ContactShadows position={[0, -2.55, 0]} opacity={0.6} scale={30} blur={2.5} far={6} />
       <OrbitControls enablePan={false} minDistance={12} maxDistance={40} maxPolarAngle={1.5} />

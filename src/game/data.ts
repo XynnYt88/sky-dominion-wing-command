@@ -365,9 +365,9 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     debrief: "The road to the final duel on the Sakura Summit is open. Mission 40 unlocked.",
     lines: [["start", "GEN. HAYES", "Part 6. Break their last outpost in the Sakura Valley."], [12, "GHOST", "Multiple SAM sites tucked near the ridges. Hit them fast."], ["wave", "HQ", "Enemy aces scrambling to defend the outpost!"], ["win", "GEN. HAYES", "Outpost neutralized. Brace yourself, a massive signature is on the summit."]] },
   { id: 40, title: "Part 7 · Void vs Crimson", map: "sakuraPeak", time: "dusk", weather: "clear", type: "boss", diff: 5, air: 6, ships: 0, ground: 8, waves: 1, boss: true, reward: 150000,
-    brief: "MECHA DUEL. You fly GRAUY-36, the purple Void Seraph. MYTHIC-GYHU 34, the red Crimson mecha, has taken the Sakura Summit plateau above the blossom groves. Transform through the void portal, cut it down with the Abyss Blade and take the sky back. SAM sites and escorts cover it. Unlocks only after Part 6.",
+    brief: "MECHA DUEL. Fly your own Mythic: with MYTHIC-GYHU 34 equipped you fight the purple GRAUY-36; otherwise you fly GRAUY-36 against the red MYTHIC-GYHU 34. The rival Mythic holds the Sakura Summit plateau, has as much health as you and uses your skills: missile storms, phantom strikes and cloaks. Watch for the warning and dodge. SAM sites and escorts cover it. Unlocks only after Part 6.",
     debrief: "The Crimson mecha lies broken on the Sakura Summit. The Void Seraph rules the sky.",
-    lines: [["start", "HQ", "GRAUY-36, the red mecha is ahead. It hits like a battleship. Stay mobile."], [6, "HQ", "Transform when you close in. The Abyss Blade is your best weapon up close."], ["boss", "HQ", "Contact! MYTHIC-GYHU 34 is engaging!"]] },
+    lines: [["start", "HQ", "Talon, the rival Mythic is ahead. It hits like a battleship. Stay mobile."], [6, "HQ", "Transform when you close in. Mecha form is your best weapon up close."], ["boss", "HQ", "Contact! The rival Mythic is engaging. Follow the marker!"]] },
 ];
 
 export const WINGMEN = [

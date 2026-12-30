@@ -10,12 +10,12 @@ import { SafeBoundary } from "./SafeBoundary";
 import { applyPaintWear } from "./fx/paint-wear";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
-type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; world?: World; fallback?: ReactNode };
+type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; onFail?: () => void; world?: World; fallback?: ReactNode };
 
 /** Error-safe wrapper: a model that fails to load renders nothing instead of crashing the game. */
 export function GlbModel(props: GlbProps) {
   return (
-    <SafeBoundary name={`model-${props.id}`} onError={props.onReady} fallback={props.fallback}>
+    <SafeBoundary name={`model-${props.id}`} onError={props.onFail ?? props.onReady} fallback={props.fallback}>
       <GlbModelInner {...props} />
     </SafeBoundary>
   );

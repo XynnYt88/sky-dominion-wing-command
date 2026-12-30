@@ -51,7 +51,7 @@ function Radar({ world }: { world: World }) {
         const x = R - rx * k, y = R - rz * k;
         g.fillStyle = e.team === "enemy" ? (world.lockTarget === e ? "#ffd040" : "#ff4a3a") : e.wing ? "#6ff0a0" : "#5ac8ff";
         if (e.kind === "ship" || e.kind === "sam" || e.kind === "carrier" || e.kind === "tower") g.fillRect(x - 3, y - 3, 6, 6);
-        else { g.beginPath(); g.arc(x, y, e.kind === "boss" ? 4.5 : 3, 0, 7); g.fill(); }
+        else { g.beginPath(); g.arc(x, y, e.kind === "boss" || e.kind === "mecha" ? 5 : 3, 0, 7); g.fill(); }
       }
       for (const m of world.missiles) {
         if (!m.alive || m.owner !== "enemy") continue;

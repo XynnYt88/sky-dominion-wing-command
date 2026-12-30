@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import * as THREE from "three";
 import { input } from "../game/input";
 import { World, type Loadout } from "../game/world";
 import { MISSIONS } from "../game/data";
 import { STRIKE_MOVES } from "../game/mecha-combat-rules";
 import { GRAUY_JET_HP, GRAUY_SHIELD_MAX, GRAUY_SHIELD_PER_KILL, GRAUY_SHIELD_START, distToSegment, grauyAllows, grauyShieldOnKill, isBuilding, laserTargetable } from "../game/grauy-rules";
-import { DUEL_MISSION_ID, RED_MECHA, newRedMechaBrain, redMechaDecide } from "../game/duel-rules";
+import { BOSS_SKILL, DUEL_MISSION_ID, RED_MECHA, duelBossFor, duelPlayerAircraft, newRedMechaBrain, nextBossSkill, redMechaDecide } from "../game/duel-rules";
+import { MECHA_HP } from "../game/mecha-combat-rules";
 import { TRANSFORM_PALETTES } from "../mecha/transformFx";
 
 const grauy: Loadout = { aircraft: "grauy36", special: "qaam" as const, upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true };
@@ -79,12 +81,47 @@ describe("GRAUY-36 is its own mecha", () => {
 });
 
 describe("Mission 40 · GRAUY-36 vs MYTHIC-GYHU 34", () => {
-  it("exists, and always puts the player in GRAUY-36 against the red mecha", () => {
+  it("exists; GRAUY-36 faces the red mecha, whose health matches the player's Mythic", () => {
     const m = MISSIONS.find((x) => x.id === DUEL_MISSION_ID);
     expect(m?.boss).toBe(true);
     const w = play(DUEL_MISSION_ID);
     expect(w.redMecha?.kind).toBe("mecha");
-    expect(w.redMecha?.maxHp).toBe(RED_MECHA.hp);
+    expect(w.redMecha?.name).toBe("MYTHIC-GYHU 34");
+    expect(w.redMecha?.maxHp).toBe(GRAUY_JET_HP + MECHA_HP);
+  });
+  it("lets the player fly the red MYTHIC-GYHU 34, and then the boss is GRAUY-36", () => {
+    expect(duelPlayerAircraft("mythic34")).toBe("mythic34");
+    expect(duelPlayerAircraft("su47")).toBe("grauy36");
+    expect(duelBossFor("mythic34")).toBe("grauy36");
+    const w = play(DUEL_MISSION_ID, red);
+    expect(w.ac.id).toBe("mythic34");
+    expect(w.redMecha?.name).toBe("GRAUY-36");
+    expect(w.redMecha?.model).toBe("void-mecha");
+    expect(w.redMecha?.maxHp).toBe(1200 + MECHA_HP);
+  });
+  it("the boss uses the player's skills in rotation, each announced first", () => {
+    expect([0, 1, 2, 3].map(nextBossSkill)).toEqual(["barrage", "phantom", "cloak", "barrage"]);
+    const b = newRedMechaBrain(0);
+    b.meleeAt = 99; b.volleyAt = 99;
+    expect(redMechaDecide(b, 13, 1000)).toBe("skill");
+    const w = play(DUEL_MISSION_ID);
+    const e = w.redMecha!;
+    e.mecha!.skillAt = w.t; e.mecha!.meleeAt = w.t + 99; e.mecha!.volleyAt = w.t + 99;
+    e.pos.copy(w.player.pos).add(new THREE.Vector3(0, 0, 900));
+    const before = w.missiles.length;
+    w.stepRedMecha(e, 0.02);
+    expect(e.mecha!.skill).toBe("barrage");
+    w.t += BOSS_SKILL.telegraph + 0.01;
+    w.stepRedMecha(e, 0.02);
+    expect(w.missiles.length - before).toBe(BOSS_SKILL.barrageMissiles);
+  });
+  it("a cloaked boss takes reduced damage", () => {
+    const w = play(DUEL_MISSION_ID);
+    const e = w.redMecha!;
+    e.mecha!.cloakUntil = w.t + 5;
+    const hp = e.hp;
+    w.damage(e, 400, "gun");
+    expect(hp - e.hp).toBeCloseTo(400 * BOSS_SKILL.cloakDamageScale);
   });
   it("the red mecha closes in for melee and fires missile volleys", () => {
     const b = newRedMechaBrain(0);
@@ -109,7 +146,7 @@ describe("Mission 40 · GRAUY-36 vs MYTHIC-GYHU 34", () => {
   });
   it("winning means bringing the red mecha down", () => {
     const w = play(DUEL_MISSION_ID);
-    w.damage(w.redMecha!, RED_MECHA.hp * 2, "missile");
+    w.damage(w.redMecha!, w.redMecha!.maxHp * 2, "missile");
     for (let i = 0; i < 10; i++) w.step(0.05);
     expect(w.status).toBe("win");
   });
