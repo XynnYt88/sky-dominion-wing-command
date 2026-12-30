@@ -63,7 +63,7 @@ function GameView() {
   };
   useEffect(() => () => recorder.current.dispose(), []);
   useEffect(() => {
-    preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1", ...(g.save.selected === "grezy345" ? ["voidreaver"] : []), ...(g.save.selected === "yugyu820" ? ["voidpiercer"] : []), ...(g.save.selected === "mythic34" ? ["crimsonblade"] : [])]);
+    preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1", ...(g.save.selected === "grezy345" ? ["voidreaver"] : []), ...(g.save.selected === "yugyu820" ? ["voidpiercer"] : []), ...(g.save.selected === "mythic34" ? ["crimsonblade"] : []), ...(g.save.selected === "grauy36" ? ["starfire", "abyssblade"] : [])]);
     sfx.init();
     sfx.startLoops();
     const unbind = bindKeyboard(() => update((s) => (s.paused = !s.paused)));

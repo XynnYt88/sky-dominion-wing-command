@@ -1048,3 +1048,19 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 }
 
 @media (max-height: 500px) { .hud-radar { width: 84px; height: 84px; left: calc(15% + 68px); bottom: 6px; } .mythic-status { left: calc(15% + 68px); bottom: 96px; } }
+
+/* GRAUY-36 MYTHIC skill buttons: conic cooldown ring, purple/cyan Void palette */
+.grauy-skills { position: fixed; right: calc(8px + env(safe-area-inset-right)); top: 22vh; display: flex; flex-direction: column; gap: 8px; z-index: 30; pointer-events: auto; }
+.grauy-skill { position: relative; width: 56px; height: 56px; border-radius: 50%; border: 0; padding: 0; color: #f2e6ff; font-weight: 800; touch-action: none; user-select: none; -webkit-user-select: none;
+  background: conic-gradient(#b46cff var(--fill, 360deg), rgba(40, 20, 70, 0.55) 0); display: grid; place-items: center; box-shadow: 0 0 12px rgba(150, 70, 255, 0.45); transition: transform .12s, box-shadow .2s, filter .2s; }
+.grauy-skill::before { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: radial-gradient(circle at 50% 35%, rgba(120, 50, 220, 0.85), rgba(14, 6, 32, 0.92)); }
+.grauy-skill > span { position: relative; line-height: 1; text-align: center; }
+.grauy-skill-n { font-size: 9px; color: #7ff3ff; letter-spacing: .08em; margin-top: 10px; }
+.grauy-skill-l { font-size: 10px; margin-bottom: 10px; max-width: 50px; }
+.grauy-skill.ready { box-shadow: 0 0 16px rgba(110, 240, 255, 0.75), 0 0 4px #ff5ad8 inset; animation: grauyReady 1.8s ease-in-out infinite; }
+.grauy-skill.ready:active { transform: scale(.92); }
+.grauy-skill.active { filter: brightness(1.5); box-shadow: 0 0 26px #ff5ad8, 0 0 10px #7ff3ff; }
+.grauy-skill.cooling { filter: saturate(.55) brightness(.8); }
+.grauy-skill:disabled { cursor: default; }
+@keyframes grauyReady { 50% { box-shadow: 0 0 24px rgba(110, 240, 255, 0.95), 0 0 6px #ff5ad8 inset; } }
+.mythic-chip.kills { border-color: rgba(180, 108, 255, 0.7); color: #eadcff; background: rgba(26, 10, 48, 0.72); }

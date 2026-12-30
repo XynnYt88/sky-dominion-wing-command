@@ -22,10 +22,13 @@ import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { MythicPhase } from "./fx/MythicPhase";
 import { MythicMechaForm } from "./fx/MythicMechaForm";
+import { GrauyFx } from "./fx/GrauyFx";
+import { grauyShot, GRAUY_T } from "./grauy-rules";
 import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./mecha-combat-rules";
 
 /** Last Phantom Strike camera shot, so every new shot is a hard cut. */
 let lastPhantomShot: PhantomShot | "" = "";
+let lastGrauyShot = "";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -533,9 +536,9 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
           <GlbModel id={world.lo.aircraft} tint={paint} world={world} fallback={<ProxyJet color="#9aa" />} />
         </Suspense>
       </SafeBoundary>
-      {world.ac.id === "mythic34" && <SafeBoundary name="mythic-phase"><MythicPhase world={world} /></SafeBoundary>}
-      {world.ac.id === "mythic34" && <SafeBoundary name="mythic-mecha"><MythicMechaForm world={world} /></SafeBoundary>}
-      {world.ac.fx === "mythic" ? <MythicAfterburner world={world} nozzles={world.ac.nozzles} /> : world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
+      {world.isMythic && <SafeBoundary name="mythic-phase"><MythicPhase world={world} /></SafeBoundary>}
+      {world.isMythic && <SafeBoundary name="mythic-mecha"><MythicMechaForm world={world} /></SafeBoundary>}
+      {world.ac.fx === "mythic" ? <MythicAfterburner world={world} nozzles={world.ac.nozzles} variant={world.ac.flame === "void" ? "void" : "crimson"} /> : world.ac.fx === "violet" ? <VioletAfterburner world={world} nozzles={world.ac.nozzles} sheet={world.ac.flame ?? "grezy"} /> : <Afterburner world={world} nozzles={world.ac.nozzles} />}
     </group>
   );
 }
@@ -649,6 +652,8 @@ function Missiles({ world }: { world: World }) {
         if (g.children[0]) g.children[0].visible = ms.model === "voidpiercer";
       } else if (world.ac.id === "mythic34") {
         if (g.children[0]) g.children[0].visible = ms.model === "crimsonblade";
+      } else if (world.ac.id === "grauy36") {
+        if (g.children[0]) g.children[0].visible = ms.model === "starfire";
       } else {
         if (g.children[0]) g.children[0].visible = ms.model === "misil";
         if (g.children[1]) g.children[1].visible = ms.model === "misil1";
@@ -659,7 +664,7 @@ function Missiles({ world }: { world: World }) {
     <Suspense fallback={null}>
       {Array.from({ length: SLOTS }).map((_, i) => (
         <group key={i} ref={(el) => { refs.current[i] = el; }} visible={false}>
-          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} fallback={<VoidreaverStandIn length={3.8} />} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : world.ac.id === "mythic34" ? <GlbModel id="crimsonblade" length={5.2} /> : <>
+          {world.ac.id === "grezy345" ? <GlbModel id="voidreaver" length={3.8} fallback={<VoidreaverStandIn length={3.8} />} /> : world.ac.id === "yugyu820" ? <GlbModel id="voidpiercer" length={5} /> : world.ac.id === "mythic34" ? <GlbModel id="crimsonblade" length={5.2} /> : world.ac.id === "grauy36" ? <GlbModel id="starfire" length={5.4} /> : <>
             <group><GlbModel id="misil" length={4.5} /></group>
             <group><GlbModel id="misil1" length={3.8} /></group>
           </>}
@@ -808,6 +813,86 @@ function CameraRig({ world }: { world: World }) {
       wantUp = new THREE.Vector3(0, 1, 0);
       k = init.current ? 1 - Math.exp(-4 * dt) : 1;
       fov = 55 + t * 15;
+    } else if (world.grauySkill && world.mythicMecha) {
+      // GRAUY-36 MYTHIC skills: a cinematic shot per beat, hard cuts between them
+      const s = world.grauySkill;
+      const el = world.t - s.t0;
+      const shot = grauyShot(s.id, el, { caught: s.caught, thrown: s.thrown, hit: s.hit, impact: s.impact, salvo: s.fired > 0 });
+      const cut = shot !== lastGrauyShot;
+      lastGrauyShot = shot;
+      const head = world.mechaRigReady ? world.mechaHead.clone() : p.pos.clone().add(new THREE.Vector3(0, 6, 0));
+      const flat = new THREE.Vector3(p.dir.x, 0, p.dir.z);
+      if (flat.lengthSq() < 1e-4) flat.set(0, 0, 1);
+      flat.normalize();
+      const side = new THREE.Vector3(flat.z, 0, -flat.x);
+      const UPV = new THREE.Vector3(0, 1, 0);
+      const tgt = s.target.alive ? s.target.pos.clone() : s.impactPos.clone();
+      wantUp.set(0, 1, 0);
+      k = cut ? 1 : 1 - Math.exp(-6 * dt);
+      if (shot === "slashFocus") {
+        // cinematic focus: slow push-in on Grauy-36 as the sword ignites
+        const u = Math.min(1, el / GRAUY_T.slash.dash);
+        desired.copy(p.pos).addScaledVector(flat, 34 - u * 8).addScaledVector(side, -16).addScaledVector(UPV, 5);
+        target = p.pos.clone().add(new THREE.Vector3(0, 3, 0)); fov = 46 - u * 4; k = 1;
+      } else if (shot === "slashDash") {
+        desired.copy(p.pos).addScaledVector(side, -40).addScaledVector(flat, -6).addScaledVector(UPV, 6);
+        target = p.pos.clone().addScaledVector(flat, 14); fov = 60; k = cut ? 1 : 1 - Math.exp(-14 * dt);
+      } else if (shot === "slashWave") {
+        // behind the slash wave as it races to the jet
+        const at = s.slash ? s.slash.pos : tgt;
+        const dir = s.slash ? s.slash.dir.clone() : tgt.clone().sub(p.pos).normalize();
+        desired.copy(at).addScaledVector(dir, -120).add(new THREE.Vector3(0, 22, 0)).addScaledVector(side, 20);
+        target = at.clone().lerp(tgt, 0.5); fov = 64; k = cut ? 1 : 1 - Math.exp(-10 * dt);
+      } else if (shot === "slashImpact") {
+        const away = s.impactPos.clone().sub(p.pos).setY(0).normalize();
+        desired.copy(s.impactPos).addScaledVector(away, -150).add(new THREE.Vector3(0, 40, 0)).addScaledVector(side, 60);
+        target = s.impactPos.clone(); fov = 56; k = cut ? 1 : 1 - Math.exp(-3 * dt);
+      } else if (shot === "grabDash") {
+        desired.copy(p.pos).addScaledVector(flat, -46).addScaledVector(side, 16).addScaledVector(UPV, 10);
+        target = p.pos.clone().lerp(tgt, 0.5); fov = 62; k = cut ? 1 : 1 - Math.exp(-12 * dt);
+      } else if (shot === "grabHold") {
+        desired.copy(p.pos).addScaledVector(flat, 40).addScaledVector(side, 22).addScaledVector(UPV, -4);
+        target = p.pos.clone().lerp(tgt, 0.5).add(new THREE.Vector3(0, 4, 0)); fov = 52;
+      } else if (shot === "grabSalvo") {
+        // low over the shoulder: the jet tumbling up, the salvo chasing it
+        desired.copy(p.pos).addScaledVector(flat, -26).addScaledVector(side, -14).addScaledVector(UPV, -2);
+        target = p.pos.clone().lerp(tgt, 0.65); fov = 66; k = cut ? 1 : 1 - Math.exp(-8 * dt);
+      } else if (shot === "grabRecover") {
+        desired.copy(p.pos).addScaledVector(flat, 52).addScaledVector(side, 30).addScaledVector(UPV, 12);
+        target = p.pos.clone().add(new THREE.Vector3(0, 3, 0)); fov = 56; k = 1 - Math.exp(-3 * dt);
+      } else if (shot === "laserHelmet") {
+        // helmet close-up as the eyes flare purple
+        const u = Math.min(1, el / GRAUY_T.laser.cross);
+        desired.copy(head).addScaledVector(flat, 7 - u * 2.5).addScaledVector(side, 1.5).addScaledVector(UPV, 0.6);
+        target = head.clone(); fov = 38 - u * 6; k = 1;
+      } else if (shot === "laserCharge") {
+        desired.copy(p.pos).addScaledVector(flat, 30).addScaledVector(side, 12).addScaledVector(UPV, 3);
+        target = p.pos.clone().add(new THREE.Vector3(0, 3, 0)); fov = 50;
+      } else if (shot === "laserBeam") {
+        // wide side shot along the beam
+        const mid = p.pos.clone().lerp(tgt, 0.35);
+        desired.copy(mid).addScaledVector(side, -Math.min(260, 40 + p.pos.distanceTo(tgt) * 0.25)).addScaledVector(UPV, 18);
+        target = p.pos.clone().lerp(tgt, 0.45); fov = 64; k = cut ? 1 : 1 - Math.exp(-8 * dt);
+      } else if (shot === "laserWreck") {
+        // follow the burning wreck down toward the ground
+        desired.copy(tgt).addScaledVector(side, 90).add(new THREE.Vector3(0, 30, 0)).addScaledVector(flat, -60);
+        target = tgt.clone(); fov = 54; k = cut ? 1 : 1 - Math.exp(-4 * dt);
+      } else if (shot === "crushApproach") {
+        desired.copy(p.pos).addScaledVector(flat, -44).addScaledVector(side, -16).addScaledVector(UPV, 9);
+        target = p.pos.clone().lerp(tgt, 0.5); fov = 62; k = cut ? 1 : 1 - Math.exp(-12 * dt);
+      } else if (shot === "crushLift") {
+        // low angle looking up at the target held overhead
+        desired.copy(p.pos).addScaledVector(flat, 38).addScaledVector(side, 14).addScaledVector(UPV, -10);
+        target = p.pos.clone().add(new THREE.Vector3(0, 12, 0)); fov = 58;
+      } else if (shot === "crushThrow") {
+        desired.copy(p.pos).addScaledVector(side, 60).addScaledVector(flat, 30).addScaledVector(UPV, 20);
+        target = tgt.clone(); fov = 62; k = cut ? 1 : 1 - Math.exp(-10 * dt);
+      } else {
+        const u = Math.min(1, (world.t - s.impactAt) / 1.6);
+        desired.copy(s.impactPos).addScaledVector(side, 70).addScaledVector(flat, -40).add(new THREE.Vector3(0, 14 + u * 12, 0));
+        target = s.impactPos.clone().add(new THREE.Vector3(0, 6, 0)); fov = 60; k = cut ? 1 : 1 - Math.exp(-4 * dt);
+      }
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
     } else if (world.phantom && world.mythicMecha) {
       // PHANTOM STRIKE: a different camera for every beat, hard cuts between them
       const ph = world.phantom;
@@ -959,6 +1044,7 @@ function CameraRig({ world }: { world: World }) {
       if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0));
     }
     if (!world.phantom) lastPhantomShot = "";
+    if (!world.grauySkill) lastGrauyShot = "";
     // melee / slam impact: short camera shake
     const shakeT = world.t - world.mechaImpactAt;
     if (world.mythicMecha && shakeT >= 0 && shakeT < 0.32 && world.cam !== "cockpit") {
@@ -1115,6 +1201,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="kill-fx"><GrezyKillBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="mythic-fx"><MythicKillBlasts world={world} /></SafeBoundary>
+      {world.isGrauy && <SafeBoundary name="grauy-fx"><GrauyFx world={world} /></SafeBoundary>}
       <CameraRig world={world} />
       <HudProjection world={world} />
       {usePost && graphics && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={msaaSamples} config={graphics} /></SafeBoundary>}

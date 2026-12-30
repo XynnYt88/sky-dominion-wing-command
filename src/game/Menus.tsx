@@ -8,6 +8,7 @@ import { ACHIEVEMENTS, AIRCRAFT, MAPS, MISSIONS, PAINTS, QUALITY, RANKS, SPECIAL
 import { GlbModel } from "./Models";
 import { go, missionUnlocked, state, update, useGame } from "./store";
 import mythicLogoUrl from "@/assets/fx/mythic-logo.gif";
+import grauyLogoUrl from "@/assets/fx/grauy-mythic-emblem.gif";
 import cgCoinUrl from "@/assets/shop/cg-coin.webp";
 import { sfx } from "./audio";
 import { MenuBackdrop } from "./MenuBackdrop";
@@ -173,6 +174,7 @@ export function Hangar() {
       <div className="hangar-view">
         <HangarScene id={sel} tint={tint} />
         {sel === "mythic34" && <img src={mythicLogoUrl} alt="MYTHIC" className="hangar-mythic-logo" />}
+        {sel === "grauy36" && <img src={grauyLogoUrl} alt="GRAUY-36 MYTHIC" className="hangar-mythic-logo" />}
       </div>
       <div className="hangar-side mil-panel">
         <div className="tabs">
@@ -243,6 +245,12 @@ export function Hangar() {
               <div className="mythic-hangar-badge">
                 <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />
                 <small>Crimson Blade missile · 680 m/s · 260 dmg · Quad sequential afterburners. Armor 8s + radar stealth at kill 10 and kill 20, +5% hull per kill, Phase Cloak 20s (G), Disi 20× Misil destroys 4 enemies, 20s cooldown (H). Hangar tint is locked to preserve Mythic armor.</small>
+              </div>
+            )}
+            {sel === "grauy36" && (
+              <div className="mythic-hangar-badge">
+                <img src={grauyLogoUrl} alt="GRAUY-36 MYTHIC" className="mythic-logo-sm" />
+                <small>Starfire missile · 700 m/s · 270 dmg · twin Void afterburners. Transforms into the Void Seraph mecha: 12,000 HP, shield every 10 kills, no fall damage, walks on water. Skills: Flash Slash 20s (5), Sky Grab Missile 40s (6), Cross Laser 30s (7), Grab & Crush 45s (8).</small>
               </div>
             )}
             {(sel === "grezy345" || sel === "yugyu820") && (

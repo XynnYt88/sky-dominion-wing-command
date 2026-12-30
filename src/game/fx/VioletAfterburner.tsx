@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import flameSheetUrl from "@/assets/fx/grezy-flame-sheet.webp";
+import voidSheetUrl from "@/assets/fx/grauy-flame-sheet.webp";
 import yugyuSheetUrl from "@/assets/fx/yugyu-flame-sheet.webp";
 import type { World } from "../world";
 import { ShockDiamonds, updateShockDiamonds } from "./ShockDiamonds";
@@ -25,8 +26,8 @@ void main() {
   gl_FragColor = vec4(c * uIntensity, 1.0);
 }`;
 
-export type FlameSheet = "grezy" | "yugyu";
-const SHEET_URLS: Record<FlameSheet, string> = { grezy: flameSheetUrl, yugyu: yugyuSheetUrl };
+export type FlameSheet = "grezy" | "yugyu" | "void";
+const SHEET_URLS: Record<FlameSheet, string> = { grezy: flameSheetUrl, yugyu: yugyuSheetUrl, void: voidSheetUrl };
 const sharedTex: Partial<Record<FlameSheet, THREE.Texture>> = {};
 function flameTexture(sheet: FlameSheet) {
   let tex = sharedTex[sheet];
