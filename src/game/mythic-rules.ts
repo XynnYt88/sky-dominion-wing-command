@@ -4,6 +4,11 @@
  */
 
 export const MYTHIC_ID = "mythic34" as const;
+/** GRAUY-36 MYTHIC (Void Seraph): second Mythic jet, sold through its own guaranteed event spin. */
+export const GRAUY_ID = "grauy36" as const;
+/** Every Mythic jet shares the transforming mecha systems. */
+export const MYTHIC_JETS: readonly string[] = [MYTHIC_ID, GRAUY_ID];
+export const isMythicJet = (id: string) => MYTHIC_JETS.includes(id);
 export const MYTHIC_SPIN_10_COST = 329;
 export const MYTHIC_DUPLICATE_REFUND = 120;
 
@@ -193,11 +198,12 @@ export function spinMythic10(
   cg: number,
   owned: string[],
   rng: () => number = Math.random,
+  jetId: string = MYTHIC_ID,
 ): { cg: number; owned: string[]; results: MythicSpinItem[] } | null {
   if (!canAffordMythicSpin(cg)) return null;
   let nextCg = Math.max(0, cg - MYTHIC_SPIN_10_COST);
-  const alreadyOwned = owned.includes(MYTHIC_ID);
-  const nextOwned = alreadyOwned ? [...owned] : [...owned, MYTHIC_ID];
+  const alreadyOwned = owned.includes(jetId);
+  const nextOwned = alreadyOwned ? [...owned] : [...owned, jetId];
   const results: MythicSpinItem[] = [];
 
   // Put Mythic reveal as the dramatic final card (slot 9)

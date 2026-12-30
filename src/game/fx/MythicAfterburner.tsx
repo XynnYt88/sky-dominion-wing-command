@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import flameSheetUrl from "@/assets/fx/mythic-flame-sheet.webp";
 import bladeSheetUrl from "@/assets/fx/mythic-blade-sheet.webp";
+import voidFlameSheetUrl from "@/assets/fx/grauy-flame-sheet.webp";
 import type { World } from "../world";
 import { state } from "../store";
 import { computeMythicAfterburner } from "../mythic-rules";
@@ -25,6 +26,8 @@ uniform float uFrame;
 uniform float uTime;
 uniform float uIntensity;
 uniform float uBoost;
+uniform vec3 uTint;
+uniform vec3 uMid;
 varying vec2 vUv;
 
 float hash(vec2 p) {
@@ -54,8 +57,8 @@ void main() {
   // Taper sharp tail and brighten crimson -> orange -> white-hot core
   float tailFade = smoothstep(0.0, 0.85, vUv.x);
   float coreBand = pow(max(0.0, 1.0 - abs(vUv.y - 0.5) * 2.1), 2.5);
-  vec3 crimson = vec3(1.0, 0.08, 0.06);
-  vec3 orange = vec3(1.0, 0.42, 0.08);
+  vec3 crimson = uTint;
+  vec3 orange = uMid;
   vec3 hotCore = vec3(1.0, 0.96, 0.92);
 
   vec3 col = mix(tex.rgb, crimson, 0.25);
@@ -70,17 +73,33 @@ const auraFrag = /* glsl */ `
 uniform sampler2D uMap;
 uniform float uFrame;
 uniform float uOpacity;
+uniform vec3 uTint;
 varying vec2 vUv;
 void main() {
   float cx = mod(uFrame, ${COLS}.0);
   float cy = floor(uFrame / ${COLS}.0);
   vec2 uv = vec2((cx + vUv.x) / ${COLS}.0, (${ROWS - 1}.0 - cy + vUv.y) / ${ROWS}.0);
   vec4 tex = texture2D(uMap, uv);
-  vec3 col = mix(tex.rgb, vec3(1.0, 0.12, 0.14), 0.35);
+  vec3 col = mix(tex.rgb, uTint, 0.35);
   gl_FragColor = vec4(col * 1.2, tex.a * uOpacity);
 }`;
 
 let cachedFlameTex: THREE.Texture | null = null;
+let cachedVoidTex: THREE.Texture | null = null;
+function getVoidFlameTex() {
+  if (!cachedVoidTex) {
+    cachedVoidTex = new THREE.TextureLoader().load(voidFlameSheetUrl);
+    cachedVoidTex.colorSpace = THREE.SRGBColorSpace;
+    cachedVoidTex.generateMipmaps = false;
+    cachedVoidTex.minFilter = THREE.LinearFilter;
+  }
+  return cachedVoidTex;
+}
+/** Flame palettes: crimson (MYTHIC-GYHU 34) and void purple / cyan / magenta (GRAUY-36). */
+const PALETTE = {
+  crimson: { tint: new THREE.Color(1.0, 0.08, 0.06), mid: new THREE.Color(1.0, 0.42, 0.08), aura: new THREE.Color(1.0, 0.12, 0.14), glow: "#ff3b28", particle: "#ff6638" },
+  void: { tint: new THREE.Color(0.55, 0.12, 1.0), mid: new THREE.Color(1.0, 0.25, 0.85), aura: new THREE.Color(0.45, 0.2, 1.0), glow: "#9a5cff", particle: "#6fe8ff" },
+} as const;
 let cachedBladeTex: THREE.Texture | null = null;
 let cachedGlowTex: THREE.Texture | null = null;
 
@@ -144,10 +163,13 @@ const _weights: [number, number, number, number] = [1, 1, 1, 1];
 export function MythicAfterburner({
   world,
   nozzles,
+  variant = "crimson",
 }: {
   world: World;
   nozzles: [number, number, number][];
+  variant?: "crimson" | "void";
 }) {
+  const pal = PALETTE[variant];
   const socketRefs = useRef<(THREE.Group | null)[]>([]);
   const flameRefs = useRef<(THREE.Mesh | null)[]>([]);
   const glowRefs = useRef<(THREE.Sprite | null)[]>([]);
@@ -193,7 +215,7 @@ export function MythicAfterburner({
     a.dispose();
     b.dispose();
 
-    const tex = getFlameTex();
+    const tex = variant === "void" ? getVoidFlameTex() : getFlameTex();
     const fMats = nozzles.map(
       () =>
         new THREE.ShaderMaterial({
@@ -205,6 +227,8 @@ export function MythicAfterburner({
             uTime: { value: 0 },
             uIntensity: { value: 1 },
             uBoost: { value: 0 },
+            uTint: { value: pal.tint },
+            uMid: { value: pal.mid },
           },
           transparent: true,
           depthWrite: false,
@@ -219,7 +243,7 @@ export function MythicAfterburner({
       () =>
         new THREE.SpriteMaterial({
           map: gTex,
-          color: "#ff3b28",
+          color: pal.glow,
           transparent: true,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
@@ -231,7 +255,7 @@ export function MythicAfterburner({
     const am = new THREE.ShaderMaterial({
       vertexShader: flameVert,
       fragmentShader: auraFrag,
-      uniforms: { uMap: { value: getBladeTex() }, uFrame: { value: 0 }, uOpacity: { value: 0.25 } },
+      uniforms: { uMap: { value: getBladeTex() }, uFrame: { value: 0 }, uOpacity: { value: 0.25 }, uTint: { value: pal.aura } },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -241,7 +265,7 @@ export function MythicAfterburner({
 
     const pg = new THREE.OctahedronGeometry(1, 0);
     const pm = new THREE.MeshBasicMaterial({
-      color: "#ff6638",
+      color: pal.particle,
       transparent: true,
       opacity: 0.85,
       blending: THREE.AdditiveBlending,
@@ -250,7 +274,7 @@ export function MythicAfterburner({
     });
 
     return { flameGeo: merged, flameMats: fMats, glowMats: gMats, auraGeo: ag, auraMat: am, pGeo: pg, pMat: pm };
-  }, [nozzles]);
+  }, [nozzles, pal]);
 
   useEffect(
     () => () => {
@@ -282,7 +306,8 @@ export function MythicAfterburner({
       const glow = glowRefs.current[i];
       const fm = flameMats[i]!;
       const gm = glowMats[i]!;
-      const w = abRes.weights[i % 4] ?? 1;
+      // twin-nozzle jets fold the quad sequence onto two exhausts so both always burn
+      const w = nozzles.length === 2 ? Math.max(abRes.weights[i] ?? 1, abRes.weights[i + 2] ?? 1) : abRes.weights[i % 4] ?? 1;
 
       if (grp) {
         grp.visible = cfg.enabled;
@@ -339,7 +364,7 @@ export function MythicAfterburner({
         const nIdx = p.nozzle % nozzles.length;
         const n = nozzles[nIdx]!;
         const sock = cfg.sockets[nIdx];
-        const w = abRes.weights[nIdx % 4] ?? 1;
+        const w = nozzles.length === 2 ? Math.max(abRes.weights[nIdx] ?? 1, abRes.weights[nIdx + 2] ?? 1) : abRes.weights[nIdx % 4] ?? 1;
         const ox = sock?.offset[0] ?? 0;
         const oy = sock?.offset[1] ?? 0;
         const oz = sock?.offset[2] ?? 0;

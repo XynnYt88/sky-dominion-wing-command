@@ -258,7 +258,7 @@ function Flyby({ aircraftId }: { aircraftId: string }) {
         </Suspense>
         <SafeBoundary name="menu-flame">
           {ac.fx === "mythic" ? (
-            <MythicAfterburner world={w} nozzles={ac.nozzles} />
+            <MythicAfterburner world={w} nozzles={ac.nozzles} variant={ac.flame === "void" ? "void" : "crimson"} />
           ) : ac.fx === "violet" ? (
             <VioletAfterburner world={w} nozzles={ac.nozzles} sheet={ac.flame ?? "grezy"} />
           ) : (

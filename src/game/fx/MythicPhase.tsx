@@ -53,7 +53,7 @@ export function MythicPhase({ world }: { world: World }) {
 
   const capture = () => {
     const parent = root.current?.parent;
-    const model = parent?.getObjectByName("model-mythic34") ?? null;
+    const model = parent?.getObjectByName(`model-${world.ac.id}`) ?? null;
     if (!model || model === state.current.model) return;
     // model (re)loaded: rebuild outline edges and remember the original material settings
     for (const l of state.current.lines) {

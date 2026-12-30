@@ -41,13 +41,24 @@ export const MYTHIC_MISSILE = {
   splashRatio: 0.5,
 } as const;
 
-export type SignatureMissile = typeof GREZY_MISSILE | typeof YUGYU_MISSILE | typeof MYTHIC_MISSILE;
+/** GRAUY-36 MYTHIC: Neon Starfire missile with a purple / cyan / magenta comet trail. */
+export const STARFIRE_MISSILE = {
+  model: "starfire" as const,
+  speed: 700,
+  damage: 270,
+  blastRadius: 150,
+  blastScale: 2.4,
+  splashRatio: 0.5,
+} as const;
+
+export type SignatureMissile = typeof GREZY_MISSILE | typeof YUGYU_MISSILE | typeof MYTHIC_MISSILE | typeof STARFIRE_MISSILE;
 
 /** Aircraft that carry their own signature missile instead of the selected weapon's model and stats. */
 export function signatureMissile(aircraftId: string): SignatureMissile | null {
   if (aircraftId === "grezy345") return GREZY_MISSILE;
   if (aircraftId === "yugyu820") return YUGYU_MISSILE;
   if (aircraftId === "mythic34") return MYTHIC_MISSILE;
+  if (aircraftId === "grauy36") return STARFIRE_MISSILE;
   return null;
 }
 

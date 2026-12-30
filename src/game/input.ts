@@ -26,6 +26,10 @@ export const input = {
   mechaRun: false, // edge · Mythic Mecha auto-run toggle on foot
   mechaHop: false, // edge · Mythic Mecha Gundam-style boost jump on foot
   phantom: false, // edge · Mythic Mecha Phantom Strike (teleport, crush, throw, ground slam)
+  skill1: false, // edge · GRAUY-36 Mythic Flash Slash
+  skill2: false, // edge · GRAUY-36 Sky Grab Missile Execution
+  skill3: false, // edge · GRAUY-36 Mythic Cross Laser
+  skill4: false, // edge · GRAUY-36 Mythic Grab & Crush
   joyActive: false,
 };
 
@@ -53,6 +57,10 @@ export function bindKeyboard(onPause: () => void) {
     if (e.code === "Digit2") input.mechaRun = true;
     if (e.code === "Digit3") input.mechaHop = true;
     if (e.code === "Digit4") input.phantom = true;
+    if (e.code === "Digit5") input.skill1 = true;
+    if (e.code === "Digit6") input.skill2 = true;
+    if (e.code === "Digit7") input.skill3 = true;
+    if (e.code === "Digit8") input.skill4 = true;
     if (e.code === "Escape" || e.code === "KeyP") onPause();
     if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
   };

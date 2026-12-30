@@ -5,6 +5,37 @@ import { BONES, type BoneKey, type Pose } from "./poses";
 export const MECH_URL = "/models/crimson-obsidian-mech.glb";
 export const MECH_SCALE = 9; // 1.9 m source → ~17 m tall mech
 
+/** Per-model setup: the GLB, its scale and where the bolt-on pods / thrusters sit (source metres). */
+export interface RobotSpec {
+  url: string;
+  scale: number;
+  /** Which of the model's own texture details become the pulsing emissive layer. */
+  glow: "red" | "void";
+  shoulder: [number, number, number];
+  back: [number, number, number];
+  podSize: number;
+  thrustBack: [number, number, number];
+  foot: [number, number, number];
+  /** Height of the ankle bone above the soles. */
+  footY: number;
+  palette: { core: [number, number, number]; mid: [number, number, number]; tip: [number, number, number]; light: number; trim: number };
+}
+
+export const CRIMSON_SPEC: RobotSpec = {
+  url: MECH_URL, scale: MECH_SCALE, glow: "red",
+  shoulder: [0.4, 1.625, 0], back: [0, 1.47, -0.15], podSize: 1,
+  thrustBack: [0.09, 1.36, -0.15], foot: [0.334, 0.12, 0], footY: 0.193,
+  palette: { core: [1, 0.95, 0.85], mid: [1, 0.42, 0.12], tip: [0.9, 0.06, 0.03], light: 0xff5a20, trim: 0xff1a0a },
+};
+
+/** GRAUY-36 MYTHIC: the user's original Meshy "Neon Void Seraph" (1.7 m source → ~17 m). */
+export const VOID_SERAPH_SPEC: RobotSpec = {
+  url: "/models/void-seraph-mech.glb", scale: 10, glow: "void",
+  shoulder: [0.27, 1.405, 0.0], back: [0, 1.3, -0.07], podSize: 0.85,
+  thrustBack: [0.08, 1.2, -0.08], foot: [0.272, 0.13, -0.04], footY: 0.206,
+  palette: { core: [0.92, 0.95, 1], mid: [0.75, 0.3, 1], tip: [0.2, 0.75, 1], light: 0x9a5cff, trim: 0xb04cff },
+};
+
 const BONE_NAMES: Record<BoneKey, string> = {
   hips: "Hips", spine: "Spine", spine1: "Spine1", spine2: "Spine2", neck: "Neck", head: "Head",
   lSh: "LeftShoulder", lArm: "LeftArm", lFore: "LeftForeArm", lHand: "LeftHand",
@@ -49,9 +80,18 @@ export class Robot {
   fist = { l: 0.4, r: 0.4 };
   private drop = 0;
   private modelOffset = new THREE.Group();
+  readonly spec: RobotSpec;
+  /** Props (e.g. a sword) placed in source / bind-pose space and attached to a bone during load. */
+  restProps: { obj: THREE.Object3D; bone: BoneKey }[] = [];
+  constructor(spec: RobotSpec = CRIMSON_SPEC) {
+    this.spec = spec;
+    this.thrustLight.color.setHex(spec.palette.light);
+    this.coreLight.color.setHex(spec.palette.trim);
+    this.redGlow.emissive.setHex(spec.palette.trim);
+  }
 
   async load(onProgress: (p: number) => void) {
-    const gltf = await new GLTFLoader().loadAsync(MECH_URL, (e) => e.total && onProgress(e.loaded / e.total));
+    const gltf = await new GLTFLoader().loadAsync(this.spec.url, (e) => e.total && onProgress(e.loaded / e.total));
     this.model = gltf.scene;
     this.model.updateMatrixWorld(true);
     const byName = new Map<string, THREE.Bone>();
@@ -92,6 +132,11 @@ export class Robot {
     this.buildGlow();
     this.buildLaunchers();
     this.buildThrusters();
+    for (const pr of this.restProps) {
+      this.model.add(pr.obj);
+      pr.obj.updateMatrixWorld(true);
+      this.bones[pr.bone].bone.attach(pr.obj);
+    }
     const chest = this.bones.spine2.bone;
     this.coreLight.position.set(0, 0.05, 0.25);
     chest.add(this.coreLight);
@@ -99,8 +144,8 @@ export class Robot {
     this.root.add(this.thrustLight);
 
     this.modelOffset.add(this.model);
-    this.modelOffset.position.y = -this.hipHeight * MECH_SCALE;
-    this.modelOffset.scale.setScalar(MECH_SCALE);
+    this.modelOffset.position.y = -this.hipHeight * this.spec.scale;
+    this.modelOffset.scale.setScalar(this.spec.scale);
     this.root.add(this.modelOffset);
   }
 
@@ -135,8 +180,15 @@ export class Robot {
         const d = g.getImageData(0, 0, s, s);
         for (let i = 0; i < d.data.length; i += 4) {
           const r = d.data[i]!, gg = d.data[i + 1]!, b = d.data[i + 2]!;
-          const red = r > 120 && r > gg * 2.1 && r > b * 2.1 ? Math.min(255, (r - Math.max(gg, b)) * 1.6) : 0;
-          d.data[i] = red; d.data[i + 1] = red * 0.12; d.data[i + 2] = red * 0.06; d.data[i + 3] = 255;
+          if (this.spec.glow === "void") {
+            // purple, magenta and cyan neon lines keep their own hue
+            const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+            const neon = mx > 110 && mx - mn > 70 && (b > gg * 1.25 || r > gg * 1.6) ? Math.min(1, ((mx - mn) / 255) * 2.2) : 0;
+            d.data[i] = r * neon; d.data[i + 1] = gg * neon; d.data[i + 2] = b * neon; d.data[i + 3] = 255;
+          } else {
+            const red = r > 120 && r > gg * 2.1 && r > b * 2.1 ? Math.min(255, (r - Math.max(gg, b)) * 1.6) : 0;
+            d.data[i] = red; d.data[i + 1] = red * 0.12; d.data[i + 2] = red * 0.06; d.data[i + 3] = 255;
+          }
         }
         g.putImageData(d, 0, 0);
         const tex = new THREE.CanvasTexture(c);
@@ -210,19 +262,21 @@ export class Robot {
       parent.attach(group);
       this.launchers.push({ group, lid, lift, tubes, open: 0 });
     };
-    mk(this.bones.lSh.bone, new THREE.Vector3(0.4, 1.625, 0.0), 0.16, 0.2, "shoulder", 1);
-    mk(this.bones.rSh.bone, new THREE.Vector3(-0.4, 1.625, 0.0), 0.16, 0.2, "shoulder", -1);
-    mk(this.bones.spine2.bone, new THREE.Vector3(0, 1.47, -0.15), 0.2, 0.16, "back", 0);
+    const { shoulder: sh, back: bk, podSize: k } = this.spec;
+    mk(this.bones.lSh.bone, new THREE.Vector3(sh[0], sh[1], sh[2]), 0.16 * k, 0.2 * k, "shoulder", 1);
+    mk(this.bones.rSh.bone, new THREE.Vector3(-sh[0], sh[1], sh[2]), 0.16 * k, 0.2 * k, "shoulder", -1);
+    mk(this.bones.spine2.bone, new THREE.Vector3(bk[0], bk[1], bk[2]), 0.2 * k, 0.16 * k, "back", 0);
   }
 
   private buildThrusters() {
+    const pal = this.spec.palette;
     const mat = () => new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       uniforms: { time: { value: 0 }, power: { value: 0 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `uniform float time; uniform float power; varying vec2 vUv;
         void main(){ float y = vUv.y; float flick = 0.75 + 0.25*sin(time*60.0 + vUv.x*30.0) * sin(time*37.0);
-          vec3 core = vec3(1.0,0.95,0.85); vec3 mid = vec3(1.0,0.42,0.12); vec3 tip = vec3(0.9,0.06,0.03);
+          vec3 core = vec3(${pal.core.join(",")}); vec3 mid = vec3(${pal.mid.join(",")}); vec3 tip = vec3(${pal.tip.join(",")});
           vec3 c = mix(core, mid, smoothstep(0.0,0.35,y)); c = mix(c, tip, smoothstep(0.35,1.0,y));
           float a = (1.0 - y) * power * flick; gl_FragColor = vec4(c * 1.6, a); }`,
     });
@@ -240,10 +294,11 @@ export class Robot {
       this.thrusters.push({ mesh, mat: m, base: len });
     };
     const back = new THREE.Vector3(0, -0.8, -0.6);
-    add(this.bones.spine2.bone, new THREE.Vector3(0.09, 1.36, -0.15), back, 0.035, 0.32);
-    add(this.bones.spine2.bone, new THREE.Vector3(-0.09, 1.36, -0.15), back, 0.035, 0.32);
-    add(this.bones.lFoot.bone, new THREE.Vector3(0.334, 0.12, 0.0), new THREE.Vector3(0, -1, -0.15), 0.04, 0.34);
-    add(this.bones.rFoot.bone, new THREE.Vector3(-0.334, 0.12, 0.0), new THREE.Vector3(0, -1, -0.15), 0.04, 0.34);
+    const tb = this.spec.thrustBack, ft = this.spec.foot;
+    add(this.bones.spine2.bone, new THREE.Vector3(tb[0], tb[1], tb[2]), back, 0.035, 0.32);
+    add(this.bones.spine2.bone, new THREE.Vector3(-tb[0], tb[1], tb[2]), back, 0.035, 0.32);
+    add(this.bones.lFoot.bone, new THREE.Vector3(ft[0], ft[1], ft[2]), new THREE.Vector3(0, -1, -0.15), 0.04, 0.34);
+    add(this.bones.rFoot.bone, new THREE.Vector3(-ft[0], ft[1], ft[2]), new THREE.Vector3(0, -1, -0.15), 0.04, 0.34);
   }
 
   // ---------------- per-frame ----------------
@@ -273,7 +328,7 @@ export class Robot {
     this.fist.l += ((pose.fistL ?? 0.4) - this.fist.l) * a;
     this.fist.r += ((pose.fistR ?? 0.4) - this.fist.r) * a;
     this.applyFingers();
-    this.modelOffset.position.y = -(this.hipHeight + this.drop * this.procWeight) * MECH_SCALE;
+    this.modelOffset.position.y = -(this.hipHeight + this.drop * this.procWeight) * this.spec.scale;
   }
 
   /** Extra rotations layered after the pose (e.g. holding a jet overhead while walking). */
@@ -353,7 +408,7 @@ export class Robot {
     for (const [a, b, c] of [["lUpLeg", "lLeg", "lFoot"], ["rUpLeg", "rLeg", "rFoot"]] as [BoneKey, BoneKey, BoneKey][]) {
       const foot = this.bones[c].bone.getWorldPosition(new THREE.Vector3());
       const target = foot.clone();
-      target.y = groundY + 0.193 * MECH_SCALE;
+      target.y = groundY + this.spec.footY * this.spec.scale;
       if (Math.abs(target.y - foot.y) < 0.02) continue;
       this.twoBoneIK(a, b, c, target, weight);
     }
@@ -393,7 +448,7 @@ export class Robot {
 
   setGlow(intensity: number) {
     for (const m of this.glowMats) m.emissiveIntensity = intensity;
-    this.coreLight.intensity = intensity * 1.2 * MECH_SCALE * MECH_SCALE * 0.4;
+    this.coreLight.intensity = intensity * 1.2 * this.spec.scale * this.spec.scale * 0.4;
   }
 
   /** World-space tube muzzles (position + launch direction) of every opened pod. */

@@ -22,12 +22,15 @@ import cgCoinUrl from "@/assets/shop/cg-coin.webp";
 import mythicArtUrl from "@/assets/shop/mythic-art.webp";
 import grezyArtUrl from "@/assets/shop/grezy-art.webp";
 import yugyuArtUrl from "@/assets/shop/yugyu-art.webp";
+import grauyArtUrl from "@/assets/shop/grauy-art.webp";
+import grauyLogoUrl from "@/assets/fx/grauy-mythic-emblem.gif";
 import { Eye } from "lucide-react";
-import { MYTHIC_ID, MYTHIC_SPIN_10_COST, canAffordMythicSpin, spinMythic10, type MythicSpinItem } from "./mythic-rules";
+import { GRAUY_ID, MYTHIC_ID, MYTHIC_SPIN_10_COST, canAffordMythicSpin, spinMythic10, type MythicSpinItem } from "./mythic-rules";
 
-const JET_ART: Record<string, string> = { mythic34: mythicArtUrl, grezy345: grezyArtUrl, yugyu820: yugyuArtUrl };
+const JET_ART: Record<string, string> = { mythic34: mythicArtUrl, grauy36: grauyArtUrl, grezy345: grezyArtUrl, yugyu820: yugyuArtUrl };
 const JET_NAME: Record<string, [string, string]> = {
   mythic34: ["MYTHIC-GYHU 34", "Crimson Starblade"],
+  grauy36: ["GRAUY-36 MYTHIC", "Void Seraph · Neon Talon"],
   grezy345: ["Grezy-345", "Violet Starblade"],
   yugyu820: ["Yugyu 820", "Neon Talon Apex"],
 };
@@ -85,7 +88,7 @@ function ResultCard({ r, i }: { r: SpinResult; i: number }) {
   );
 }
 
-type EventId = "mythic" | "void";
+type EventId = "mythic" | "void" | "grauy";
 
 export function Shop() {
   const g = useGame();
@@ -101,8 +104,10 @@ export function Shop() {
   const pity = s.pity ?? 0;
   const cg = s.cg ?? 0;
 
-  const doMythicSpin = () => {
-    const r = spinMythic10(cg, s.owned);
+  const [mythicJet, setMythicJet] = useState<string>(MYTHIC_ID);
+  const doMythicSpin = (jetId: string = MYTHIC_ID) => {
+    const r = spinMythic10(cg, s.owned, Math.random, jetId);
+    setMythicJet(jetId);
     if (!r) return;
     sfx.click();
     update((st) => {
@@ -150,6 +155,10 @@ export function Shop() {
               <img src={mythicLogoUrl} alt="MYTHIC" />
               <span>MYTHIC EVENT</span>
             </button>
+            <button className={`ml-event-tab ${event === "grauy" ? "on" : ""}`} onClick={() => { sfx.click(); setEvent("grauy"); }} style={{ backgroundImage: `url(${grauyArtUrl})` }}>
+              <img src={grauyLogoUrl} alt="GRAUY-36 MYTHIC" />
+              <span>GRAUY-36 EVENT</span>
+            </button>
             <button className={`ml-event-tab ${event === "void" ? "on" : ""}`} onClick={() => { sfx.click(); setEvent("void"); }} style={{ backgroundImage: `url(${yugyuArtUrl})` }}>
               <span>VOID WING PULL</span>
             </button>
@@ -168,7 +177,19 @@ export function Shop() {
               </div>
               <Nameplate id={MYTHIC_ID} owned={s.owned.includes(MYTHIC_ID)} onEye={() => setPreview(MYTHIC_ID)} />
               <div className="ml-prices">
-                <PricePill cost={MYTHIC_SPIN_10_COST} was={LIST_PRICE.mythic} count="10X" gold disabled={!canAffordMythicSpin(cg)} onClick={doMythicSpin} />
+                <PricePill cost={MYTHIC_SPIN_10_COST} was={LIST_PRICE.mythic} count="10X" gold disabled={!canAffordMythicSpin(cg)} onClick={() => doMythicSpin()} />
+              </div>
+            </section>
+          ) : event === "grauy" ? (
+            <section className="ml-stage mythic grauy" style={{ backgroundImage: `url(${grauyArtUrl})` }}>
+              <img src={grauyLogoUrl} alt="GRAUY-36 MYTHIC" className="ml-stage-logo" />
+              <div className="ml-stage-copy">
+                <small>Guaranteed in Spin 10×</small>
+                <p>Mecha 12,000 HP · shield every 10 kills · Flash Slash · Sky Grab · Cross Laser · Grab & Crush</p>
+              </div>
+              <Nameplate id={GRAUY_ID} owned={s.owned.includes(GRAUY_ID as never)} onEye={() => setPreview(GRAUY_ID)} />
+              <div className="ml-prices">
+                <PricePill cost={MYTHIC_SPIN_10_COST} was={LIST_PRICE.mythic} count="10X" gold disabled={!canAffordMythicSpin(cg)} onClick={() => doMythicSpin(GRAUY_ID)} />
               </div>
             </section>
           ) : (
@@ -249,8 +270,13 @@ export function Shop() {
                 <div className="ml-store">
                   <div className="ml-store-card big" style={{ backgroundImage: `url(${mythicArtUrl})` }}>
                     <span className="ml-store-name">MYTHIC-GYHU 34</span>
-                    <button className="ml-store-price" disabled={!canAffordMythicSpin(cg)} onClick={doMythicSpin}><Coin size={22} /> {MYTHIC_SPIN_10_COST}</button>
+                    <button className="ml-store-price" disabled={!canAffordMythicSpin(cg)} onClick={() => doMythicSpin()}><Coin size={22} /> {MYTHIC_SPIN_10_COST}</button>
                     <small className="ml-store-note">{s.owned.includes(MYTHIC_ID) ? `Owned · duplicate → +${120} CG` : "Spin 10× · guaranteed"}</small>
+                  </div>
+                  <div className="ml-store-card big" style={{ backgroundImage: `url(${grauyArtUrl})` }}>
+                    <span className="ml-store-name">GRAUY-36 MYTHIC</span>
+                    <button className="ml-store-price" disabled={!canAffordMythicSpin(cg)} onClick={() => doMythicSpin(GRAUY_ID)}><Coin size={22} /> {MYTHIC_SPIN_10_COST}</button>
+                    <small className="ml-store-note">{s.owned.includes(GRAUY_ID as never) ? `Owned · duplicate → +${120} CG` : "Spin 10× · guaranteed"}</small>
                   </div>
                   {GACHA_JETS.map((j) => (
                     <div key={j} className="ml-store-card" style={{ backgroundImage: `url(${JET_ART[j]})` }}>
@@ -263,6 +289,7 @@ export function Shop() {
               ) : (
                 <div className="ml-rewards">
                   <div className="ml-reward jet"><b>Mythic Spin 10×</b><span>MYTHIC-GYHU 34 guaranteed · other 9 slots CG</span></div>
+                  <div className="ml-reward jet"><b>GRAUY-36 Spin 10×</b><span>GRAUY-36 MYTHIC guaranteed · other 9 slots CG</span></div>
                   <div className="ml-reward jet"><b>Void Wing jet</b><span>{Math.round(JET_RATE * 100)}% per spin · guaranteed within {PITY_LIMIT}</span></div>
                   {CG_REWARDS.map((r) => <div key={r.cg} className="ml-reward"><Coin size={22} /><b>+{r.cg} CG</b><span>{Math.round(r.weight * 100)}%</span></div>)}
                   <small className="desc">Earn CG by flying missions: +20 CG per win and +2 CG per kill.</small>
@@ -277,6 +304,7 @@ export function Shop() {
           <div className="overlay spin-overlay" onClick={() => setPreview(null)}>
             <div className="ml-preview" onClick={(e) => e.stopPropagation()}>
               {preview === MYTHIC_ID && <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-sm" />}
+              {preview === GRAUY_ID && <img src={grauyLogoUrl} alt="GRAUY-36 MYTHIC" className="mythic-logo-sm" />}
               <div className="ml-preview-view"><HangarScene id={preview} tint="#ffffff" /></div>
               <button className="mil-btn primary" onClick={() => setPreview(null)}>Close</button>
             </div>
@@ -287,13 +315,13 @@ export function Shop() {
         createPortal(
           <div className="overlay spin-overlay" onClick={() => setMythicResults(null)}>
             <div className="spin-reveal mythic-reveal" onClick={(e) => e.stopPropagation()}>
-              <img src={mythicLogoUrl} alt="MYTHIC" className="mythic-logo-lg" />
-              <h2 className="mil-title">MYTHIC-GYHU 34</h2>
+              <img src={mythicJet === GRAUY_ID ? grauyLogoUrl : mythicLogoUrl} alt="MYTHIC" className="mythic-logo-lg" />
+              <h2 className="mil-title">{JET_NAME[mythicJet]?.[0]}</h2>
               <div className="spin-cards n10">
                 {mythicResults.map((r, i) => (
                   <div key={i} className={`spin-card ${r.kind === "mythic" ? "jet mythic-card" : "cg"}`} style={{ animationDelay: `${i * 80}ms` }}>
-                    {r.kind === "mythic" ? <span className="ml-card-art" style={{ backgroundImage: `url(${mythicArtUrl})` }} /> : <Coin size={40} />}
-                    <b>{r.kind === "mythic" ? "MYTHIC-GYHU 34" : `+${r.cg} CG`}</b>
+                    {r.kind === "mythic" ? <span className="ml-card-art" style={{ backgroundImage: `url(${JET_ART[mythicJet]})` }} /> : <Coin size={40} />}
+                    <b>{r.kind === "mythic" ? JET_NAME[mythicJet]?.[0] : `+${r.cg} CG`}</b>
                     <small>{r.kind === "mythic" ? (r.duplicate ? `Owned · +${r.refund} CG` : "MYTHIC UNLOCKED") : "COIN GENERAL"}</small>
                   </div>
                 ))}

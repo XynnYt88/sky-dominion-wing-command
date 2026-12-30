@@ -10,6 +10,7 @@ import type { World } from "./world";
 import { Eye, Camera, Circle, Square, Download, RotateCcw, ChevronLeft, ChevronRight, ChevronUp, ChevronDown } from "lucide-react";
 import { PSM } from "./psm-rules";
 import { killsToNextArmor } from "./mythic-rules";
+import { GRAUY_SKILLS, grauyCooldownFill, grauyCooldownLeft } from "./grauy-rules";
 import { MECHA_SHIELD, MECHA_SHIELD_KILLS, cooldownLeft, killsToNextShield } from "./mecha-combat-rules";
 import { CONTROL_SIZE, getControlLayout, type ControlId, type ControlLayout } from "./controls-layout";
 
@@ -235,11 +236,39 @@ function MythicButtons({ world, layout }: { world: World; layout: ControlLayout 
       <At id="cobra" layout={layout}><Btn style={btnSize("cobra", 0.8)} title="Mecha Kick (O)" label="KICK" onDown={() => (input.kick = true)} className="mythic-skill disi" /></At>
       <At id="disi" layout={layout}><Btn style={btnSize("disi", 0.75)} title="Auto-grab the nearest enemy jet and throw it at another enemy (Y)" label={world.mechaGrab ? "..." : grabCd > 0 ? `${Math.ceil(grabCd)}s` : "GRAB"} disabled={!!world.mechaGrab || grabCd > 0} onDown={() => (input.grab = true)} className={`mythic-skill ${world.mechaGrab ? "engaged" : ""}`} /></At>
       <At id="cloak" layout={layout}><Btn style={btnSize("cloak", 0.62)} title="Missile Lockdown: every launcher fires at all enemies (U)" label={world.lockdownActive ? "..." : lockCd > 0 ? `${Math.ceil(lockCd)}s` : "LOCK DOWN"} disabled={world.lockdownActive || lockCd > 0} onDown={() => (input.lockdown = true)} className={`mythic-skill disi ${world.lockdownActive ? "engaged" : ""}`} /></At>
-      <At id="wing" layout={layout}><Btn style={{ width: 60, height: 60, fontSize: 10 }} title="Phantom Strike: vanish, teleport behind an enemy jet, crush it, throw it at another, then slam a third into the ground (4)" label={world.phantom ? "..." : phCd > 0 ? `${Math.ceil(phCd)}s` : "PHANTOM"} disabled={!!world.phantom || phCd > 0 || !!world.mechaGrab || world.lockdownActive} onDown={() => (input.phantom = true)} className={`mythic-skill disi ${world.phantom ? "engaged" : ""}`} /></At>
+      {!world.isGrauy && <At id="wing" layout={layout}><Btn style={{ width: 60, height: 60, fontSize: 10 }} title="Phantom Strike: vanish, teleport behind an enemy jet, crush it, throw it at another, then slam a third into the ground (4)" label={world.phantom ? "..." : phCd > 0 ? `${Math.ceil(phCd)}s` : "PHANTOM"} disabled={!!world.phantom || phCd > 0 || !!world.mechaGrab || world.lockdownActive} onDown={() => (input.phantom = true)} className={`mythic-skill disi ${world.phantom ? "engaged" : ""}`} /></At>}
       <At id="flare" layout={layout}><Btn style={btnSize("flare", 0.85)} title={world.mechaGrounded ? "Jump and fly (1)" : "Land and lock on foot (1)"} label={world.mechaGrounded ? (world.mechaJumpAt >= 0 ? "..." : "FLY") : world.mechaLanding ? "CANCEL" : "LAND"} disabled={!!world.mechaGrab} onDown={() => (input.mechaLand = true)} className={`mythic-skill ${world.mechaLanding ? "engaged" : ""}`} /></At>
       {world.mechaGrounded && <At id="brake" layout={layout}><Btn style={btnSize("brake", 0.85)} title="Boost jump (3)" label={world.mechaHopAt >= 0 ? "..." : "JUMP"} disabled={world.mechaJumpAt >= 0} onDown={() => (input.mechaHop = true)} className={`mythic-skill ${world.mechaHopAt >= 0 ? "engaged" : ""}`} /></At>}
     </>}
   </>;
+}
+
+/** GRAUY-36 MYTHIC: four skill buttons with live cooldown rings. */
+function GrauySkillButtons({ world }: { world: World }) {
+  const t = world.t;
+  const busy = Boolean(world.grauySkill || world.phantom || world.mechaGrab || world.lockdownActive || world.mythicTransforming);
+  const keys = ["skill1", "skill2", "skill3", "skill4"] as const;
+  return <div className="grauy-skills">
+    {GRAUY_SKILLS.map((def, i) => {
+      const readyAt = world.grauyReadyAt[i] ?? 0;
+      const running = world.grauySkill?.id === def.id;
+      const left = running ? 0 : grauyCooldownLeft(readyAt, t);
+      const fill = running ? 1 : grauyCooldownFill(readyAt, t, def.cooldown);
+      const ready = !running && left <= 0 && !busy;
+      return <button
+        key={def.id}
+        type="button"
+        className={`grauy-skill ${ready ? "ready" : ""} ${running ? "active" : ""} ${left > 0 ? "cooling" : ""}`}
+        style={{ ["--fill" as string]: `${fill * 360}deg` }}
+        disabled={!ready}
+        title={`${def.name} · cooldown ${def.cooldown}s (${4 + def.id})`}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (ready) input[keys[i]!] = true; }}
+      >
+        <span className="grauy-skill-n">S{def.id}</span>
+        <span className="grauy-skill-l">{running ? "..." : left > 0 ? `${left}s` : def.short}</span>
+      </button>;
+    })}
+  </div>;
 }
 
 function MythicStatus({ world }: { world: World }) {
@@ -254,6 +283,7 @@ function MythicStatus({ world }: { world: World }) {
     {world.mythicMecha && (world.mechaShield > 0 ? <div className="mythic-chip cloak"><b>SHIELD</b><span>{Math.ceil(world.mechaShield)}</span><i style={{ width: `${(world.mechaShield / MECHA_SHIELD) * 100}%` }} /></div>
       : <div className="mythic-chip pending"><b>SHIELD</b><span>{killsToNextShield(m.killCount)} kill</span><i style={{ width: `${((MECHA_SHIELD_KILLS - killsToNextShield(m.killCount)) / MECHA_SHIELD_KILLS) * 100}%` }} /></div>)}
     {world.mythicMecha && <div className="mythic-chip stealth"><b>{world.mechaGrounded ? "ON FOOT" : "MECHA FLIGHT"}</b></div>}
+    {world.isGrauy && <div className="mythic-chip kills"><b>KILLS</b><span>{m.killCount}</span></div>}
   </div>;
 }
 
@@ -389,6 +419,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
           <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
           <Radar world={world} />
           {world.isMythic && <MythicStatus world={world} />}
+          {world.isGrauy && world.mythicMecha && <GrauySkillButtons world={world} />}
           {world.cam === "cockpit" && <div className="cockpit-frame" />}
         </>
       )}

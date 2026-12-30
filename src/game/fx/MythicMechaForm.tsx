@@ -2,7 +2,10 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { World } from "../world";
-import { Robot } from "../../mecha/robot";
+import { Robot, CRIMSON_SPEC, VOID_SERAPH_SPEC } from "../../mecha/robot";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { MODEL_URLS } from "../data";
+import { GRAUY_T } from "../grauy-rules";
 import { TransformFx } from "../../mecha/transformFx";
 import { detectDeviceCapabilities } from "../graphics/deviceDetect";
 import {
@@ -122,6 +125,55 @@ function phantomPose(el: number, t: number, carry: boolean, diving: boolean, imp
   return { pose: carry ? SLAM_DIVE : add(AIR_TUCK, { spine: [24, 0, 0] }), thrust: 1, glow: 2.6, k: 14 };
 }
 
+/** GRAUY-36 skill poses: sword cut, sky grab + salvo, cross laser, grab & crush. */
+const SWORD_READY: Pose = add(GUARD, { rArm: [-40, 0, -20], rFore: [-60, 0, 0], rHand: [-10, 0, 0] });
+const SWING_WIND: Pose = add(GUARD, { rArm: [-150, 0, -30], rFore: [-30, 0, 0], spine1: [0, 25, 0], spine2: [0, 10, 0] });
+const SWING_HIT: Pose = add(GUARD, { rArm: [-60, -30, 0], rFore: [0, 0, 0], spine: [12, 0, 0], spine1: [0, -30, 0], spine2: [0, -12, 0] });
+const CROSS_ARMS: Pose = add(STAND, { lArm: [-80, -45, 0], rArm: [-80, 45, 0], lFore: [-70, 0, 0], rFore: [-70, 0, 0], spine: [6, 0, 0], head: [-6, 0, 0] });
+const OPEN_ARMS: Pose = add(STAND, { lArm: [-75, 40, 25], rArm: [-75, -40, -25], lFore: [-5, 0, 0], rFore: [-5, 0, 0], spine: [-6, 0, 0], head: [-6, 0, 0] });
+const LIFT_OVERHEAD: Pose = add(STAND, { lArm: [-160, 0, 12], lFore: [-20, 0, 0], lHand: [-10, 0, 0], rArm: [-160, 0, -12], rFore: [-20, 0, 0], rHand: [-10, 0, 0], spine: [-8, 0, 0] });
+const LEAN_DASH: Pose = add(GUARD, { spine: [24, 0, 0], head: [-16, 0, 0] });
+
+function grauyPose(s: NonNullable<World["grauySkill"]>, now: number, t: number): { pose: Pose; thrust: number; glow: number; k: number; launchers: number; aim: boolean; sword: number } {
+  const el = now - s.t0;
+  const r = { pose: GUARD, thrust: 0.5, glow: 1.5, k: 12, launchers: 0, aim: false, sword: 0 };
+  if (s.id === 1) {
+    const T = GRAUY_T.slash;
+    r.sword = el < T.ignite ? el / T.ignite : 1;
+    if (el < T.ignite) { r.pose = GUARD; r.glow = 2; }
+    else if (el < T.dash) { r.pose = SWORD_READY; r.glow = 2.6; }
+    else if (el < T.swing) { r.pose = add(SWING_WIND, { spine: [20, 0, 0] }); r.thrust = 1; r.k = 16; }
+    else if (el < T.release + 0.3) { r.pose = track(el - T.swing, [[0, SWING_WIND], [T.release - T.swing, SWING_HIT], [T.release - T.swing + 0.3, SWING_HIT]]); r.k = 26; r.glow = 3.2; }
+    else { r.pose = blend(SWING_HIT, SWORD_READY, Math.min(1, (el - T.release - 0.3) / 0.6)); r.glow = 2; }
+    r.pose = { ...r.pose, fistR: 1, footIK: false };
+    return r;
+  }
+  if (s.id === 2) {
+    if (!s.caught) { r.pose = LEAN_DASH; r.thrust = 1; r.k = 14; }
+    else if (!s.thrown) { const sh = Math.sin(t * 38) * 3; r.pose = add(REACH_UP_R, { rFore: [sh, 0, 0] }); r.thrust = 0.8; r.k = 16; }
+    else if (now - s.thrownAt < 0.3) { r.pose = THROW_RELEASE; r.thrust = 0.8; r.k = 18; }
+    else if (!s.hit || now - s.hitAt < 0.3) { r.pose = MISSILE_BRACE; r.launchers = 1; r.aim = true; r.thrust = 0.7; r.glow = 2.4; }
+    else { r.pose = hover(t); r.thrust = 0.9; }
+    r.pose = { ...r.pose, footIK: false };
+    return r;
+  }
+  if (s.id === 3) {
+    const T = GRAUY_T.laser;
+    if (el < T.cross) { r.pose = add(STAND, { head: [-10, 0, 0] }); r.glow = 1 + Math.min(1, el / T.eyes) * 4; r.thrust = 0.3; }
+    else if (el < T.fire) { const sh = Math.sin(t * 40) * 2; r.pose = add(CROSS_ARMS, { lFore: [sh, 0, 0], rFore: [-sh, 0, 0] }); r.glow = 5; r.k = 10; }
+    else if (el < T.follow) { r.pose = OPEN_ARMS; r.glow = 6; r.k = 22; r.thrust = 0.8; }
+    else { r.pose = blend(OPEN_ARMS, GUARD, Math.min(1, (el - T.follow) / 0.8)); r.glow = 2; }
+    r.pose = { ...r.pose, fistL: 0, fistR: 0, footIK: false };
+    return r;
+  }
+  if (!s.caught) { r.pose = LEAN_DASH; r.thrust = 1; r.k = 14; }
+  else if (!s.thrown) { r.pose = blend(CRUSH, LIFT_OVERHEAD, Math.min(1, (now - s.caughtAt) / 0.4)); r.thrust = 0.9; r.k = 12; }
+  else if (!s.impact) { r.pose = THROW_RELEASE; r.thrust = 0.8; r.k = 18; }
+  else if (!s.hit) { r.pose = s.blows % 2 === 0 ? PUNCH_L_HIT : PUNCH_R_HIT; r.k = 24; r.thrust = 0.4; r.glow = 2.5; }
+  else { r.pose = HERO_LAND; r.glow = 2 + Math.max(0, 1 - (now - s.hitAt)) * 4; r.thrust = 0.2; r.k = 18; }
+  return r;
+}
+
 const rootQ = new THREE.Quaternion();
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -143,6 +195,7 @@ export function MythicMechaForm({ world }: { world: World }) {
   const clipW = useRef({ walk: 0, run: 0 });
   /** Smoothed head/body look (degrees) so the head glides between the finger and enemies. */
   const look = useRef({ yaw: 0, pitch: 0, w: 0 });
+  const swordRef = useRef<THREE.Group | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -156,7 +209,7 @@ export function MythicMechaForm({ world }: { world: World }) {
     });
     fxRef.current = fx;
 
-    const robot = new Robot();
+    const robot = new Robot(world.isGrauy ? VOID_SERAPH_SPEC : CRIMSON_SPEC);
     robotRef.current = robot;
     robot.root.name = "model-mythic-mecha";
     robot.root.visible = false;
@@ -168,8 +221,39 @@ export function MythicMechaForm({ world }: { world: World }) {
       rootRef.current.add(robot.root);
     }
 
-    robot
-      .load(() => {})
+    // GRAUY-36 holds the Abyss Blade energy sword in its right hand (attached at the bind pose)
+    const sword = world.isGrauy && MODEL_URLS["abyssblade"]
+      ? new GLTFLoader().loadAsync(MODEL_URLS["abyssblade"]).then((g) => {
+          const blade = g.scene;
+          blade.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            const mat = (m.material as THREE.MeshStandardMaterial).clone();
+            mat.emissive = new THREE.Color(0xb04cff); mat.emissiveMap = mat.map; mat.emissiveIntensity = 1.4;
+            m.material = mat; m.frustumCulled = false;
+          });
+          return blade;
+        }).catch((err) => { console.warn("Abyss Blade failed to load", err); return null; })
+      : Promise.resolve(null);
+    sword
+      .then((blade) => {
+        if (blade) {
+          // source blade: 1.9 m along X, tip at -X, grip at x ≈ +0.62 → hold it pointing forward (+Z) from the right palm
+          const holder = new THREE.Group();
+          holder.name = "grauy-abyss-blade";
+          const k = 0.45;
+          blade.scale.setScalar(k);
+          blade.rotation.y = Math.PI / 2;
+          blade.position.set(0, 0, 0.62 * k);
+          holder.add(blade);
+          holder.position.set(-0.339, 0.93, 0.03);
+          holder.rotation.x = -0.25;
+          holder.visible = false;
+          robot.restProps.push({ obj: holder, bone: "rHand" });
+          swordRef.current = holder;
+        }
+        return robot.load(() => {});
+      })
       .then(() => {
         if (!alive) return;
         loadedRef.current = true;
@@ -196,7 +280,7 @@ export function MythicMechaForm({ world }: { world: World }) {
     const fx = fxRef.current;
     if (!group || !parent || !fx) return;
 
-    const jetModel = parent.getObjectByName("model-mythic34");
+    const jetModel = parent.getObjectByName(`model-${world.ac.id}`);
     const afterburner = parent.getObjectByName("mythic-afterburner-rig");
 
     // Trigger transform FX whenever world.transformAt advances
@@ -261,7 +345,13 @@ export function MythicMechaForm({ world }: { world: World }) {
       const footLoco = grounded && spd > 1 && world.mechaHopAt < 0 && !world.mechaStrike && !world.phantom;
       const strike = world.mechaStrike;
 
-      if (world.phantom) {
+      const gs = world.grauySkill;
+      let skillAim = false;
+      let swordOn = 0;
+      if (gs) {
+        const r = grauyPose(gs, world.t, t);
+        pose = r.pose; thrustPower = r.thrust; glow = r.glow; k = r.k; openLaunchers = r.launchers; skillAim = r.aim; swordOn = r.sword;
+      } else if (world.phantom) {
         const p = world.phantom;
         const r = phantomPose(t - p.t0, t, p.carryC, p.diveAt >= 0, p.impactAt);
         pose = r.pose; thrustPower = r.thrust; glow = r.glow; k = r.k;
@@ -270,7 +360,7 @@ export function MythicMechaForm({ world }: { world: World }) {
         pose = strikePose(strike.kind, strike.move, t - strike.t0, strike.dash, !grounded);
         thrustPower = t - strike.t0 < strike.dash ? 1 : grounded ? 0.12 : 0.8;
         k = 26;
-      } else if (footLoco && (act === "aimR" || act === "missile")) {
+      } else if (footLoco && (act === "aimR" || act === "aimL" || act === "missile")) {
         pose = STAND;
         if (world.mechaRun) runW = 0.9; else walkW = 0.9;
         if (act === "missile") openLaunchers = 1;
@@ -315,7 +405,7 @@ export function MythicMechaForm({ world }: { world: World }) {
         const g = world.mechaGrab;
         pose = g && g.phase === "fly" ? THROW_RELEASE : THROW_WIND;
         thrustPower = 0.6; k = 14;
-      } else if (act === "aimR") { pose = grounded ? STAND : hover(t); thrustPower = grounded ? 0.08 : 0.55; }
+      } else if (act === "aimR" || act === "aimL") { pose = grounded ? STAND : hover(t); thrustPower = grounded ? 0.08 : 0.55; }
       else if (world.status !== "play" && !grounded) pose = STAND;
 
       // the model's own Walking / Running clips drive the legs while walking on the ground
@@ -364,13 +454,15 @@ export function MythicMechaForm({ world }: { world: World }) {
         return { yaw: THREE.MathUtils.clamp(deg(Math.atan2(tmpB.x, tmpB.z)), -100, 100), pitch: THREE.MathUtils.clamp(deg(Math.atan2(tmpB.y, Math.hypot(tmpB.x, tmpB.z))), -60, 70) };
       };
       const lockTgt = world.lockTarget && world.lockTarget.alive ? world.lockTarget.pos : null;
-      if (aimOn) {
-        // right arm extends toward the enemy (or out to the right with no lock); body and head turn with it
+      if (aimOn && !gs) {
+        // the launcher arm extends toward the enemy (or out to the side with no lock); body and head turn with it
+        // GRAUY-36: right hand = standard missile launcher, left hand = special launcher
         const tgt = world.mechaAimTarget && world.mechaAimTarget.alive ? world.mechaAimTarget.pos : lockTgt;
-        const a = aimAt(tgt, robot.bones.rArm.bone, -55);
-        overlay.rArm = [-90 - a.pitch, a.yaw * 0.75, 0];
-        overlay.rFore = [-4, 0, 0];
-        overlay.rHand = [0, 0, 0];
+        const left = world.mechaAimSide === "l";
+        const a = aimAt(tgt, left ? robot.bones.lArm.bone : robot.bones.rArm.bone, left ? 55 : -55);
+        overlay[left ? "lArm" : "rArm"] = [-90 - a.pitch, a.yaw * 0.75, 0];
+        overlay[left ? "lFore" : "rFore"] = [-4, 0, 0];
+        overlay[left ? "lHand" : "rHand"] = [0, 0, 0];
         overlay.spine1 = [0, a.yaw * 0.15, 0];
         overlay.spine2 = [0, a.yaw * 0.12, 0];
         lookYaw = a.yaw * 0.6; lookPitch = -a.pitch * 0.7; headW = 1;
@@ -401,7 +493,17 @@ export function MythicMechaForm({ world }: { world: World }) {
           if (Math.abs(a.yaw) < 115) { lookYaw = a.yaw; lookPitch = -a.pitch * 0.8; headW = 1; }
         }
       }
-      if (act === "lockdown" || act === "grab" || act === "throw" || world.phantom || (strike && t - strike.t0 < strike.dash + STRIKE_TIMING[strike.kind].total)) headW = 0;
+      if (gs) {
+        // skills: the head (and for the salvo the right arm) lock onto the skill target
+        const tp = gs.target.alive ? gs.target.pos : gs.impactPos;
+        const a = aimAt(tp, robot.bones.head.bone, 0);
+        const lockHead = gs.id === 1 || gs.id === 3 || skillAim;
+        if (skillAim) {
+          const ar = aimAt(tp, robot.bones.rArm.bone, -55);
+          overlay.rArm = [-90 - ar.pitch, ar.yaw * 0.75, 0]; overlay.rFore = [-4, 0, 0]; overlay.rHand = [0, 0, 0];
+        }
+        lookYaw = lockHead && Math.abs(a.yaw) < 115 ? a.yaw : 0; lookPitch = lockHead ? -a.pitch * 0.8 : 0; headW = lockHead ? 1 : 0;
+      } else if (act === "lockdown" || act === "grab" || act === "throw" || world.phantom || (strike && t - strike.t0 < strike.dash + STRIKE_TIMING[strike.kind].total)) headW = 0;
       const lk = look.current, ls = 1 - Math.exp(-7 * d);
       lk.yaw += (lookYaw - lk.yaw) * ls; lk.pitch += (lookPitch - lk.pitch) * ls; lk.w += (headW - lk.w) * ls;
       lookYaw = lk.yaw; lookPitch = lk.pitch; headW = lk.w;
@@ -414,6 +516,12 @@ export function MythicMechaForm({ world }: { world: World }) {
       }
 
       robot.setLaunchers(openLaunchers, d);
+      const sw = swordRef.current;
+      if (sw) {
+        sw.visible = swordOn > 0.01;
+        const u = THREE.MathUtils.clamp(swordOn, 0, 1);
+        sw.scale.set(1, 1, Math.max(0.05, u));
+      }
       robot.setThrust(thrustPower, t);
       robot.setGlow(glow);
 
