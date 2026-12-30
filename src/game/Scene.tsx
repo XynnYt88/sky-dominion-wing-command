@@ -23,6 +23,7 @@ import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { MythicPhase } from "./fx/MythicPhase";
 import { MythicMechaForm } from "./fx/MythicMechaForm";
 import { GrauyFx } from "./fx/GrauyFx";
+import { EnemyMecha } from "./fx/EnemyMecha";
 import { grauyShot, GRAUY_T } from "./grauy-rules";
 import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./mecha-combat-rules";
 
@@ -600,6 +601,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   else if (e.kind === "tower" && e.model === "hangar") body = <Hangar />;
   else if (e.kind === "tower") body = <Tower />;
   else if (e.kind === "transport") body = <Transport />;
+  else if (e.kind === "mecha") body = <SafeBoundary name="enemy-mecha"><EnemyMecha e={e} world={world} /></SafeBoundary>;
   else if (e.kind === "shark") body = (
     <Suspense fallback={null}>
       <GlbModel id="megalodon" length={APEX.sharkLength} onReady={() => { world.assetsReady = true; }} />

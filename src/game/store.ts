@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { missionCg } from "./gacha-rules";
+import { DUEL_MISSION_ID, DUEL_PLAYER_AIRCRAFT } from "./duel-rules";
 import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type UpgradeId, type WeaponId } from "./data";
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { buildRecommendedConfig, clonePreset, legacyQualityFromConfig, sanitizeGraphicsConfig } from "./graphics/presets";
@@ -206,6 +207,8 @@ export function useGame() {
 export const go = (screen: Screen) => update((s) => { s.screen = screen; s.paused = false; });
 
 export function missionUnlocked(id: number) {
+  // Mission 40 (GRAUY-36 vs MYTHIC-GYHU 34) opens after the Campaign II finale, or for GRAUY-36 owners
+  if (id === DUEL_MISSION_ID) return state.save.completed[33] !== undefined || (state.save.owned ?? []).includes(DUEL_PLAYER_AIRCRAFT);
   return id === 1 || state.save.completed[id - 1] !== undefined;
 }
 

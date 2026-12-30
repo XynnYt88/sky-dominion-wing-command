@@ -10,7 +10,23 @@ export interface TransformFxOptions {
   onMidpoint?: (dir: TransformDirection) => void;
   /** Optional callback fired when the transform finishes (~1.6s). */
   onComplete?: (dir: TransformDirection) => void;
+  /**
+   * Colour theme: "crimson" = MYTHIC-GYHU 34 (red), "void" = GRAUY-36 Void Seraph (purple outline,
+   * purple voxels and a GSAP purple portal the unit passes through).
+   */
+  theme?: TransformTheme;
 }
+
+export type TransformTheme = "crimson" | "void";
+
+/** Every colour the transform uses, per theme. */
+export const TRANSFORM_PALETTES: Record<TransformTheme, {
+  voxel: number; outline: number; glass: number; glassEmissive: number; ring: number; sphere: number; burst: number;
+  shader: [number, number, number]; hot: [number, number, number];
+}> = {
+  crimson: { voxel: 0xff1a24, outline: 0xff222e, glass: 0xffccd0, glassEmissive: 0x5a060a, ring: 0xff2832, sphere: 0xff1e28, burst: 0xff5a40, shader: [1.0, 0.09, 0.12], hot: [1.0, 0.85, 0.78] },
+  void: { voxel: 0x9a3cff, outline: 0xb04cff, glass: 0xe2ccff, glassEmissive: 0x30065a, ring: 0xa040ff, sphere: 0x8a2cff, burst: 0xd08cff, shader: [0.62, 0.18, 1.0], hot: [0.92, 0.82, 1.0] },
+};
 
 const FRESNEL_SWEEP_VERT = /* glsl */ `
 varying vec3 vNormalW;
@@ -30,6 +46,8 @@ uniform float uSweep;
 uniform float uMinY;
 uniform float uMaxY;
 uniform float uFill;
+uniform vec3 uColor;
+uniform vec3 uHot;
 varying vec3 vNormalW;
 varying vec3 vViewDir;
 varying float vWorldY;
@@ -39,8 +57,8 @@ void main() {
   float h = clamp((vWorldY - uMinY) / max(0.001, uMaxY - uMinY), 0.0, 1.0);
   float sweepDist = abs(h - uSweep);
   float sweepBand = exp(-sweepDist * sweepDist * 38.0);
-  vec3 crimson = vec3(1.0, 0.09, 0.12);
-  vec3 hot = vec3(1.0, 0.85, 0.78);
+  vec3 crimson = uColor;
+  vec3 hot = uHot;
   vec3 col = mix(crimson * (0.28 * uFill + 1.15 * fresnel), hot, sweepBand * 0.9);
   float alpha = clamp((0.18 * uFill + 0.88 * fresnel + sweepBand * 0.95) * uOpacity, 0.0, 1.0);
   gl_FragColor = vec4(col, alpha);
@@ -152,6 +170,10 @@ export class TransformFx {
   private toPts: Float32Array | null = null;
   private scatterPts: Float32Array | null = null;
   private burstData: BurstParticle[] = [];
+  private portal: THREE.Group | null = null;
+  private portalMats: THREE.Material[] = [];
+  readonly theme: TransformTheme;
+  private get pal() { return TRANSFORM_PALETTES[this.theme]; }
 
   private state = {
     pixelVis: 0,
@@ -162,9 +184,13 @@ export class TransformFx {
     sweep: 0,
     shock: 0,
     burst: 0,
+    portal: 0,
+    portalZ: 0,
+    portalSpin: 0,
   };
 
   constructor(private opts: TransformFxOptions) {
+    this.theme = opts.theme ?? "crimson";
     this.mobile = opts.mobile;
     this.pixelCount = opts.mobile ? 180 : 480;
     this.burstCount = opts.mobile ? 28 : 72;
@@ -196,6 +222,9 @@ export class TransformFx {
       sweep: 0,
       shock: 0,
       burst: 0,
+      portal: 0,
+      portalZ: 0,
+      portalSpin: 0,
     };
 
     // Snapshot original materials before touching anything
@@ -232,7 +261,7 @@ export class TransformFx {
     // 1. Instanced glowing red voxels (PIXEL stage)
     const cubeGeo = new THREE.BoxGeometry(0.65, 0.65, 0.65);
     const cubeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0xff1a24),
+      color: new THREE.Color(this.pal.voxel),
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -248,7 +277,7 @@ export class TransformFx {
 
     // 2. Wireframe/edge outline on incoming model (OUTLINE stage)
     this.outlineMat = new THREE.LineBasicMaterial({
-      color: 0xff222e,
+      color: this.pal.outline,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -279,6 +308,8 @@ export class TransformFx {
         uMinY: { value: _min.y },
         uMaxY: { value: _max.y },
         uFill: { value: this.mobile ? 0.85 : 0.3 },
+        uColor: { value: new THREE.Vector3(...this.pal.shader) },
+        uHot: { value: new THREE.Vector3(...this.pal.hot) },
       },
       transparent: true,
       depthWrite: false,
@@ -292,8 +323,8 @@ export class TransformFx {
       this.glassMat = this.glassOverlayMat;
     } else {
       const phys = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(0xffccd0),
-        emissive: new THREE.Color(0x5a060a),
+        color: new THREE.Color(this.pal.glass),
+        emissive: new THREE.Color(this.pal.glassEmissive),
         emissiveIntensity: 0.7,
         transmission: 0.9,
         roughness: 0.05,
@@ -309,7 +340,7 @@ export class TransformFx {
     // 4. Shockwave ring + sphere + burst particles (SOLID stage)
     const ringGeo = new THREE.RingGeometry(0.65, 1.0, this.mobile ? 28 : 48);
     const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xff2832,
+      color: this.pal.ring,
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
@@ -326,7 +357,7 @@ export class TransformFx {
 
     const sphereGeo = new THREE.SphereGeometry(1, this.mobile ? 14 : 24, this.mobile ? 10 : 16);
     const sphereMat = new THREE.MeshBasicMaterial({
-      color: 0xff1e28,
+      color: this.pal.sphere,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -342,7 +373,7 @@ export class TransformFx {
 
     const partGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
     const partMat = new THREE.MeshBasicMaterial({
-      color: 0xff5a40,
+      color: this.pal.burst,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -367,6 +398,9 @@ export class TransformFx {
         spin: Math.random() * 6,
       };
     });
+
+    // 5. Void theme: a swirling purple portal ring the unit passes through (front -> back)
+    if (this.theme === "void") this.buildPortal(fromBox, toBox);
 
     // Initially incoming stays hidden until OUTLINE stage
     toObj.visible = false;
@@ -464,8 +498,54 @@ export class TransformFx {
     tl.to(this.state, { shock: 1, duration: 0.4, ease: "power3.out" }, 1.22);
     tl.to(this.state, { burst: 1, duration: 0.4, ease: "power2.out" }, 1.22);
 
+    if (this.portal) {
+      // GSAP portal: opens in front of the unit, sweeps through its whole body, then snaps shut
+      tl.to(this.state, { portal: 1, duration: 0.28, ease: "back.out(2.2)" }, 0);
+      tl.fromTo(this.state, { portalZ: 1 }, { portalZ: -1, duration: 1.05, ease: "power2.inOut" }, 0.12);
+      tl.to(this.state, { portalSpin: 1, duration: 1.6, ease: "none" }, 0);
+      tl.to(this.state, { portal: 0, duration: 0.3, ease: "back.in(2)" }, 1.25);
+    }
+
     this.renderFrame();
     return true;
+  }
+
+  /** Purple portal: glowing torus rim + swirling additive disc + inner ring, sized to the bigger model. */
+  private buildPortal(a: THREE.Box3, b: THREE.Box3) {
+    const sa = a.getSize(new THREE.Vector3()), sb = b.getSize(new THREE.Vector3());
+    const r = Math.max(6, Math.max(sa.x, sa.y, sb.x, sb.y) * 0.62);
+    const depth = Math.max(sa.z, sb.z, 10);
+    const g = new THREE.Group();
+    g.name = "void-portal";
+    g.userData["r"] = r;
+    g.userData["depth"] = depth;
+    g.userData["cy"] = (Math.min(a.min.y, b.min.y) + Math.max(a.max.y, b.max.y)) / 2;
+    const rimGeo = new THREE.TorusGeometry(r, r * 0.06, 10, this.mobile ? 40 : 72);
+    const rimMat = new THREE.MeshBasicMaterial({ color: 0xc070ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    const innerGeo = new THREE.TorusGeometry(r * 0.82, r * 0.025, 8, this.mobile ? 36 : 64);
+    const innerMat = new THREE.MeshBasicMaterial({ color: 0x7a2cff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+    const discGeo = new THREE.CircleGeometry(r * 0.97, this.mobile ? 40 : 72);
+    const discMat = new THREE.ShaderMaterial({
+      uniforms: { uT: { value: 0 }, uOp: { value: 0 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+      fragmentShader: `uniform float uT; uniform float uOp; varying vec2 vUv;
+        void main(){ vec2 p = vUv - 0.5; float d = length(p) * 2.0; float a = atan(p.y, p.x);
+          float sw = 0.5 + 0.5 * sin(a * 6.0 + d * 14.0 - uT * 18.0);
+          float edge = smoothstep(1.0, 0.55, d); float core = smoothstep(0.35, 0.0, d);
+          vec3 col = mix(vec3(0.32, 0.05, 0.7), vec3(0.85, 0.55, 1.0), sw * 0.7 + core * 0.6);
+          gl_FragColor = vec4(col, (0.25 + 0.55 * sw) * edge * uOp + core * 0.35 * uOp); }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false,
+    });
+    const disc = new THREE.Mesh(discGeo, discMat);
+    for (const m of [rim, inner, disc]) { m.frustumCulled = false; m.renderOrder = 11; g.add(m); }
+    g.scale.setScalar(0.001);
+    this.group.add(g);
+    this.portal = g;
+    this.portalMats = [rimMat, innerMat, discMat];
+    this.tempGeos.push(rimGeo, innerGeo, discGeo);
+    this.tempMats.push(rimMat, innerMat, discMat);
   }
 
   private renderFrame() {
@@ -521,6 +601,21 @@ export class TransformFx {
       (this.shockSphere.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - st.shock) * 0.25);
     }
 
+    // Purple portal sweep (void theme)
+    if (this.portal) {
+      const g = this.portal;
+      const k = Math.max(0, st.portal);
+      g.visible = k > 0.01;
+      g.scale.setScalar(Math.max(0.001, k));
+      g.position.set(0, g.userData["cy"] as number, st.portalZ * (g.userData["depth"] as number) * 0.65);
+      g.rotation.z = st.portalSpin * Math.PI * 3;
+      const [rimMat, innerMat, discMat] = this.portalMats as [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial, THREE.ShaderMaterial];
+      rimMat.opacity = Math.min(1, k) * 0.95;
+      innerMat.opacity = Math.min(1, k) * 0.8;
+      discMat.uniforms["uT"]!.value = st.portalSpin * 1.6;
+      discMat.uniforms["uOp"]!.value = Math.min(1, k);
+    }
+
     // Update burst particles
     if (this.burstMesh && st.burst > 0.001) {
       const pMat = this.burstMesh.material as THREE.MeshBasicMaterial;
@@ -565,6 +660,11 @@ export class TransformFx {
     if (this.shockSphere) {
       this.shockSphere.removeFromParent();
       this.shockSphere = null;
+    }
+    if (this.portal) {
+      this.portal.removeFromParent();
+      this.portal = null;
+      this.portalMats = [];
     }
 
     for (const g of this.tempGeos) g.dispose();

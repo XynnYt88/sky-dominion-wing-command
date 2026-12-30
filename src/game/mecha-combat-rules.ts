@@ -98,7 +98,7 @@ export function absorbDamage(
   hp: number,
   shield: number,
   amount: number,
-  opts: { mecha: boolean; crash: boolean; armor?: number },
+  opts: { mecha: boolean; crash: boolean; armor?: number; lethal?: boolean },
 ): { hp: number; shield: number; armor: number; absorbed: number; armorAbsorbed: number } {
   const armor = Math.max(0, opts.armor ?? 0);
   if (opts.mecha && opts.crash) return { hp, shield, armor, absorbed: 0, armorAbsorbed: 0 };
@@ -107,7 +107,7 @@ export function absorbDamage(
   const absorbed = opts.crash ? 0 : Math.min(Math.max(0, shield), dmg);
   const armorAbsorbed = opts.crash ? 0 : Math.min(armor, dmg - absorbed);
   let next = hp - (dmg - absorbed - armorAbsorbed);
-  if (opts.mecha) next = Math.max(1, next);
+  if (opts.mecha && !opts.lethal) next = Math.max(1, next);
   return { hp: next, shield: shield - absorbed, armor: armor - armorAbsorbed, absorbed, armorAbsorbed };
 }
 
@@ -133,14 +133,16 @@ export const MELEE_DASH_TOP = 1600;
 /** Stop this far outside the target's radius so the fist / foot lands on it, not inside it. */
 export const MELEE_STOP = 15;
 export const MELEE_COMBO_WINDOW = 0.9;
-export type StrikeKind = "punch" | "kick";
+/** "sword" is GRAUY-36's ATTACK button (Abyss Blade combo); MYTHIC-GYHU 34 only punches. */
+export type StrikeKind = "punch" | "kick" | "sword";
 /** Strike timing after the dash (seconds): impact frame and full move length. */
 export const STRIKE_TIMING: Record<StrikeKind, { hit: number; total: number }> = {
   punch: { hit: 0.16, total: 0.46 },
   kick: { hit: 0.24, total: 0.62 },
+  sword: { hit: 0.18, total: 0.5 },
 };
-export const STRIKE_MOVES: Record<StrikeKind, number> = { punch: 4, kick: 3 };
-export const STRIKE_DAMAGE: Record<StrikeKind, number> = { punch: 320, kick: 440 };
+export const STRIKE_MOVES: Record<StrikeKind, number> = { punch: 4, kick: 3, sword: 4 };
+export const STRIKE_DAMAGE: Record<StrikeKind, number> = { punch: 320, kick: 440, sword: 520 };
 /** Last move of a combo hits harder and knocks the target back further. */
 export const STRIKE_FINISHER = 1.8;
 

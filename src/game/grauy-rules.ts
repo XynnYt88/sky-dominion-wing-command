@@ -103,3 +103,69 @@ export function grauyShot(
   if (!f.impact) return "crushThrow";
   return "crushImpact";
 }
+
+// ---------------------------------------------------------------------------
+// GRAUY-36 (purple Void Seraph) is its own mecha, not a recolour of MYTHIC-GYHU 34:
+// no red-mecha skills (GRAB, LOCK DOWN, PHANTOM) and no red jet skills (CLOAK, DISI).
+// ---------------------------------------------------------------------------
+
+/** Buttons / inputs that belong to MYTHIC-GYHU 34 only and never work on GRAUY-36. */
+export const GRAUY_DISABLED = ["cloak", "disi", "grab", "lockdown", "phantom"] as const;
+export type GrauyDisabled = (typeof GRAUY_DISABLED)[number];
+export const grauyAllows = (skill: string) => !(GRAUY_DISABLED as readonly string[]).includes(skill);
+
+/** Jet form health of GRAUY-36 and its kill-fed shield. */
+export const GRAUY_JET_HP = 900;
+export const GRAUY_SHIELD_START = 400;
+/** Every kill adds this much shield, up to GRAUY_SHIELD_MAX. */
+export const GRAUY_SHIELD_PER_KILL = 40;
+export const GRAUY_SHIELD_MAX = 800;
+
+export function grauyShieldOnKill(shield: number): number {
+  return Math.min(GRAUY_SHIELD_MAX, Math.max(0, shield) + GRAUY_SHIELD_PER_KILL);
+}
+
+/**
+ * ATTACK button (replaces PUNCH on GRAUY-36): a four-cut Gundam-style beam-sword combo with the
+ * Abyss Blade held in the right hand. Times are seconds after the dash.
+ */
+// moves / timing / damage live in mecha-combat-rules STRIKE_* under the "sword" kind
+/** Reach of the blade arc: everything inside it in front of the mecha is cut too. */
+export const GRAUY_SWORD_ARC = 46;
+/** The combo's cut names (HUD / messages), in order. */
+export const GRAUY_SWORD_CUTS = ["RISING CUT", "CROSS CUT", "SPIN SLASH", "DOWNWARD FINISHER"] as const;
+
+/**
+ * KICK on GRAUY-36: against a jet it is a plain kick; against an enemy mecha the Void Seraph
+ * kicks while boosting straight through it, comes out on the far side and cuts back with the blade.
+ */
+export const KICK_THROUGH = { overshoot: 48, speed: 900, slashAt: 0.22, slashDamage: 600, kickDamage: 520 } as const;
+
+/** Skill 2 (SKY GRAB): the follow-up is a hand-gun bullet barrage instead of a missile salvo. */
+export const GRAB_BARRAGE = { rounds: 42, gap: 0.035, spread: 0.035, speed: 1400 } as const;
+
+/** Skill 3 (CROSS LASER) aims at jets and buildings; the beam also burns anything near its line. */
+export const LASER_TARGET_KINDS = ["air", "bomber", "boss", "sam", "tower", "mecha"] as const;
+export const LASER_BURN_RADIUS = 90;
+
+/** Skill 4 (GRAB & CRUSH): buildings are stomped and the stomp also hits buildings next to it. */
+export const CRUSH_STOMP_RADIUS = 240;
+export const CRUSH_STOMP_DAMAGE = 900;
+/** Against another mecha the skill becomes a punch exchange of this many blows. */
+export const CRUSH_DUEL_BLOWS = 6;
+export const CRUSH_DUEL_GAP = 0.26;
+
+/** True for kinds the laser may pick as its target. */
+export const laserTargetable = (kind: string) => (LASER_TARGET_KINDS as readonly string[]).includes(kind);
+/** Ground structures ("buildings") for the crush stomp splash. */
+export const isBuilding = (kind: string) => kind === "sam" || kind === "tower";
+
+/** Distance from point p to the segment a→b (all [x,y,z]). */
+export function distToSegment(p: [number, number, number], a: [number, number, number], b: [number, number, number]): number {
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+  const apx = p[0] - a[0], apy = p[1] - a[1], apz = p[2] - a[2];
+  const len2 = abx * abx + aby * aby + abz * abz;
+  const u = len2 > 0 ? Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / len2)) : 0;
+  const dx = apx - abx * u, dy = apy - aby * u, dz = apz - abz * u;
+  return Math.hypot(dx, dy, dz);
+}

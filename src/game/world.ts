@@ -8,7 +8,9 @@ import { mythicVoice } from "./mythic-voice";
 import { newRobotVoiceState, pickRobotLine, robotLinePriority, type RobotVoiceEvent } from "./mythic-voice-rules";
 import { input } from "./input";
 import { isMythicJet, GRAUY_ID } from "./mythic-rules";
-import { GRAUY_T, grauySkill, grauySkillBlocked, type GrauySkillId } from "./grauy-rules";
+import { GRAUY_T, grauySkill, grauySkillBlocked, type GrauySkillId, GRAUY_JET_HP, GRAUY_SHIELD_START, grauyAllows, grauyShieldOnKill, GRAUY_SWORD_ARC, GRAUY_SWORD_CUTS, KICK_THROUGH, GRAB_BARRAGE, LASER_BURN_RADIUS, laserTargetable, isBuilding, CRUSH_STOMP_RADIUS, CRUSH_STOMP_DAMAGE, CRUSH_DUEL_BLOWS, CRUSH_DUEL_GAP, distToSegment } from "./grauy-rules";
+import { DUEL_MISSION_ID, DUEL_LINES, RED_MECHA, newRedMechaBrain, redMechaDecide, type DuelBeat, type RedMechaAct, type RedMechaBrain } from "./duel-rules";
+import { grauyVoice, type GrauyVoiceEvent } from "./grauy-voice";
 import { flightBank, healedHealth, safeFlightAltitude, MANEUVER, cobraAngle, brakedSpeed } from "./flight-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_ROUTE, STRIKE_PORT, strikeHeight, strikeCanBomb } from "./deep-strike-rules";
 import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
@@ -20,7 +22,8 @@ import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
 import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, routeProgress, squadTriggers, type C2Spec } from "./campaign2-rules";
 
-export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark";
+/** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
+export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha";
 export interface Ent {
   id: number;
   kind: Kind;
@@ -60,6 +63,8 @@ export interface Ent {
   baseIndex?: number;
   /** Held or thrown by the MYTHIC mecha: its own AI is paused. */
   captured?: boolean;
+  /** Enemy mecha brain + current act (drives its pose in Scene). */
+  mecha?: RedMechaBrain;
 }
 export interface Missile {
   /** Mythic Disi 20x salvo missile: never loses its lock and re-homes when its target dies */
@@ -80,7 +85,7 @@ export interface Missile {
   alive: boolean;
   trail: number;
 }
-export interface Bullet { pos: THREE.Vector3; vel: THREE.Vector3; life: number; owner: "player" | "enemy" | "friend"; alive: boolean }
+export interface Bullet { pos: THREE.Vector3; vel: THREE.Vector3; life: number; owner: "player" | "enemy" | "friend"; alive: boolean; dmg?: number }
 export interface Sub { who: Speaker; text: string; until: number }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -157,7 +162,7 @@ export class World {
   transformAt = -99;
   transformDir: "toMecha" | "toJet" = "toMecha";
   transformCamZoom = 0;
-  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" | "hop" | "phantom" | "aimL" | "skill" = "hover";
+  mechaAction: "hover" | "fly" | "punchL" | "punchR" | "kick" | "missile" | "idle" | "walk" | "run" | "land" | "grab" | "hold" | "throw" | "lockdown" | "aimR" | "jump" | "hop" | "phantom" | "aimL" | "skill" | "sword" = "hover";
   /** Mecha shield points (granted every 10 kills, absorbs damage before the hull). */
   mechaShield = 0;
   mechaShieldAt = -99;
@@ -184,6 +189,8 @@ export class World {
   /** Separate health pools: the inactive form's health is kept here; armor plating per form. */
   formHp = { jet: JET_HP, mecha: formPool("mecha").hp };
   formArmor = { jet: formPool("jet").armor, mecha: formPool("mecha").armor };
+  /** Health pools per form; GRAUY-36's jet has its own 900 HP. */
+  pool(form: "jet" | "mecha") { const f = formPool(form); return this.isGrauy && form === "jet" ? { ...f, hp: GRAUY_JET_HP } : f; }
   get formArmorMax() { return formPool(this.mythicMecha ? "mecha" : "jet").armor; }
   get activeArmor() { return this.formArmor[this.mythicMecha ? "mecha" : "jet"]; }
   /** World positions of the mecha head and hands, written each frame by MythicMechaForm. */
@@ -207,8 +214,18 @@ export class World {
   get lockdownActive() { return this.isMythic && this.t - this.lockdownAt < LOCKDOWN_DURATION; }
   mechaActionUntil = -99;
   /** Melee strike in progress: dash toward the target, then the keyframed move (see STRIKE_TIMING). */
-  mechaStrike: { kind: StrikeKind; move: number; t0: number; dash: number; target: Ent | null; hit: boolean } | null = null;
-  private mechaComboMove: Record<StrikeKind, number> = { punch: -1, kick: -1 };
+  mechaStrike: {
+    kind: StrikeKind; move: number; t0: number; dash: number; target: Ent | null; hit: boolean;
+    /** GRAUY-36 kick against an enemy mecha: boost straight through it, then cut back with the blade. */
+    through?: { end: THREE.Vector3; slashHit: boolean };
+  } | null = null;
+  private mechaComboMove: Record<StrikeKind, number> = { punch: -1, kick: -1, sword: -1 };
+  /** GRAUY-36: when the built-in emergence clip started after the portal transform (set by MythicMechaForm). */
+  grauyEmergeAt = -99;
+  /** Mission 40: the enemy MYTHIC-GYHU 34 mecha. */
+  redMecha: Ent | null = null;
+  /** Last GRAUY-36 voice cue (for the HUD / future voice-over files). */
+  grauyCue: { event: GrauyVoiceEvent; at: number } | null = null;
   private mechaStrikeEnd = -99;
   /** Last melee / slam impact (camera shake) and its strength. */
   mechaImpactAt = -99;
@@ -328,7 +345,7 @@ export class World {
     this.lo = lo;
     this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft) ?? AIRCRAFT[0];
     const up = lo.upgrades;
-    const hp = this.ac.id === "mythic34" ? JET_HP : 100 * (0.6 + this.ac.armor * 0.6) * (1 + up.armor * 0.15);
+    const hp = this.ac.id === "mythic34" ? JET_HP : this.ac.id === GRAUY_ID ? GRAUY_JET_HP : 100 * (0.6 + this.ac.armor * 0.6) * (1 + up.armor * 0.15);
     this.gunAmmo = this.ac.gunAmmo;
     this.stdMsl = this.ac.missiles;
     this.spcMsl = WEAPONS[lo.special].count;
@@ -338,6 +355,7 @@ export class World {
     this.player = this.makeEnt("air", "friend", "TALON 1", lo.aircraft, new THREE.Vector3(0, 300, START_Z), new THREE.Vector3(0, 0, 1), hp, 140);
     this.player.isPlayer = true;
     this.player.q.identity();
+    if (this.isGrauy) { this.formHp.jet = GRAUY_JET_HP; this.mechaShield = GRAUY_SHIELD_START; }
 
     // takeoff setup
     if (this.c2) {
@@ -518,6 +536,10 @@ export class World {
         }
       }
     }
+    if (m.id === DUEL_MISSION_ID && m.boss && w === m.waves && !this.bossSpawned) {
+      this.bossSpawned = true;
+      this.spawnRedMecha();
+    }
     if (m.boss && w === m.waves && !this.bossSpawned) {
       this.bossSpawned = true;
       const b = this.makeEnt("boss", "enemy", "CRIMSON FANG", "su57", new THREE.Vector3(0, 900, 2200), new THREE.Vector3(0, 0, -1), 380 + diff * 40, 170);
@@ -528,6 +550,100 @@ export class World {
     }
     this.totalTargets = this.ents.filter((e) => e.team === "enemy").length;
     this.version++;
+  }
+
+  // ---------------------------------------------------------------- Mission 40 · enemy MYTHIC-GYHU 34
+  spawnRedMecha() {
+    const at = new THREE.Vector3(0, 0, START_Z + 1500);
+    at.y = Math.max(this.height(at.x, at.z), 0) + 260;
+    const e = this.makeEnt("mecha", "enemy", RED_MECHA.name, "crimson-mecha", at, new THREE.Vector3(0, 0, -1), RED_MECHA.hp, RED_MECHA.flySpeed);
+    e.radius = RED_MECHA.radius;
+    e.size = RED_MECHA.size;
+    e.mecha = newRedMechaBrain(this.t);
+    e.target = this.player;
+    this.redMecha = e;
+    this.duelSay("intro");
+    this.duelReplyAt = this.t + 3.2;
+    this.trigger("boss");
+  }
+
+  duelReplyAt = -1;
+  private duelSaid = new Set<DuelBeat>();
+  /** Subtitles + voice cue for the two mechas talking to each other. */
+  duelSay(beat: DuelBeat, once = true) {
+    if (once && this.duelSaid.has(beat)) return;
+    this.duelSaid.add(beat);
+    const lines = DUEL_LINES[beat];
+    const pick = lines[Math.floor(Math.random() * lines.length)];
+    if (!pick) return;
+    this.say(pick[0], pick[1], 3.6);
+    if (pick[0] === "GRAUY-36") this.grauyVoiceCue(`duel_${beat}` as GrauyVoiceEvent);
+  }
+
+  /** Enemy mecha AI: hover at standoff and fire missile volleys, dash in for punches and kicks. */
+  stepRedMecha(e: Ent, dt: number) {
+    const b = e.mecha!;
+    const p = this.player;
+    const to = tv.copy(p.pos).sub(e.pos);
+    const dist = to.length();
+    to.normalize();
+    const floor = Math.max(this.height(e.pos.x, e.pos.z), 0) + 12;
+    if (this.duelReplyAt > 0 && this.t >= this.duelReplyAt) { this.duelReplyAt = -1; this.duelSay("reply"); }
+    if (!b.half && e.hp < e.maxHp * 0.5) { b.half = true; this.duelSay("half"); }
+    if (this.status !== "play") { e.pos.y += (Math.max(floor + 60, e.pos.y) - e.pos.y) * dt; return; }
+    const face = () => { e.dir.set(to.x, 0, to.z); if (e.dir.lengthSq() < 1e-6) e.dir.set(0, 0, 1); e.dir.normalize(); e.q.setFromAxisAngle(UP, Math.atan2(e.dir.x, e.dir.z)); };
+    face();
+    const act = (a: RedMechaAct, dur: number) => { b.act = a; b.actUntil = this.t + dur; };
+    if (b.act === "stagger" && this.t < b.actUntil) { e.pos.addScaledVector(to, -40 * dt); return; }
+    const choice = redMechaDecide(b, this.t, dist);
+    if (choice === "busy") {
+      if (b.act === "dash") {
+        const stop = RED_MECHA.meleeRange * 0.6;
+        e.pos.addScaledVector(to, Math.min(Math.max(0, dist - stop), RED_MECHA.dashSpeed * dt));
+        for (let i = 0; i < 2; i++) fx.fire.emit(e.pos.x - to.x * 6, e.pos.y, e.pos.z - to.z * 6, -to.x * 80, -to.y * 80, -to.z * 80, 0.22, 3, 1.5, 1, 0.12, 0.08, 0.9, 0);
+        if (dist <= stop + 4 || this.t >= b.actUntil - 0.01) {
+          b.blows++;
+          act(b.blows % 3 === 0 ? "kick" : b.blows % 2 ? "punchL" : "punchR", RED_MECHA.meleeWindup + 0.25);
+          b.meleeAt = -1; // impact pending
+        }
+      } else if ((b.act === "punchL" || b.act === "punchR" || b.act === "kick") && b.meleeAt < 0 && this.t >= b.actUntil - 0.25) {
+        b.meleeAt = this.t + RED_MECHA.meleeCooldown;
+        if (dist < RED_MECHA.meleeRange + 20) {
+          this.damage(p, RED_MECHA.meleeDmg * (b.act === "kick" ? 1.25 : 1), "enemy");
+          const mid = tv2.copy(p.pos).add(e.pos).multiplyScalar(0.5);
+          explosion(mid.x, mid.y, mid.z, 0.6);
+          this.mechaImpactAt = this.t; this.mechaImpactPower = 1;
+          sfx.hit();
+          if (this.mythicMecha) this.duelSay("clash");
+        }
+      }
+    } else if (choice === "melee") {
+      act("dash", Math.min(0.7, dist / RED_MECHA.dashSpeed + 0.1));
+      sfx.flare();
+    } else if (choice === "volley") {
+      act("missile", 0.7);
+      b.volleyAt = this.t + RED_MECHA.volleyGap + Math.random();
+      const r = tv2.set(-1, 0, 0).applyQuaternion(e.q);
+      for (let k = 0; k < RED_MECHA.volley; k++) {
+        const side = k % 2 ? 1 : -1;
+        const pos = e.pos.clone().addScaledVector(r, side * 6).add(new THREE.Vector3(0, 8, 0));
+        const dir = to.clone().addScaledVector(r, side * 0.3).add(new THREE.Vector3(0, 0.25, 0)).normalize();
+        this.missiles.push({ pos, dir, speed: 120, maxSpeed: 420, turn: 2.2, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg, model: "crimsonblade", blastScale: 0.9, alive: true, trail: 0 });
+      }
+      if (Math.random() < 0.25) this.duelSay("taunt");
+      this.msg("CRIMSON SALVO INCOMING", "warn");
+    } else if (choice === "approach") {
+      act("fly", 0.1);
+      e.pos.addScaledVector(to, RED_MECHA.flySpeed * 1.6 * dt);
+    } else {
+      act("hover", 0.1);
+      const side = tv2.set(-to.z, 0, to.x);
+      e.pos.addScaledVector(side, RED_MECHA.flySpeed * 0.6 * dt * (Math.sin(this.t * 0.4 + e.id) > 0 ? 1 : -1));
+      // keep about the player's height so the duel stays face to face
+      e.pos.y += (Math.max(floor, p.pos.y + 10) - e.pos.y) * Math.min(1, dt * 1.2);
+    }
+    if (e.pos.y < floor) e.pos.y = floor;
+    if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
   }
 
   spawnFighter(models: string[], diff: number, at?: THREE.Vector3) {
@@ -589,7 +705,7 @@ export class World {
         break;
       }
       case "apex": this.objectiveText = `CH.${this.chapter} ${this.chapter === 1 ? "THE BREACH" : "RIVAL INTRUSION"} · Megalodons ${this.sharks.filter((e) => e.alive).length}/3 · Ravens ${alive.filter((e) => e.kind === "air").length} · Resolute ${Math.round(((this.carrier?.hp ?? 0) / (this.carrier?.maxHp ?? 1)) * 100)}%`; break;
-      case "boss": this.objectiveText = this.bossSpawned ? "Shoot down CRIMSON FANG" : `Clear the escort · ${alive.length} left`; break;
+      case "boss": this.objectiveText = this.mission.id === DUEL_MISSION_ID && this.redMecha ? `Defeat ${RED_MECHA.name} · ${Math.ceil((this.redMecha.hp / this.redMecha.maxHp) * 100)}%` : this.bossSpawned ? "Shoot down CRIMSON FANG" : `Clear the escort · ${alive.length} left`; break;
     }
   }
 
@@ -992,10 +1108,17 @@ export class World {
   /** MYTHIC-GYHU 34 robot voice lines (only for the Mythic skin; the player itself is browser-only). */
   robotVoice(event: RobotVoiceEvent) {
     if (!this.isMythic) return;
+    // GRAUY-36 has its own voice (files dropped in later); never the red mecha's lines
+    if (this.isGrauy) { this.grauyVoiceCue(event); return; }
     const line = pickRobotLine(event, this.robotVoiceState, this.t);
     if (line) mythicVoice.play(line, robotLinePriority(line));
   }
   robotVoiceState = newRobotVoiceState();
+  /** GRAUY-36 situational voice cue: plays /audio/grauy/<event>.mp3 when that file exists. */
+  grauyVoiceCue(event: GrauyVoiceEvent) {
+    if (!this.isGrauy) return;
+    if (grauyVoice.play(event, this.t)) this.grauyCue = { event, at: this.t };
+  }
   private robotGreeted = false;
   private robotCombat = false;
 
@@ -1297,9 +1420,10 @@ export class World {
     const p = this.player;
     // weapons
     if (this.status !== "play") return;
-    if (input.grab) { input.grab = false; this.startMechaGrab(); }
-    if (input.lockdown) { input.lockdown = false; this.startLockdown(); }
-    if (input.phantom) { input.phantom = false; this.startPhantom(); }
+    // GRAUY-36 has none of MYTHIC-GYHU 34's skills: GRAB, LOCK DOWN, PHANTOM, CLOAK, DISI
+    if (input.grab) { input.grab = false; if (!this.isGrauy) this.startMechaGrab(); }
+    if (input.lockdown) { input.lockdown = false; if (!this.isGrauy) this.startLockdown(); }
+    if (input.phantom) { input.phantom = false; if (!this.isGrauy) this.startPhantom(); }
     for (const id of [1, 2, 3, 4] as const) {
       const key = `skill${id}` as const;
       if (input[key]) { input[key] = false; this.startGrauySkill(id); }
@@ -1381,14 +1505,14 @@ export class World {
     }
     if (input.cloak) {
       input.cloak = false;
-      if (this.isMythic) {
+      if (this.isMythic && !this.isGrauy) {
         if (tryCloak(this.mythic, this.t)) { sfx.flare(); this.msg("PHASE CLOAK · INVISIBLE TO RADAR", "good"); for (const m of this.missiles) if (m.alive && m.owner === "enemy" && m.target === p) m.target = null; }
         else this.msg(this.mythicCloak ? "CLOAK ACTIVE" : `CLOAK READY IN ${Math.ceil(this.mythic.cloakReadyAt - this.t)}s`, "warn");
       }
     }
     if (input.disi) {
       input.disi = false;
-      if (this.isMythic) this.fireDisi();
+      if (this.isMythic && !this.isGrauy) this.fireDisi();
     }
     if (input.transform) {
       input.transform = false;
@@ -1401,7 +1525,7 @@ export class World {
           // separate health: park the old form's health, bring up the new form's
           const prev = nextForm === "mecha" ? "jet" : "mecha";
           this.formHp[prev] = p.hp;
-          p.maxHp = formPool(nextForm).hp;
+          p.maxHp = this.pool(nextForm).hp;
           p.hp = Math.min(p.maxHp, Math.max(1, this.formHp[nextForm]));
           this.mechaLanding = false;
           this.mechaJumpAt = -1;
@@ -1435,7 +1559,8 @@ export class World {
     }
     if (input.punch) {
       input.punch = false;
-      if (this.mythicMecha && !this.mythicTransforming && !this.phantom && !this.grauySkill && !this.mechaGrab && !this.lockdownActive) this.startMechaStrike("punch");
+      // GRAUY-36: the PUNCH input is its ATTACK button (Abyss Blade combo)
+      if (this.mythicMecha && !this.mythicTransforming && !this.phantom && !this.grauySkill && !this.mechaGrab && !this.lockdownActive) this.startMechaStrike(this.isGrauy ? "sword" : "punch");
     }
     if (input.kick) {
       input.kick = false;
@@ -1493,8 +1618,19 @@ export class World {
     const dist = target ? Math.max(0, target.pos.distanceTo(p.pos) - target.radius) : Infinity;
     const dash = meleeDashTime(dist);
     this.mechaStrike = { kind, move, t0: this.t, dash, target, hit: false };
-    this.mechaAction = kind === "kick" ? "kick" : move % 2 === 0 ? "punchL" : "punchR";
+    this.mechaAction = kind === "kick" ? "kick" : kind === "sword" ? "sword" : move % 2 === 0 ? "punchL" : "punchR";
     this.mechaActionUntil = this.t + dash + STRIKE_TIMING[kind].total;
+    // GRAUY-36 kick vs an enemy mecha: aim past it so the boost carries straight through
+    if (this.isGrauy && kind === "kick" && target && target.kind === "mecha") {
+      const through = target.pos.clone().sub(p.pos);
+      const len = through.length();
+      through.normalize();
+      const end = target.pos.clone().addScaledVector(through, target.radius + KICK_THROUGH.overshoot);
+      this.mechaStrike.dash = Math.min(0.6, (len + target.radius + KICK_THROUGH.overshoot) / KICK_THROUGH.speed);
+      this.mechaStrike.through = { end, slashHit: false };
+      this.mechaActionUntil = this.t + this.mechaStrike.dash + 0.6;
+    }
+    if (kind === "sword") this.grauyVoiceCue("attack");
     this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
     this.mechaJumpAt = -1;
     if (dash > 0.05) sfx.flare();
@@ -1505,6 +1641,7 @@ export class World {
     const s = this.mechaStrike!;
     const p = this.player;
     const el = this.t - s.t0;
+    if (s.through) return this.stepKickThrough(s, s.through, el, dt);
     const tm = STRIKE_TIMING[s.kind];
     if (el >= s.dash + tm.total) {
       this.mechaStrike = null;
@@ -1562,8 +1699,62 @@ export class World {
     return true;
   }
 
+  /** GRAUY-36 kick-through: boost through the enemy mecha (kick lands on the way), come out behind it and cut back. */
+  private stepKickThrough(s: NonNullable<World["mechaStrike"]>, th: NonNullable<NonNullable<World["mechaStrike"]>["through"]>, el: number, dt: number): boolean {
+    const p = this.player;
+    const tgt = s.target && s.target.alive ? s.target : null;
+    if (el >= s.dash + 0.6) {
+      this.mechaStrike = null;
+      this.mechaStrikeEnd = this.t;
+      if (!this.mechaGrounded) { this.mechaPitch = 0; p.speed = Math.min(p.speed, 20); }
+      return false;
+    }
+    this.mechaGrounded = false; this.mechaLiftAt = this.t; this.mechaRun = false;
+    if (el < s.dash) {
+      const to = tv.copy(th.end).sub(p.pos);
+      const d = to.length();
+      to.normalize();
+      const step = Math.min(d, KICK_THROUGH.speed * dt);
+      p.pos.addScaledVector(to, step);
+      p.speed = step / Math.max(dt, 1e-3);
+      this.faceToward(to, dt, 18);
+      for (let i = 0; i < 3; i++) fx.fire.emit(p.pos.x - to.x * 6, p.pos.y, p.pos.z - to.z * 6, -to.x * 90, -to.y * 90, -to.z * 90, 0.25, 4, 2, 0.6, 0.25, 1, 1, 1.2);
+      // the kick connects as the Void Seraph passes through the enemy's body
+      if (!s.hit && tgt && p.pos.distanceTo(tgt.pos) < tgt.radius + 10) {
+        s.hit = true;
+        this.damage(tgt, KICK_THROUGH.kickDamage, "missile");
+        if (tgt.mecha) { tgt.mecha.hitAt = this.t; tgt.mecha.act = "stagger"; tgt.mecha.actUntil = this.t + 0.5; }
+        explosion(tgt.pos.x, tgt.pos.y, tgt.pos.z, 0.8);
+        this.mechaImpactAt = this.t; this.mechaImpactPower = 1.2;
+        sfx.hit();
+        this.msg("KICK THROUGH", "good");
+      }
+    } else {
+      p.speed = 0;
+      // turned around behind the enemy: the blade cuts back across its back
+      if (tgt) this.faceToward(tv.copy(tgt.pos).sub(p.pos), dt, 16);
+      if (!th.slashHit && el >= s.dash + KICK_THROUGH.slashAt) {
+        th.slashHit = true;
+        if (tgt && tgt.pos.distanceTo(p.pos) < tgt.radius + KICK_THROUGH.overshoot + GRAUY_SWORD_ARC) {
+          this.damage(tgt, KICK_THROUGH.slashDamage, "missile");
+          if (tgt.alive && tgt.mecha) { tgt.mecha.hitAt = this.t; tgt.mecha.act = "stagger"; tgt.mecha.actUntil = this.t + 0.6; }
+          this.addGrauyBurst(tgt.pos, 1.3);
+          this.msg("BACK SLASH", "good");
+        }
+        this.mythicFlashAt = this.t;
+        this.mechaImpactAt = this.t; this.mechaImpactPower = 1;
+        sfx.hit();
+      }
+    }
+    const floor = mechaFloor(this.height(p.pos.x, p.pos.z));
+    if (p.pos.y < floor) p.pos.y = floor;
+    this.ab = false; this.g = 1; this.rollRate = 0; this.pitchRate = 0;
+    return true;
+  }
+
   private mechaStrikeImpact(s: NonNullable<World["mechaStrike"]>, tgt: Ent | null) {
     const p = this.player;
+    if (s.kind === "sword") { this.swordImpact(s, tgt); return; }
     const fin = s.move === STRIKE_MOVES[s.kind] - 1;
     const dmg = STRIKE_DAMAGE[s.kind] * (fin ? STRIKE_FINISHER : 1);
     const at = tgt ? tgt.pos.clone() : p.pos.clone().addScaledVector(p.dir, 16).add(new THREE.Vector3(0, 4, 0));
@@ -1589,6 +1780,44 @@ export class World {
     this.mechaImpactPower = hits ? (fin ? 1 : 0.55) : 0.2;
     sfx.hit();
     if (hits) this.msg(`${s.kind === "kick" ? "KICK" : "PUNCH"}${fin ? " FINISHER" : ""} ×${hits}`, "good");
+  }
+
+  /** GRAUY-36 ATTACK cut: the Abyss Blade arc hits the target and everything inside the arc in front. */
+  private swordImpact(s: NonNullable<World["mechaStrike"]>, tgt: Ent | null) {
+    const p = this.player;
+    const fin = s.move === STRIKE_MOVES.sword - 1;
+    const dmg = STRIKE_DAMAGE.sword * (fin ? STRIKE_FINISHER : 1);
+    const at = tgt ? tgt.pos.clone() : p.pos.clone().addScaledVector(p.dir, 18).add(new THREE.Vector3(0, 5, 0));
+    const push = tgt ? tgt.pos.clone().sub(p.pos).normalize() : p.dir.clone();
+    let hits = 0;
+    for (const e of this.enemiesAlive()) {
+      if (e.captured) continue;
+      const to = e.pos.clone().sub(p.pos);
+      const d = to.length();
+      const inArc = d < GRAUY_SWORD_ARC + e.radius + MELEE_STOP && to.normalize().dot(push) > 0.2;
+      if (e !== tgt && !inArc) continue;
+      if (e === tgt && d > e.radius + MELEE_STOP + 34) continue;
+      this.damage(e, dmg, "missile");
+      if (e.alive && e.mecha) { e.mecha.hitAt = this.t; e.mecha.act = "stagger"; e.mecha.actUntil = this.t + 0.35; }
+      if (e.alive && !e.giant && e.kind !== "sam" && e.kind !== "tower") {
+        e.pos.addScaledVector(push, fin ? 40 : 10);
+        if (e.kind === "air" || e.kind === "bomber") e.dir.lerp(push, fin ? 0.7 : 0.3).normalize();
+      }
+      hits++;
+    }
+    // purple blade trail sparks along the cut
+    const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(p.q);
+    for (let i = 0; i < (fin ? 34 : 18); i++) {
+      const u = (i / (fin ? 34 : 18)) * 2 - 1, k = i % 3;
+      const q = at.clone().addScaledVector(right, u * 16).add(new THREE.Vector3(0, (s.move % 2 ? -u : u) * 10, 0));
+      fx.fire.emit(q.x, q.y, q.z, push.x * 50 + (Math.random() - 0.5) * 40, (Math.random() - 0.3) * 40, push.z * 50 + (Math.random() - 0.5) * 40, 0.3 + Math.random() * 0.2, 3, 1, k === 0 ? 0.35 : k === 1 ? 0.7 : 1, k === 0 ? 0.9 : 0.2, 1, 1, 2);
+    }
+    if (hits) { this.addGrauyBurst(at, fin ? 1.4 : 0.8); explosion(at.x, at.y, at.z, fin ? 0.8 : 0.35); }
+    this.mythicFlashAt = this.t;
+    this.mechaImpactAt = this.t;
+    this.mechaImpactPower = hits ? (fin ? 1.1 : 0.6) : 0.2;
+    sfx.hit();
+    if (hits) this.msg(`${GRAUY_SWORD_CUTS[s.move % GRAUY_SWORD_CUTS.length]} ×${hits}`, "good");
   }
 
   // ---------------------------------------------------------------- phantom strike
@@ -1844,7 +2073,11 @@ export class World {
     const air = (e: Ent) => e.kind === "air" || e.kind === "bomber" || e.kind === "boss";
     const locked = this.lockTarget && this.lockTarget.alive && ok(this.lockTarget) ? this.lockTarget : null;
     let target: Ent | null = null;
-    if (id === 1 || id === 3) target = locked && air(locked) ? locked : this.nearestEnemy(p.pos, (e) => ok(e) && air(e)) ?? locked ?? this.nearestEnemy(p.pos, ok);
+    // the enemy mecha is always the first pick in a mecha duel
+    const duel = this.redMecha && this.redMecha.alive && ok(this.redMecha) ? this.redMecha : null;
+    if (id === 3) target = locked && laserTargetable(locked.kind) ? locked : duel ?? this.nearestEnemy(p.pos, (e) => ok(e) && laserTargetable(e.kind));
+    else if (id === 1) target = locked && (air(locked) || locked.kind === "mecha") ? locked : duel ?? this.nearestEnemy(p.pos, (e) => ok(e) && air(e)) ?? locked ?? this.nearestEnemy(p.pos, ok);
+    else if (id === 4 && duel && (!locked || locked === duel)) target = duel;
     else if (id === 2) target = locked && air(locked) && !locked.giant ? locked : this.nearestEnemy(p.pos, (e) => ok(e) && air(e) && !e.giant);
     else target = locked && !locked.giant ? locked : this.nearestEnemy(p.pos, (e) => ok(e) && !e.giant && e.kind !== "carrier");
     if (!target) { this.msg(`${def.short} · NO TARGET IN RANGE`, "warn"); return; }
@@ -1853,7 +2086,7 @@ export class World {
     this.mechaHopAt = -1; this.mechaHopY = 0; this.mechaHopV = 0;
     this.mechaMissileAt = -1;
     this.grauySkill = {
-      id, t0: this.t, target, ground: !air(target),
+      id, t0: this.t, target, ground: !air(target) && target.kind !== "mecha",
       caught: false, caughtAt: -1, thrown: false, thrownAt: -1, hit: false, hitAt: -1, impact: false, impactAt: -1,
       vel: new THREE.Vector3(), anchor: p.pos.clone(), impactPos: new THREE.Vector3(),
       slash: null, beam: null, fired: 0, nextFire: 0, blows: 0, flashed: false,
@@ -1865,8 +2098,7 @@ export class World {
     this.mythicFlashAt = this.t;
     sfx.flare();
     this.msg(def.name, "good");
-    if (id === 2 || id === 4) this.robotVoice("grab");
-    if (id === 3) this.robotVoice("lockdown");
+    this.grauyVoiceCue(id === 1 ? "skillSlash" : id === 2 ? "skillGrab" : id === 3 ? "skillLaser" : "skillCrush");
   }
 
   endGrauySkill() {
@@ -1886,7 +2118,8 @@ export class World {
     if (!e.alive) return;
     const pos = e.pos.clone();
     e.captured = false; // let the wreck fall with smoke
-    this.damage(e, e.giant ? e.maxHp * 0.3 : e.hp + e.maxHp * 2, "missile");
+    this.damage(e, e.giant ? e.maxHp * 0.3 : e.kind === "mecha" ? e.maxHp * 0.16 : e.hp + e.maxHp * 2, "missile");
+    if (e.alive && e.mecha) { e.mecha.hitAt = this.t; e.mecha.act = "stagger"; e.mecha.actUntil = this.t + 0.8; }
     explosion(pos.x, pos.y, pos.z, 1.6 * scale);
     this.addGrauyBurst(pos, 1.6 * scale);
     this.mythicFlashAt = this.t;
@@ -2005,19 +2238,20 @@ export class World {
           tgt.q.multiply(new THREE.Quaternion().setFromAxisAngle(tv.set(1, 0.3, 0).normalize(), dt * 6));
           face(tgt.pos, 6);
         }
-        // right-hand bay opened: coordinated salvo, one missile every salvoGap
-        if (s.fired < T.salvo && this.t >= s.nextFire) {
-          s.fired++; s.nextFire = this.t + T.salvoGap;
-          const from = hand().clone().add(tv.set((Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2));
-          const right = tv2.set(-1, 0, 0).applyQuaternion(p.q);
-          const dir = new THREE.Vector3(0, 1, 0).addScaledVector(p.dir, 0.4).addScaledVector(right, ((s.fired % 4) - 1.5) * 0.45).normalize();
-          this.missiles.push({ pos: from, dir, speed: 160, maxSpeed: 900, turn: 6, target: tgt.alive ? tgt : null, owner: "player", life: 8, dmg: tgt.giant ? tgt.maxHp * 0.04 : tgt.maxHp * 0.3, model: "starfire", blastScale: 0.9, alive: true, trail: 0, disi: true });
-          for (let k = 0; k < 4; k++) fx.smoke.emit(from.x, from.y, from.z, (Math.random() - 0.5) * 16, Math.random() * 10, (Math.random() - 0.5) * 16, 2.2, 3, 12, 0.7, 0.62, 0.8, 0.6, 0.4);
+        // GRAUY-36: the thrown jet is shredded by a hand-gun bullet barrage (no missiles)
+        if (s.fired < GRAB_BARRAGE.rounds && this.t >= s.nextFire) {
+          s.fired++; s.nextFire = this.t + GRAB_BARRAGE.gap;
+          const from = (this.mechaRigReady ? this.mechaHandL : hand()).clone();
+          const sp = GRAB_BARRAGE.spread;
+          const dir = (tgt.alive ? tv.copy(tgt.pos).sub(from) : tv.copy(p.dir).add(tv2.set(0, 0.8, 0))).normalize()
+            .add(tv2.set((Math.random() - 0.5) * sp, (Math.random() - 0.5) * sp, (Math.random() - 0.5) * sp)).normalize();
+          this.bullets.push({ pos: from.clone().addScaledVector(dir, 2), vel: dir.clone().multiplyScalar(GRAB_BARRAGE.speed), life: 1.2, owner: "player", alive: true, dmg: tgt.giant ? 4 : Math.max(3.2, tgt.maxHp * 0.03) });
+          this.mechaGunUntil = this.t + 0.25;
+          if (Math.random() < 0.7) fx.fire.emit(from.x, from.y, from.z, dir.x * 20, dir.y * 20, dir.z * 20, 0.08, 1.2, 0.5, 0.75, 0.35, 1, 1, 0);
+          if (s.fired % 2 === 0) sfx.gun();
           this.shotsFired++;
-          this.missileFiredAt = this.t;
-          sfx.missile();
         }
-        if (!s.hit && (!tgt.alive || this.t - s.thrownAt > 3.2)) {
+        if (!s.hit && (!tgt.alive || (s.fired >= GRAB_BARRAGE.rounds && this.t - s.nextFire > 0.25) || this.t - s.thrownAt > 3.2)) {
           s.hit = true; s.hitAt = this.t;
           if (tgt.alive) this.grauyKill(tgt, 1.1);
         }
@@ -2046,6 +2280,14 @@ export class World {
       } else s.beam = null;
       if (!s.hit && el >= T.hit) {
         s.hit = true; s.hitAt = this.t; s.impactPos.copy(tgt.pos);
+        // the beam also burns every jet / building near its line
+        const from = this.mechaRigReady ? this.mechaHead.clone() : p.pos.clone();
+        const a: [number, number, number] = [from.x, from.y, from.z];
+        const b: [number, number, number] = [tgt.pos.x, tgt.pos.y, tgt.pos.z];
+        for (const e of this.enemiesAlive()) {
+          if (e === tgt || !laserTargetable(e.kind)) continue;
+          if (distToSegment([e.pos.x, e.pos.y, e.pos.z], a, b) < LASER_BURN_RADIUS + e.radius) this.grauyKill(e, 0.9);
+        }
         if (tgt.alive) this.grauyKill(tgt, 1.3);
       }
       keepAbove();
@@ -2063,9 +2305,60 @@ export class World {
       if (reached) {
         if (el > T.dashMax) p.pos.copy(at).addScaledVector(p.dir, -T.reach * 0.6);
         s.caught = true; s.caughtAt = this.t; tgt.captured = true; tgt.speed = 0;
-        this.msg(`GRAB & CRUSH · ${tgt.name}`, "good");
+        this.msg(tgt.kind === "mecha" ? `CLOSE COMBAT · ${tgt.name}` : isBuilding(tgt.kind) ? `STOMP · ${tgt.name}` : `GRAB & CRUSH · ${tgt.name}`, "good");
         sfx.hit();
+        if (isBuilding(tgt.kind)) {
+          // buildings are stomped where they stand; the stomp also hits the buildings next to it
+          s.thrown = true; s.thrownAt = this.t; s.impact = true; s.impactAt = this.t;
+          s.impactPos.copy(tgt.pos);
+          for (let i = 0; i < 30; i++) fx.smoke.emit(tgt.pos.x, tgt.pos.y + 2, tgt.pos.z, (Math.random() - 0.5) * 160, Math.random() * 40, (Math.random() - 0.5) * 160, 3 + Math.random() * 2, 14, 60, 0.5, 0.45, 0.42, 0.8, 0.6);
+          let n = 0;
+          for (const e of this.enemiesAlive()) {
+            if (e === tgt || !isBuilding(e.kind) || e.pos.distanceTo(tgt.pos) > CRUSH_STOMP_RADIUS) continue;
+            this.damage(e, CRUSH_STOMP_DAMAGE, "missile");
+            explosion(e.pos.x, e.pos.y + 4, e.pos.z, 1);
+            n++;
+          }
+          if (n) this.msg(`STOMP SHOCKWAVE · ${n} BUILDING${n > 1 ? "S" : ""} HIT`, "good");
+          this.mechaImpactAt = this.t; this.mechaImpactPower = 2;
+        }
       }
+    } else if (tgt.kind === "mecha" && !s.thrown) {
+      // mecha vs mecha: a fast punch exchange, both sides trading blows, then a heavy launch
+      if (tgt.alive) {
+        const since = this.t - s.caughtAt;
+        const stand = tv2.copy(tgt.pos).addScaledVector(tv3.copy(p.pos).sub(tgt.pos).setY(0).normalize(), tgt.radius + 12);
+        p.pos.lerp(stand, 1 - Math.exp(-10 * dt));
+        face(tgt.pos, 16);
+        tgt.dir.copy(tv.copy(p.pos).sub(tgt.pos).setY(0).normalize()); this.orient(tgt);
+        if (s.blows < CRUSH_DUEL_BLOWS && since > 0.2 + s.blows * CRUSH_DUEL_GAP) {
+          s.blows++;
+          const mine = s.blows % 2 === 1 || s.blows === CRUSH_DUEL_BLOWS;
+          const mb = tgt.mecha;
+          if (mine) {
+            // Void Seraph lands the blow: red mecha rocks back
+            this.damage(tgt, tgt.maxHp * 0.035, "missile");
+            tgt.pos.addScaledVector(tv.copy(tgt.pos).sub(p.pos).normalize(), 6);
+            if (mb) { mb.act = "stagger"; mb.actUntil = this.t + CRUSH_DUEL_GAP; mb.hitAt = this.t; }
+          } else if (mb) {
+            // the red mecha counters, Void Seraph slips back half a step (cinematic: no damage taken)
+            mb.act = s.blows % 4 === 0 ? "punchR" : "punchL"; mb.actUntil = this.t + CRUSH_DUEL_GAP;
+            p.pos.addScaledVector(tv.copy(p.pos).sub(tgt.pos).normalize(), 5);
+          }
+          const mid = tv.copy(p.pos).add(tgt.pos).multiplyScalar(0.5);
+          explosion(mid.x, mid.y + 4, mid.z, 0.5);
+          this.mechaImpactAt = this.t; this.mechaImpactPower = mine ? 1.2 : 0.8;
+          sfx.hit();
+        }
+        if (s.blows >= CRUSH_DUEL_BLOWS && since > 0.2 + CRUSH_DUEL_BLOWS * CRUSH_DUEL_GAP + 0.15) {
+          // final launch: uppercut sends it flying, then the heavy slam into the ground
+          s.thrown = true; s.thrownAt = this.t;
+          const land = tv.copy(tgt.pos).addScaledVector(p.dir, 120);
+          land.y = Math.max(0, this.height(land.x, land.z));
+          s.vel.copy(land).sub(tgt.pos).normalize().multiplyScalar(T.throwSpeed);
+          this.grauyVoiceCue("finisher");
+        }
+      } else { this.endGrauySkill(); return; }
     } else if (!s.thrown) {
       // lift the target high above the head
       const lift = Math.min(1, (this.t - s.caughtAt) / T.lift);
@@ -2312,6 +2605,10 @@ export class World {
         e.bank += (0.65 - e.bank) * dt;
         this.orient(e);
         if (e.deadT < 5 && Math.random() < dt * 12) this.splash(e.pos, 3);
+      } else if (e.kind === "mecha") {
+        const gy = Math.max(this.height(e.pos.x, e.pos.z), 0) + 6;
+        if (e.pos.y > gy) e.pos.y = Math.max(gy, e.pos.y - dt * (40 + e.deadT * 60));
+        if (e.deadT < 10) this.emitDamageSmoke(e);
       } else if (e.kind === "ship") {
         e.pos.y -= dt * 2;
         if (e.deadT < 8) this.emitDamageSmoke(e);
@@ -2335,6 +2632,7 @@ export class World {
       return;
     }
     if (e.kind === "shark") { this.stepShark(e, dt); return; }
+    if (e.kind === "mecha") { this.stepRedMecha(e, dt); return; }
     if (e.kind === "sam" || e.kind === "tower") {
       if (e.team === "enemy" && this.status === "play") this.groundFire(e, dt, distP, 2200);
       if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
@@ -2581,7 +2879,7 @@ export class World {
         const dsq = rel.addScaledVector(seg, -proj).lengthSq();
         const r = e.radius + 3;
         if (dsq < r * r) {
-          this.damage(e, 3.2 * (1 + this.lo.upgrades.gun * 0.2), "gun");
+          this.damage(e, (b.dmg ?? 3.2) * (1 + this.lo.upgrades.gun * 0.2), "gun");
           this.shotsHit++;
           fx.fire.emit(b.pos.x, b.pos.y, b.pos.z, 0, 0, 0, 0.15, 3, 6, 1, 0.8, 0.4, 1, 0);
           b.alive = false;
@@ -2607,14 +2905,16 @@ export class World {
     }
     if (e.isPlayer && this.isMythic) {
       const form = this.mythicMecha ? "mecha" : "jet";
-      const r = absorbDamage(e.hp, this.mythicMecha ? this.mechaShield : 0, amount, { mecha: this.mythicMecha, crash: src === "crash", armor: this.formArmor[form] });
+      // GRAUY-36's kill-fed shield protects both forms; in the Mission 40 duel the mecha can fall
+      const shielded = this.mythicMecha || this.isGrauy;
+      const r = absorbDamage(e.hp, shielded ? this.mechaShield : 0, amount, { mecha: this.mythicMecha, crash: src === "crash", armor: this.formArmor[form], lethal: this.mission.id === DUEL_MISSION_ID });
       this.formArmor[form] = r.armor;
       if (r.armorAbsorbed > 0 && Math.random() < 0.5) fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 30, 0.3, 3, 2, 1, 0.8, 0.4, 1, 1.2);
       if (r.absorbed > 0) {
         this.mechaShieldAt = this.t;
         fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, 0.35, 4, 3, 0.3, 0.7, 1, 1, 1.5);
       }
-      if (this.mythicMecha) this.mechaShield = r.shield;
+      if (shielded) this.mechaShield = r.shield;
       amount = e.hp - r.hp;
       e.hp = r.hp;
     } else e.hp -= amount;
@@ -2676,7 +2976,8 @@ export class World {
           if (this.player.alive) {
             if (this.isMythic) {
               this.player.hp = onMythicKill(this.mythic, this.t, this.player.hp, this.player.maxHp);
-              if (shieldEarned(this.mythic.killCount)) { this.mechaShield = MECHA_SHIELD; this.mechaShieldAt = this.t; this.formArmor = { jet: formPool("jet").armor, mecha: formPool("mecha").armor }; this.msg(`SHIELD ONLINE · ARMOR REPAIRED · ${this.mythic.killCount} KILLS`, "good"); }
+              if (this.isGrauy) { this.mechaShield = grauyShieldOnKill(this.mechaShield); this.mechaShieldAt = this.t; }
+              else if (shieldEarned(this.mythic.killCount)) { this.mechaShield = MECHA_SHIELD; this.mechaShieldAt = this.t; this.formArmor = { jet: formPool("jet").armor, mecha: formPool("mecha").armor }; this.msg(`SHIELD ONLINE · ARMOR REPAIRED · ${this.mythic.killCount} KILLS`, "good"); }
               for (const m of this.missiles) if (m.alive && m.owner === "enemy" && m.target === this.player) m.target = null;
             } else this.player.hp = healedHealth(this.player.hp, this.player.maxHp);
           }
@@ -2753,7 +3054,8 @@ export class World {
       if (this.chapter === 2 && this.sharks.every((e) => !e.alive)) this.beginApexEnding();
       if (this.carrier && !this.carrier.alive) this.fail("CVN RESOLUTE sunk");
     }
-    if (m.type === "boss" && this.bossSpawned && !this.ents.find((e) => e.kind === "boss" && e.alive)) win = true;
+    if (m.type === "boss" && this.bossSpawned && !this.ents.find((e) => (e.kind === "boss" || e.kind === "mecha") && e.alive)) win = true;
+    if (m.id === DUEL_MISSION_ID && win) this.duelSay("win");
     if (win) this.win();
     this.updateObjective();
   }
@@ -3092,6 +3394,7 @@ export class World {
     this.msg("MISSION ACCOMPLISHED", "good");
   }
   fail(reason: string) {
+    if (this.mission.id === DUEL_MISSION_ID && this.status === "play") this.duelSay("lose");
     if (this.status === "win" || this.status === "fail") return;
     this.status = "fail";
     this.endT = this.t;

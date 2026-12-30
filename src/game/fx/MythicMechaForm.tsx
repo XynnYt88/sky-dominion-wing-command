@@ -79,6 +79,17 @@ const STRIKES: Record<StrikeKind, { wind: Pose; hit: Pose }[]> = {
     { wind: SIDE_CHAMBER, hit: SIDE_KICK },
     { wind: SIDE_CHAMBER, hit: SPIN_KICK },
   ],
+  // GRAUY-36 ATTACK: four Gundam-style beam-sword cuts with the Abyss Blade in the right hand
+  sword: [
+    // rising cut: blade low behind the hip, swept up across the body
+    { wind: add(GUARD, { rArm: [30, 0, -40], rFore: [-20, 0, 0], spine1: [0, 30, 0], spine: [10, 0, 0] }), hit: add(GUARD, { rArm: [-165, -20, -10], rFore: [-10, 0, 0], spine: [-10, 0, 0], spine1: [0, -25, 0] }) },
+    // cross cut: overhead right to low left
+    { wind: add(GUARD, { rArm: [-160, 0, -30], rFore: [-40, 0, 0], spine1: [0, 25, 0], spine2: [0, 10, 0] }), hit: add(GUARD, { rArm: [-30, -45, 10], rFore: [-5, 0, 0], spine: [18, 0, 0], spine1: [0, -35, 0], spine2: [0, -14, 0] }) },
+    // spin slash: horizontal, blade level, the body turns through it
+    { wind: add(GUARD, { rArm: [-90, 40, -60], rFore: [-50, 0, 0], spine1: [0, 40, 0], spine2: [0, 15, 0] }), hit: add(GUARD, { rArm: [-90, -70, -20], rFore: [0, 0, 0], spine1: [0, -40, 0], spine2: [0, -15, 0] }) },
+    // downward finisher: two-handed overhead chop
+    { wind: add(GUARD, { rArm: [-175, 0, -8], lArm: [-170, 0, 10], rFore: [-30, 0, 0], lFore: [-40, 0, 0], spine: [-14, 0, 0], head: [-6, 0, 0] }), hit: { ...add(GUARD, { rArm: [-40, -10, 0], lArm: [-46, 14, 0], rFore: [-6, 0, 0], lFore: [-30, 0, 0], spine: [28, 0, 0], spine1: [8, 0, 0], head: [-22, 0, 0] }), drop: 0.25 } },
+  ],
 };
 /** Two-hand crush: both fists squeeze the jet in front of the chest. */
 const CRUSH: Pose = {
@@ -196,6 +207,10 @@ export function MythicMechaForm({ world }: { world: World }) {
   /** Smoothed head/body look (degrees) so the head glides between the finger and enemies. */
   const look = useRef({ yaw: 0, pitch: 0, w: 0 });
   const swordRef = useRef<THREE.Group | null>(null);
+  /** GRAUY-36: when the built-in Skill_01 emergence clip started after a jet → mecha transform. */
+  const emergeAt = useRef(-99);
+  const swordHold = useRef(-99);
+  const fxWasActive = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -203,6 +218,8 @@ export function MythicMechaForm({ world }: { world: World }) {
     const isMobile = caps.tier === "low" || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
     const fx = new TransformFx({
       mobile: isMobile,
+      // GRAUY-36 transforms through a purple GSAP portal with a purple outline; MYTHIC-GYHU 34 stays red
+      theme: world.isGrauy ? "void" : "crimson",
       onComplete: () => {
         world.transformCamZoom = 0;
       },
@@ -294,6 +311,12 @@ export function MythicMechaForm({ world }: { world: World }) {
     }
 
     world.transformCamZoom = fx.camZoom;
+    // GRAUY-36: right after the portal transform into mecha, play the model's own emergence clip
+    if (fxWasActive.current && !fx.active && world.isGrauy && world.mythicMecha && robot && loadedRef.current) {
+      const clip = robot.clips["Skill_01"];
+      if (clip) { clip.reset(); clip.play(); emergeAt.current = world.t; world.grauyEmergeAt = world.t; }
+    }
+    fxWasActive.current = fx.active;
 
     // Visibility control when not actively transitioning
     if (!fx.active) {
@@ -356,8 +379,16 @@ export function MythicMechaForm({ world }: { world: World }) {
         const r = phantomPose(t - p.t0, t, p.carryC, p.diveAt >= 0, p.impactAt);
         pose = r.pose; thrustPower = r.thrust; glow = r.glow; k = r.k;
         openLaunchers = 0;
-      } else if (strike && (act === "punchL" || act === "punchR" || act === "kick")) {
+      } else if (strike && strike.through && t - strike.t0 >= strike.dash) {
+        // kick-through: after boosting through the enemy mecha, turn and cut back with the blade
+        const u = t - strike.t0 - strike.dash;
+        pose = u < 0.12 ? add(FRONT_KICK, { spine: [-10, 0, 0] }) : track(u - 0.12, [[0, STRIKES.sword[2]!.wind], [0.12, STRIKES.sword[2]!.hit], [0.4, GUARD]]);
+        pose = { ...pose, footIK: false };
+        thrustPower = 1; k = 26;
+        swordOn = u < 0.1 ? 0 : 1;
+      } else if (strike && (act === "punchL" || act === "punchR" || act === "kick" || act === "sword")) {
         pose = strikePose(strike.kind, strike.move, t - strike.t0, strike.dash, !grounded);
+        if (strike.kind === "sword") { pose = { ...pose, fistR: 1 }; swordOn = 1; }
         thrustPower = t - strike.t0 < strike.dash ? 1 : grounded ? 0.12 : 0.8;
         k = 26;
       } else if (footLoco && (act === "aimR" || act === "aimL" || act === "missile")) {
@@ -417,6 +448,15 @@ export function MythicMechaForm({ world }: { world: World }) {
       const weights: Record<string, number> = {};
       if (walkName) weights[walkName] = clipW.current.walk;
       if (runName) weights[runName] = clipW.current.run;
+      // GRAUY-36 emergence clip (built into the Void Seraph GLB) takes the whole body for its length
+      const emerge = robot.clips["Skill_01"];
+      if (emerge && world.isGrauy) {
+        const dur = emerge.getClip().duration || 1.07;
+        const u = t - emergeAt.current;
+        const w = u >= 0 && u < dur && !gs && !strike ? Math.min(1, u / 0.08, (dur - u) / 0.2) : 0;
+        weights["Skill_01"] = w;
+        if (w > 0) { weights[walkName ?? ""] = 0; weights[runName ?? ""] = 0; glow = Math.max(glow, 2.4 - u); }
+      }
       robot.setClipWeights(weights);
       // faster cadence for a real sprint
       const sp = Math.max(0.6, spd / (runW > 0 ? 24 : 14));
@@ -432,6 +472,10 @@ export function MythicMechaForm({ world }: { world: World }) {
       if (sk && sk.kind === "kick" && sk.move % 3 === 2 && t - sk.t0 >= sk.dash) {
         const u = Math.min(1, (t - sk.t0 - sk.dash) / STRIKE_TIMING.kick.hit);
         robot.root.rotation.y = -u * Math.PI * 2 * (t - sk.t0 - sk.dash < STRIKE_TIMING.kick.total ? 1 : 0);
+      } else if (sk && sk.kind === "sword" && sk.move % 4 === 2 && t - sk.t0 >= sk.dash) {
+        // spin slash: one full turn through the horizontal cut
+        const u = Math.min(1, (t - sk.t0 - sk.dash) / (STRIKE_TIMING.sword.hit + 0.08));
+        robot.root.rotation.y = -u * Math.PI * 2 * (t - sk.t0 - sk.dash < STRIKE_TIMING.sword.total ? 1 : 0);
       } else robot.root.rotation.y = 0;
 
       // ---- IK layer: head / body follow the camera look, arms aim at the enemy ----
@@ -518,6 +562,9 @@ export function MythicMechaForm({ world }: { world: World }) {
       robot.setLaunchers(openLaunchers, d);
       const sw = swordRef.current;
       if (sw) {
+        // keep the blade ignited briefly between combo cuts so it never pops in and out mid-combo
+        if (swordOn > 0.01) swordHold.current = t;
+        else if (world.mythicMecha && t - swordHold.current < 0.7) swordOn = Math.max(0, 1 - (t - swordHold.current - 0.4) / 0.3);
         sw.visible = swordOn > 0.01;
         const u = THREE.MathUtils.clamp(swordOn, 0, 1);
         sw.scale.set(1, 1, Math.max(0.05, u));

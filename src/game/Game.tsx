@@ -2,6 +2,7 @@ import { Canvas } from "@react-three/fiber";
 import { FrameLimiter } from "./FrameLimiter";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
+import { DUEL_MISSION_ID, DUEL_PLAYER_AIRCRAFT } from "./duel-rules";
 import { GameScene } from "./Scene";
 import { HUD, PauseMenu } from "./HUD";
 import { PerfOverlay } from "./PerfOverlay";
@@ -49,7 +50,7 @@ class GameCrashGuard extends Component<{ children: ReactNode }, { error: string 
 function GameView() {
   const g = useGame();
   const world = useMemo(
-    () => new World(g.missionId, { aircraft: g.save.selected, special: g.save.special, upgrades: g.save.upgrades, sensitivity: g.settings.sensitivity, invert: g.settings.invert, autoLevel: g.settings.autoLevel }),
+    () => new World(g.missionId, { aircraft: g.missionId === DUEL_MISSION_ID ? DUEL_PLAYER_AIRCRAFT : g.save.selected, special: g.save.special, upgrades: g.save.upgrades, sensitivity: g.settings.sensitivity, invert: g.settings.invert, autoLevel: g.settings.autoLevel }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [g.runKey],
   );
@@ -63,7 +64,7 @@ function GameView() {
   };
   useEffect(() => () => recorder.current.dispose(), []);
   useEffect(() => {
-    preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1", ...(g.save.selected === "grezy345" ? ["voidreaver"] : []), ...(g.save.selected === "yugyu820" ? ["voidpiercer"] : []), ...(g.save.selected === "mythic34" ? ["crimsonblade"] : []), ...(g.save.selected === "grauy36" ? ["starfire", "abyssblade"] : [])]);
+    preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1", ...(g.save.selected === "grezy345" ? ["voidreaver"] : []), ...(g.save.selected === "yugyu820" ? ["voidpiercer"] : []), ...(g.save.selected === "mythic34" ? ["crimsonblade"] : []), ...(g.save.selected === "grauy36" || g.missionId === DUEL_MISSION_ID ? ["grauy36", "starfire", "abyssblade"] : []), ...(g.missionId === DUEL_MISSION_ID ? ["crimsonblade"] : [])]);
     sfx.init();
     sfx.startLoops();
     const unbind = bindKeyboard(() => update((s) => (s.paused = !s.paused)));

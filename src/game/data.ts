@@ -173,7 +173,7 @@ export const MAP_LIST = Object.values(MAPS);
 export type Weather = "clear" | "fog" | "rain" | "heavyrain" | "storm";
 export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
 export type MissionType = "destroy" | "intercept" | "escort" | "defend" | "naval" | "survival" | "boss" | "apex" | "strike" | "assault";
-export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR" | "HAWK" | "FALCON" | "LANCE" | "LEVIATHAN";
+export type Speaker = "HQ" | "GEN. HAYES" | "VIPER" | "BLAZE" | "GHOST" | "TALON 1" | "ENEMY" | "CRIMSON FANG" | "TRANSPORT" | "RAVEN LEAD" | "SONAR" | "HAWK" | "FALCON" | "LANCE" | "LEVIATHAN" | "GRAUY-36" | "MYTHIC-GYHU 34";
 export type Trigger = "start" | "kill1" | "half" | "wave" | "boss" | "win" | "fail" | "chapter2" | "breach" | number;
 
 export interface Mission {
@@ -331,6 +331,10 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     brief: "FINAL BATTLE. The Dominion's giant flagship fighter LEVIATHAN leads a massive air armada over the last mountain corridor. Destroy six airbases, survive the swarm and bring the giant down.",
     debrief: "Leviathan has fallen into the mountains. The Dominion air force is broken. Talon Squadron rules the sky.",
     lines: [["start", "GEN. HAYES", "This is it, Talon. Everything they have is waiting for you."], [8, "VIPER", "Whatever comes out of that storm, we face it together."], ["boss", "LEVIATHAN", "Insects. The sky bows to Leviathan."], ["boss", "HQ", "That's the giant! Weapons free on Leviathan!"], ["half", "BLAZE", "They're breaking! Keep hitting them!"], ["win", "GEN. HAYES", "Leviathan is down! It's over! Come home, Talon!"], ["fail", "LEVIATHAN", "As expected. Insects fall."]] },
+  { id: 40, title: "Void vs Crimson", map: "mountains", time: "dusk", weather: "clear", type: "boss", diff: 5, air: 6, ships: 0, ground: 8, waves: 1, boss: true, reward: 150000,
+    brief: "MECHA DUEL. You fly GRAUY-36, the purple Void Seraph. MYTHIC-GYHU 34, the red Crimson mecha, has taken the Ironspine Range. Transform through the void portal, cut it down with the Abyss Blade and take the sky back. SAM sites and escorts cover it.",
+    debrief: "The Crimson mecha lies broken in the mountains. The Void Seraph rules the sky.",
+    lines: [["start", "HQ", "GRAUY-36, the red mecha is ahead. It hits like a battleship. Stay mobile."], [6, "HQ", "Transform when you close in. The Abyss Blade is your best weapon up close."], ["boss", "HQ", "Contact! MYTHIC-GYHU 34 is engaging!"]] },
 ];
 
 export const WINGMEN = [
