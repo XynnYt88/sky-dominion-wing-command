@@ -63,8 +63,8 @@ export function redMechaDecide(b: RedMechaBrain, t: number, dist: number): "mele
 export type DuelBeat = "intro" | "reply" | "clash" | "half" | "taunt" | "low" | "win" | "lose";
 export const DUEL_LINES: Record<DuelBeat, [speaker: "GRAUY-36" | "MYTHIC-GYHU 34", text: string][]> = {
   intro: [["MYTHIC-GYHU 34", "So the Void Seraph finally shows itself. This sky is crimson."]],
-  reply: [["GRAUY-36", "Then I'll cut a purple line straight through it."]],
-  clash: [["MYTHIC-GYHU 34", "Your blade is fast. Mine hits harder!"], ["GRAUY-36", "Hit harder, then. You won't hit at all."]],
+  reply: [["GRAUY-36", "Well, well... Red Mecha. I was waiting for you."]],
+  clash: [["GRAUY-36", "Red Mecha... you have no idea who you're dealing with."]],
   half: [["MYTHIC-GYHU 34", "Impossible... my armour is breaking!"], ["GRAUY-36", "Half of you is gone. Give up the sky."]],
   taunt: [["MYTHIC-GYHU 34", "Stand still and fight like a machine!"]],
   low: [["GRAUY-36", "Shield's thin. One more pass and I end this."]],
