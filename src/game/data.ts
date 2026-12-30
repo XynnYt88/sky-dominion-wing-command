@@ -140,7 +140,7 @@ export const WEAPONS: Record<WeaponId, Weapon> = {
 };
 export const SPECIALS: WeaponId[] = ["qaam", "lraam", "4aam"];
 
-export type MapKind = "islands" | "desert" | "mountains" | "forest" | "arctic" | "city" | "volcano" | "ocean" | "base" | "coast";
+export type MapKind = "islands" | "desert" | "mountains" | "forest" | "arctic" | "city" | "volcano" | "ocean" | "base" | "coast" | "sakura";
 export interface GameMap {
   id: MapKind;
   name: string;
@@ -151,7 +151,7 @@ export interface GameMap {
   peak: string;
   snowLine: number;
   water: string;
-  veg: "palm" | "pine" | "broadleaf" | "cactus" | "snowpine" | "mixed";
+  veg: "palm" | "pine" | "broadleaf" | "cactus" | "snowpine" | "mixed" | "sakura";
   trees: number;
   rocks: number;
   carrier: boolean;
@@ -167,6 +167,7 @@ export const MAPS: Record<MapKind, GameMap> = {
   ocean: { id: "ocean", name: "Tethys Open Ocean", seed: 83, low: "#e0cf9c", mid: "#4f8d3d", high: "#6b6a55", peak: "#8a8a7a", snowLine: 9999, water: "#14527a", veg: "palm", trees: 0.8, rocks: 0.5, carrier: true },
   base: { id: "base", name: "Fort Kessler Airbase", seed: 97, low: "#7c8a5a", mid: "#5f7343", high: "#6a6559", peak: "#8d8a80", snowLine: 9999, water: "#2f6a7a", veg: "pine", trees: 1, rocks: 0.8, carrier: false },
   coast: { id: "coast", name: "Silver Coast", seed: 101, low: "#d8c89a", mid: "#4c8040", high: "#857d6c", peak: "#a39c8c", snowLine: 9999, water: "#1f7a98", veg: "mixed", trees: 1.3, rocks: 1.2, carrier: true },
+  sakura: { id: "sakura", name: "Sakura Highlands", seed: 137, low: "#d8caa4", mid: "#5d9642", high: "#6f686e", peak: "#f5ebf0", snowLine: 680, water: "#288ca8", veg: "sakura", trees: 1.5, rocks: 0.9, carrier: false },
 };
 export const MAP_LIST = Object.values(MAPS);
 
@@ -331,9 +332,34 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     brief: "FINAL BATTLE. The Dominion's giant flagship fighter LEVIATHAN leads a massive air armada over the last mountain corridor. Destroy six airbases, survive the swarm and bring the giant down.",
     debrief: "Leviathan has fallen into the mountains. The Dominion air force is broken. Talon Squadron rules the sky.",
     lines: [["start", "GEN. HAYES", "This is it, Talon. Everything they have is waiting for you."], [8, "VIPER", "Whatever comes out of that storm, we face it together."], ["boss", "LEVIATHAN", "Insects. The sky bows to Leviathan."], ["boss", "HQ", "That's the giant! Weapons free on Leviathan!"], ["half", "BLAZE", "They're breaking! Keep hitting them!"], ["win", "GEN. HAYES", "Leviathan is down! It's over! Come home, Talon!"], ["fail", "LEVIATHAN", "As expected. Insects fall."]] },
-  { id: 40, title: "Void vs Crimson", map: "mountains", time: "dusk", weather: "clear", type: "boss", diff: 5, air: 6, ships: 0, ground: 8, waves: 1, boss: true, reward: 150000,
-    brief: "MECHA DUEL. You fly GRAUY-36, the purple Void Seraph. MYTHIC-GYHU 34, the red Crimson mecha, has taken the Ironspine Range. Transform through the void portal, cut it down with the Abyss Blade and take the sky back. SAM sites and escorts cover it.",
-    debrief: "The Crimson mecha lies broken in the mountains. The Void Seraph rules the sky.",
+  // ---------------------------------------------------------------- SAKURA HIGHLANDS (34–39)
+  { id: 34, title: "Petal Valley", map: "sakura", time: "dawn", weather: "clear", type: "destroy", diff: 5, air: 8, ships: 0, ground: 4, waves: 2, reward: 125000,
+    brief: "After Leviathan's fall, enemy scouts dug into the Sakura Highlands. Clear their fighters and SAM batteries hidden along the river plains and farming villages.",
+    debrief: "The morning petals fall over a quiet valley. Nice flying, Talon.",
+    lines: [["start", "HQ", "Talon flight, welcome to the Sakura Highlands. Clear the valley defenses."], [8, "VIPER", "Keep an eye on the villages along the river. Watch your fire."], ["half", "BLAZE", "Half the valley is clear! Push them back toward the peaks."], ["win", "GEN. HAYES", "Petal Valley is secured. Great work."]] },
+  { id: 35, title: "Blossom Ridge", map: "sakura", time: "day", weather: "clear", type: "intercept", diff: 5, air: 10, ships: 0, ground: 2, waves: 2, reward: 128000,
+    brief: "Enemy bombers are crossing the cherry-blossom mountain ridges toward the rural river basin. Intercept them before they reach the villages.",
+    debrief: "Every bomber went down over the empty ridges. The villages are safe.",
+    lines: [["start", "HQ", "Bomber flights crossing the sakura ridges! Intercept immediately!"], [10, "GHOST", "High ground makes radar clutter. Stay above the peaks."], ["wave", "HQ", "Second wave coming over the eastern pass!"], ["win", "GEN. HAYES", "All bombers intercepted. The valley is safe."], ["fail", "HQ", "Bombers reached the river towns... mission failed."]] },
+  { id: 36, title: "River Crossing", map: "sakura", time: "day", weather: "fog", type: "escort", diff: 5, air: 10, ships: 0, ground: 4, waves: 2, timeLimit: 180, reward: 132000,
+    brief: "A relief transport is following the misty river plain between the sakura mountains to reach the highland villages. Escort it safely past enemy interceptors.",
+    debrief: "Supplies reached the village landing zone intact.",
+    lines: [["start", "TRANSPORT", "Hermes Three entering the river valley. Fog is thick down here."], [9, "VIPER", "Stay on the transport's wing and clear the river bends."], ["wave", "HQ", "Fresh interceptors dropping out of the cloud bank!"], ["win", "TRANSPORT", "We made it to the village! Thank you, Talon!"], ["fail", "HQ", "Hermes Three is down..."]] },
+  { id: 37, title: "Village Shield", map: "sakura", time: "dusk", weather: "rain", type: "defend", diff: 5, air: 12, ships: 0, ground: 2, waves: 3, timeLimit: 180, reward: 135000,
+    brief: "Rain clouds roll across the sakura valley as Dominion raiders target the river villages. Hold the airspace for three minutes until air defense batteries are active.",
+    debrief: "Lanterns glow across the villages tonight. You held the line.",
+    lines: [["start", "GEN. HAYES", "Protect the valley villages until our radar net comes online."], [10, "BLAZE", "Nobody touches those towns while Talon is overhead."], ["wave", "HQ", "More raiders closing down the river!"], ["win", "HQ", "Air defenses active. Raiders pulling back!"], ["fail", "HQ", "The village command post is lost..."]] },
+  { id: 38, title: "Crimson Petals", map: "sakura", time: "day", weather: "storm", type: "survival", diff: 5, air: 14, ships: 0, ground: 4, waves: 3, timeLimit: 170, reward: 140000,
+    brief: "A fierce storm traps Talon Squadron between the sakura peaks and the swollen river plain. Survive the enemy assault until reinforcement flights arrive.",
+    debrief: "The storm breaks and the sky is ours again.",
+    lines: [["start", "VIPER", "Storm's picking up! Hold tight and conserve your missiles."], ["wave", "HQ", "Heavy hostile flight incoming through the rain!"], [55, "BLAZE", "Keep dodging! We're almost through this!"], ["win", "HQ", "Reinforcements on station. Come home, Talon."], ["fail", "HQ", "Talon 1, respond!"]] },
+  { id: 39, title: "Spring Vanguard", map: "sakura", time: "dawn", weather: "clear", type: "destroy", diff: 5, air: 14, ships: 0, ground: 6, waves: 2, reward: 145000,
+    brief: "The Dominion's last air defense outpost overlooks the sakura river plain and mountain villages. Destroy their defenses and clear the approach to the Crimson mecha.",
+    debrief: "The road to the final duel in the Sakura Highlands is open.",
+    lines: [["start", "GEN. HAYES", "Break their last outpost in the highlands. Clear the path."], [12, "GHOST", "Multiple SAM sites tucked near the ridges. Hit them fast."], ["wave", "HQ", "Enemy aces scrambling to defend the outpost!"], ["win", "GEN. HAYES", "Outpost neutralized. Brace yourself—a massive signature is inbound."]] },
+  { id: 40, title: "Void vs Crimson", map: "sakura", time: "dusk", weather: "clear", type: "boss", diff: 5, air: 6, ships: 0, ground: 8, waves: 1, boss: true, reward: 150000,
+    brief: "MECHA DUEL. You fly GRAUY-36, the purple Void Seraph. MYTHIC-GYHU 34, the red Crimson mecha, has taken the Sakura Highlands above the river plains and mountain villages. Transform through the void portal, cut it down with the Abyss Blade and take the sky back. SAM sites and escorts cover it.",
+    debrief: "The Crimson mecha lies broken among the sakura mountains. The Void Seraph rules the sky.",
     lines: [["start", "HQ", "GRAUY-36, the red mecha is ahead. It hits like a battleship. Stay mobile."], [6, "HQ", "Transform when you close in. The Abyss Blade is your best weapon up close."], ["boss", "HQ", "Contact! MYTHIC-GYHU 34 is engaging!"]] },
 ];
 

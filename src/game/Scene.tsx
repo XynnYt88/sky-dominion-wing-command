@@ -255,7 +255,7 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
 // ------------------------------------------------------------------ props: trees, rocks, city, base
 function Vegetation({ world, count }: { world: World; count: number }) {
   const map = MAPS[world.mission.map];
-  const kind = map.veg === "palm" ? "palm" : map.veg === "cactus" ? "shrubs" : map.veg === "broadleaf" ? "oak" : "pine";
+  const kind = map.veg === "palm" ? "palm" : map.veg === "cactus" ? "shrubs" : map.veg === "broadleaf" || map.veg === "sakura" ? "oak" : "pine";
   const placements = useMemo(() => {
     const r = rng(map.seed * 7);
     const out: PropPlacement[] = [];

@@ -130,7 +130,7 @@ function makeLayer(
     hi.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capHi * 3), 3);
     hi.instanceColor.setUsage(THREE.DynamicDrawUsage);
     hi.receiveShadow = true;
-    hi.castShadow = budget.shadows && (sp.layer === "tree" || sp.layer === "rock");
+    hi.castShadow = budget.shadows && (sp.layer === "tree" || sp.layer === "rock" || sp.layer === "building");
   } else hi.renderOrder = 2;
   let lo: THREE.InstancedMesh | null = null;
   if (loGeo && loMat) {

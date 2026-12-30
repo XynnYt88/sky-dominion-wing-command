@@ -8,11 +8,13 @@ import { fbm, riverDist, rng, START_Z, WORLD } from "./terrain";
 import { BASTION, BASTION_SITES } from "./bastion-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
 
-export type Biome = "tropical" | "desert" | "mountain" | "island";
-export type Layer = "tree" | "bush" | "grass" | "rock" | "fog" | "foam";
+export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura";
+export type Layer = "tree" | "bush" | "grass" | "rock" | "building" | "fog" | "foam";
 export type SpeciesId =
   | "palm"
   | "tropicalTree"
+  | "sakuraTree"
+  | "villageHouse"
   | "pine"
   | "cactus"
   | "bush"
@@ -91,6 +93,7 @@ const MAP_BIOME: Partial<Record<MapKind, Biome>> = {
   base: "mountain",
   city: "tropical",
   volcano: "desert",
+  sakura: "sakura",
 };
 const VEG_BIOME: Record<string, Biome> = {
   palm: "island",
@@ -99,13 +102,14 @@ const VEG_BIOME: Record<string, Biome> = {
   snowpine: "mountain",
   broadleaf: "tropical",
   mixed: "island",
+  sakura: "sakura",
 };
 
 export function biomeForMap(map: { id: MapKind; veg: string }): Biome {
   return MAP_BIOME[map.id] ?? VEG_BIOME[map.veg] ?? "tropical";
 }
 
-const RIVER_MAPS: MapKind[] = ["desert", "mountains", "forest"];
+const RIVER_MAPS: MapKind[] = ["desert", "mountains", "forest", "sakura"];
 const MAP_DENSITY: Partial<Record<MapKind, number>> = {
   city: 0.45,
   volcano: 0.35,
@@ -144,6 +148,36 @@ const SPECIES: Record<SpeciesId, Species> = {
     tint: "#ffffff",
     tintVar: 0.22,
     sway: 0.9,
+  }),
+  sakuraTree: S({
+    id: "sakuraTree",
+    layer: "tree",
+    chunk: 400,
+    perChunk: 66,
+    minH: 4,
+    maxH: 520,
+    maxSlope: 0.72,
+    scale: [0.78, 1.38],
+    cluster: 0.34,
+    tint: "#ffffff",
+    tintVar: 0.16,
+    sway: 0.85,
+    edgeBonus: 1.1,
+  }),
+  villageHouse: S({
+    id: "villageHouse",
+    layer: "building",
+    chunk: 400,
+    perChunk: 22,
+    minH: 5,
+    maxH: 130,
+    maxSlope: 0.22,
+    scale: [0.9, 1.25],
+    cluster: 0.56,
+    tint: "#ffffff",
+    tintVar: 0.1,
+    sway: 0,
+    edgeBonus: 1.6,
   }),
   pine: S({
     id: "pine",
@@ -295,6 +329,7 @@ const BIOME_SPECIES: Record<Biome, SpeciesId[]> = {
   desert: ["cactus", "rock", "dryShrub", "dryGrass", "palm"],
   mountain: ["pine", "grass", "rock", "bush", "valleyFog"],
   island: ["palm", "bush", "grass", "rock", "shoreFoam"],
+  sakura: ["sakuraTree", "pine", "villageHouse", "bush", "grass", "reeds", "rock", "valleyFog"],
 };
 
 /** Per-biome adjustments to the shared species table. */
@@ -320,6 +355,19 @@ function tune(biome: Biome, s: Species, mapId: MapKind): Species {
   }
   if (biome === "mountain" && s.id === "bush") {
     t.perChunk = 14;
+  }
+  if (biome === "sakura" && s.id === "pine") {
+    t.perChunk = 42;
+    t.minH = 260;
+    t.maxH = 880;
+  }
+  if (biome === "sakura" && s.id === "bush") {
+    t.perChunk = 24;
+    t.maxH = 380;
+  }
+  if (biome === "sakura" && s.id === "rock") {
+    t.perChunk = 18;
+    t.maxSlope = 2.8;
   }
   if (biome === "island" && s.id === "palm") {
     t.perChunk = 44;
@@ -381,6 +429,7 @@ export const ECO_BUDGET: Record<Quality, EcoBudget> = {
       bush: { hi: 260, far: 900 },
       grass: { hi: 220, far: 220 },
       rock: { hi: 400, far: 1800 },
+      building: { hi: 480, far: 2400 },
       fog: { hi: 3000, far: 3000 },
       foam: { hi: 1200, far: 1200 },
     },
@@ -396,6 +445,7 @@ export const ECO_BUDGET: Record<Quality, EcoBudget> = {
       bush: { hi: 380, far: 1300 },
       grass: { hi: 360, far: 360 },
       rock: { hi: 600, far: 2400 },
+      building: { hi: 700, far: 3200 },
       fog: { hi: 3800, far: 3800 },
       foam: { hi: 1600, far: 1600 },
     },
@@ -411,6 +461,7 @@ export const ECO_BUDGET: Record<Quality, EcoBudget> = {
       bush: { hi: 520, far: 1700 },
       grass: { hi: 520, far: 520 },
       rock: { hi: 850, far: 3000 },
+      building: { hi: 950, far: 4200 },
       fog: { hi: 4500, far: 4500 },
       foam: { hi: 2200, far: 2200 },
     },
@@ -426,6 +477,7 @@ export const ECO_BUDGET: Record<Quality, EcoBudget> = {
       bush: { hi: 700, far: 2100 },
       grass: { hi: 680, far: 680 },
       rock: { hi: 1100, far: 3600 },
+      building: { hi: 1200, far: 5200 },
       fog: { hi: 5200, far: 5200 },
       foam: { hi: 2800, far: 2800 },
     },
@@ -509,6 +561,8 @@ const smooth = (a: number, b: number, x: number) => {
 const SALT: Record<SpeciesId, number> = {
   palm: 1,
   tropicalTree: 2,
+  sakuraTree: 13,
+  villageHouse: 14,
   pine: 3,
   cactus: 4,
   bush: 5,
@@ -567,6 +621,7 @@ export function generateChunk(
       sp.layer !== "fog" &&
       sp.layer !== "foam" &&
       sp.layer !== "rock" &&
+      sp.layer !== "building" &&
       y > ctx.snowLine + (sp.layer === "tree" ? 90 : -40)
     )
       continue;
@@ -606,7 +661,7 @@ export function generateChunk(
     if (pick > weight) continue;
 
     const scale = sp.scale[0] + sR * (sp.scale[1] - sp.scale[0]);
-    const squash = sp.layer === "rock" ? 0.45 + qR * 0.7 : 0.9 + qR * 0.22;
+    const squash = sp.layer === "rock" ? 0.45 + qR * 0.7 : sp.layer === "building" ? 0.92 + qR * 0.16 : 0.9 + qR * 0.22;
     const snow =
       Number.isFinite(ctx.snowLine) && ctx.snowLine < 9000
         ? smooth(ctx.snowLine - 120, ctx.snowLine + 60, y)
@@ -623,7 +678,7 @@ export function generateChunk(
     out[o] = x;
     out[o + 1] =
       y -
-      (sp.layer === "rock" ? sink : sp.layer === "tree" ? 0.4 : 0) +
+      (sp.layer === "rock" ? sink : sp.layer === "tree" ? 0.4 : sp.layer === "building" ? 0.8 : 0) +
       (sp.layer === "foam" || sp.layer === "fog" ? sink : 0);
     out[o + 2] = z;
     out[o + 3] = yaw;

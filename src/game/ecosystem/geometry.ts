@@ -287,6 +287,60 @@ function tropicalTree(lo: boolean) {
   return build(parts, 0.42);
 }
 
+function sakuraTree(lo: boolean) {
+  const parts: Part[] = [];
+  const H = 24;
+  parts.push({ g: cyl(1.5, 0.85, H, lo ? 3 : 6, V(0, 0, 0), V(0, H, 0)), color: "#4e3932" });
+  if (!lo) {
+    parts.push({ g: cyl(0.75, 0.35, 11, 4, V(0, H * 0.52, 0), V(7.5, H * 0.9, 2)), color: "#4e3932" });
+    parts.push({ g: cyl(0.7, 0.35, 10, 4, V(0, H * 0.48, 0), V(-6.5, H * 0.88, -2.5)), color: "#4e3932" });
+  }
+  const canopy: [number, number, number, number, string][] = lo
+    ? [[13.5, 0, H + 3, 0, "#f5adc7"]]
+    : [
+        [9.5, 0, H + 5, 0, "#f7b5cd"],
+        [8.5, 7.5, H + 1.5, 2, "#ffd4e4"],
+        [8, -6.5, H + 1.5, -2.5, "#e88fb1"],
+        [7.5, 1.5, H + 2.5, -7, "#fbc4d8"],
+        [7, -1.5, H + 7, 5.5, "#ffe0ec"],
+      ];
+  canopy.forEach(([r, x, y, z, c], i) =>
+    parts.push({ g: blob(r, x, y, z, 0.56, 31 + i), color: c }),
+  );
+  return build(parts, 0.48);
+}
+
+function villageHouse(lo: boolean) {
+  const parts: Part[] = [];
+  // Stone plinth foundation
+  const plinth = new THREE.BoxGeometry(19, 2.2, 14);
+  plinth.translate(0, 1.1, 0);
+  parts.push({ g: plinth, color: "#6c6a66" });
+  // Warm plaster walls
+  const body = new THREE.BoxGeometry(17.5, 9, 12.5);
+  body.translate(0, 6.7, 0);
+  parts.push({ g: body, color: "#e9e0d2" });
+  // Dark slate gabled roof
+  const roof = new THREE.ConeGeometry(14.5, 7.5, 4, 1);
+  roof.rotateY(Math.PI / 4);
+  roof.scale(1.12, 1, 0.84);
+  roof.translate(0, 14.5, 0);
+  parts.push({ g: roof, color: "#3d424c" });
+  if (!lo) {
+    // Timber eaves trim & warm shoji window bands
+    const beam = new THREE.BoxGeometry(18.2, 1.1, 13.2);
+    beam.translate(0, 11.1, 0);
+    parts.push({ g: beam, color: "#5c4331" });
+    const winF = new THREE.BoxGeometry(12, 2.8, 0.4);
+    winF.translate(0, 6.6, 6.35);
+    parts.push({ g: winF, color: "#f2c67c" });
+    const winB = new THREE.BoxGeometry(12, 2.8, 0.4);
+    winB.translate(0, 6.6, -6.35);
+    parts.push({ g: winB, color: "#d6ad6b" });
+  }
+  return build(parts, 0.62);
+}
+
 function pine(lo: boolean) {
   const parts: Part[] = [];
   const H = 42;
@@ -403,6 +457,10 @@ export function speciesGeometry(id: SpeciesId, lo: boolean): THREE.BufferGeometr
       return palm(lo);
     case "tropicalTree":
       return tropicalTree(lo);
+    case "sakuraTree":
+      return sakuraTree(lo);
+    case "villageHouse":
+      return villageHouse(lo);
     case "pine":
       return pine(lo);
     case "cactus":

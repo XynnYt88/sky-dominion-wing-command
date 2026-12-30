@@ -39,7 +39,7 @@ export function riverDist(x: number, z: number) {
 // Droplet erosion baked once per map into a delta grid. The delta is added to the
 // analytic height so physics, props and the rendered mesh all share the same carved
 // valleys, gullies and sediment fans.
-const ERODE_KINDS: Partial<Record<MapKind, number>> = { mountains: 1, forest: 0.7, arctic: 0.8, volcano: 0.9, islands: 0.6 };
+const ERODE_KINDS: Partial<Record<MapKind, number>> = { mountains: 1, forest: 0.7, arctic: 0.8, volcano: 0.9, islands: 0.6, sakura: 0.8 };
 const ERODE_N = 257;
 const erosionCache = new Map<string, Float32Array>();
 
@@ -200,6 +200,14 @@ function makeBaseHeight(kind: MapKind, seed: number) {
         const xc = 250 + 350 * Math.sin(z / 1500) + (n - 0.5) * 300;
         const land = ss(xc - 40, xc + 60, x);
         return lerp(-50, 70 + n * 520, land);
+      }
+      case "sakura": {
+        // Broad fertile river plain for villages and sakura groves, framed by high blossom mountains
+        const rd = riverDist(x, z);
+        const ridge = 1 - Math.abs(2 * fbm(x / 1350, z / 1350, seed + 5) - 1);
+        const plain = 24 + fbm(x / 900, z / 900, seed + 11, 3) * 42 + fbm(x / 280, z / 280, seed + 13, 3) * 10;
+        const peaks = ss(780, 2100, rd) * (240 + ridge * ridge * 920 + n * 160);
+        return river(x, z, plain + peaks);
       }
     }
   };
