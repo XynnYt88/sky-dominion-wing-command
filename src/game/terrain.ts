@@ -39,7 +39,7 @@ export function riverDist(x: number, z: number) {
 // Droplet erosion baked once per map into a delta grid. The delta is added to the
 // analytic height so physics, props and the rendered mesh all share the same carved
 // valleys, gullies and sediment fans.
-const ERODE_KINDS: Partial<Record<MapKind, number>> = { mountains: 1, forest: 0.7, arctic: 0.8, volcano: 0.9, islands: 0.6, sakura: 0.8 };
+const ERODE_KINDS: Partial<Record<MapKind, number>> = { mountains: 1, forest: 0.7, arctic: 0.8, volcano: 0.9, islands: 0.6, sakura: 0.8, bukit: 0.55, sakuraGrove: 0.45, sakuraPeak: 0.9 };
 const ERODE_N = 257;
 const erosionCache = new Map<string, Float32Array>();
 
@@ -208,6 +208,50 @@ function makeBaseHeight(kind: MapKind, seed: number) {
         const plain = 24 + fbm(x / 900, z / 900, seed + 11, 3) * 42 + fbm(x / 280, z / 280, seed + 13, 3) * 10;
         const peaks = ss(780, 2100, rd) * (240 + ridge * ridge * 920 + n * 160);
         return river(x, z, plain + peaks);
+      }
+      case "kesawan": {
+        // Part 1 · Kesawan Old Town: a flat heritage town on a river plain, low green hills beyond the town edge
+        const town = Math.hypot(x / 2100, (z + 200) / 2300) + (fbm(x / 700, z / 700, seed + 3, 3) - 0.5) * 0.25;
+        const flat = 11 + fbm(x / 1300, z / 1300, seed + 7, 2) * 5;
+        const hills = 40 + n * 360 + fbm(x / 320, z / 320, seed + 9, 3) * 40;
+        return river(x, z, lerp(flat, hills, ss(1, 1.45, town)));
+      }
+      case "bukit": {
+        // Part 2 · Bukit Hijau: endless rolling green hills with rounded tops and a small valley stream
+        const roll = Math.pow(fbm(x / 820, z / 820, seed + 3), 1.35) * 640;
+        const ridge = 1 - Math.abs(2 * fbm(x / 1500, z / 1500, seed + 5) - 1);
+        const h = 25 + roll + ridge * ridge * 240 + fbm(x / 260, z / 260, seed + 11, 3) * 22;
+        return river(x, z, Math.max(h, 30 + n * 40));
+      }
+      case "danau": {
+        // Part 3 · Danau Biru: a wide crater lake ringed by a forested rim, with one island village in the middle
+        const wob = (fbm(x / 900, z / 900, seed + 3, 3) - 0.5) * 0.28;
+        const d = Math.hypot(x / 1750, (z - 350) / 1450) + wob;
+        const ridge = 1 - Math.abs(2 * fbm(x / 1200, z / 1200, seed + 5) - 1);
+        const land = 18 + n * 150 + ss(1.05, 1.6, d) * (160 + ridge * 340);
+        let h = lerp(-38, land, ss(0.86, 1.04, d));
+        const isl = Math.hypot(x - 260, z - 420) / 330;
+        if (isl < 1.4) h = Math.max(h, lerp(42 + n * 30, -38, ss(0.65, 1.3, isl)));
+        return h;
+      }
+      case "padang": {
+        // Part 4 · Padang Savanna: open, very flat grassland under a huge sky, hills only far on the horizon
+        const edge = Math.max(Math.abs(x), Math.abs(z));
+        const flat = 18 + fbm(x / 1600, z / 1600, seed + 3, 3) * 46 + fbm(x / 240, z / 240, seed + 7, 2) * 5;
+        return flat + ss(2600, 3700, edge) * (220 + n * 380);
+      }
+      case "sakuraGrove": {
+        // Part 5 · Sakura Grove: gentle blossom-covered slopes with a stream, low enough for groves everywhere
+        const h = 30 + n * 210 + fbm(x / 360, z / 360, seed + 9, 3) * 36;
+        return river(x, z, h);
+      }
+      case "sakuraPeak": {
+        // Part 7 · Sakura Summit: a high blossom plateau for the mecha duel, walled by snowy peaks
+        const d = Math.hypot(x / 2300, (z + 900) / 2200) + (fbm(x / 800, z / 800, seed + 3, 3) - 0.5) * 0.3;
+        const ridge = 1 - Math.abs(2 * fbm(x / 1100, z / 1100, seed + 5) - 1);
+        const plateau = 340 + fbm(x / 600, z / 600, seed + 7, 3) * 60;
+        const walls = 420 + ridge * ridge * 900 + n * 260;
+        return lerp(plateau, walls, ss(0.95, 1.5, d));
       }
     }
   };

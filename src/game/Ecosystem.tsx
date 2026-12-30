@@ -22,6 +22,10 @@ import {
 } from "./ecosystem-rules";
 import { speciesGeometry } from "./ecosystem/geometry";
 import { plantMaterial, shoreFoamMaterial, valleyFogMaterial, wind } from "./ecosystem/materials";
+import { canvasAtlas } from "./ecosystem/canvas-atlas";
+
+/** Species painted with the canvas atlas: sakura bark and blossom, locked houses, Kesawan shophouses. */
+const PAINTED = new Set<Species["id"]>(["sakuraTree", "villageHouse", "shophouse"]);
 import { blastFor, fallMatrix, fallState, type GroundBlast } from "./impact-rules";
 import { impacts } from "./fx/impact-bus";
 
@@ -103,13 +107,15 @@ function makeLayer(
   else {
     const doubleSide = sp.layer === "grass" || sp.id === "palm";
     const freq = sp.layer === "grass" ? 2.4 : sp.layer === "bush" ? 1.4 : 0.9;
-    hiMat = plantMaterial({ height: h, sway: sp.sway, freq, doubleSide });
+    const atlas = PAINTED.has(sp.id) ? canvasAtlas() : null;
+    hiMat = plantMaterial({ height: h, sway: sp.sway, freq, doubleSide, atlas });
     if (loGeo)
       loMat = plantMaterial({
         height: (loGeo.userData["height"] as number) || h,
         sway: sp.sway * 0.8,
         freq,
         doubleSide,
+        atlas,
       });
   }
   const capHi =

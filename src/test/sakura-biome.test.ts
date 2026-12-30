@@ -5,13 +5,48 @@ import { ecosystemProfile, exclusionsFor, generateChunk, STRIDE } from "../game/
 import { missionUnlocked, state } from "../game/store";
 
 describe("Sakura Highlands biome and Missions 34–40", () => {
-  it("has Missions 34–40 in order with no gap after 33, all on the sakura map", () => {
+  it("has Missions 34–40 in order as seven parts, each in a different place", () => {
     const ids = MISSIONS.slice(33).map((m) => m.id);
     expect(ids).toEqual([34, 35, 36, 37, 38, 39, 40]);
-    for (const m of MISSIONS.slice(33)) {
-      expect(m.map).toBe("sakura");
-    }
-    expect(MAPS.sakura.veg).toBe("sakura");
+    const maps = MISSIONS.slice(33).map((m) => m.map);
+    expect(maps).toEqual(["kesawan", "bukit", "danau", "padang", "sakuraGrove", "sakura", "sakuraPeak"]);
+    expect(new Set(maps).size).toBe(7);
+    MISSIONS.slice(33).forEach((m, i) => expect(m.title.startsWith(`Part ${i + 1} ·`)).toBe(true));
+    for (const id of ["sakura", "sakuraGrove", "sakuraPeak"] as const) expect(MAPS[id].veg).toBe("sakura");
+  });
+
+  it("gives every new place its own terrain character", () => {
+    const sample = (id: keyof typeof MAPS) => {
+      const h = makeHeight(id, MAPS[id].seed);
+      const ys: number[] = [];
+      for (let x = -3000; x <= 3000; x += 250) for (let z = -3000; z <= 3000; z += 250) ys.push(h(x, z));
+      return { h, min: Math.min(...ys), max: Math.max(...ys) };
+    };
+    const kes = sample("kesawan");
+    expect(Math.abs(kes.h(600, -1400) - kes.h(-600, -1600))).toBeLessThan(20); // flat old town
+    const danau = sample("danau");
+    expect(danau.h(-700, 300)).toBeLessThan(0); // the lake
+    expect(danau.h(260, 420)).toBeGreaterThan(5); // island village
+    expect(danau.max).toBeGreaterThan(300); // crater rim
+    const padang = sample("padang");
+    expect(padang.h(0, 0)).toBeLessThan(90);
+    expect(padang.min).toBeGreaterThan(5); // open dry grassland, no water inside
+    const bukit = sample("bukit");
+    expect(bukit.max).toBeGreaterThan(300);
+    const peak = sample("sakuraPeak");
+    expect(peak.h(0, -1100)).toBeGreaterThan(300); // duel plateau
+    expect(peak.max).toBeGreaterThan(900);
+  });
+
+  it("puts locked shophouses in Kesawan and the right plants on each map", () => {
+    const species = (id: number) => {
+      const m = MISSIONS.find((x) => x.id === id)!;
+      return ecosystemProfile(MAPS[m.map], m)!.species.map((s) => s.id);
+    };
+    expect(species(34)).toContain("shophouse");
+    expect(species(36)).toContain("reeds");
+    expect(species(37)).toContain("dryGrass");
+    for (const id of [38, 39, 40]) expect(species(id)).toContain("sakuraTree");
   });
 
   it("generates a river below water level, broad valley plains, and mountains above 500 m", () => {
@@ -86,6 +121,13 @@ describe("Sakura Highlands biome and Missions 34–40", () => {
       expect(missionUnlocked(35)).toBe(false);
       state.save.completed[34] = 100;
       expect(missionUnlocked(35)).toBe(true);
+      // Mission 40 stays locked until Mission 39 is cleared, even for GRAUY-36 owners
+      expect(missionUnlocked(40)).toBe(false);
+      state.save.owned = ["jet", "grauy36"];
+      expect(missionUnlocked(40)).toBe(false);
+      for (const id of [35, 36, 37, 38]) state.save.completed[id] = 100;
+      expect(missionUnlocked(40)).toBe(false);
+      state.save.completed[39] = 100;
       expect(missionUnlocked(40)).toBe(true);
     } finally {
       state.save.completed = origCompleted;

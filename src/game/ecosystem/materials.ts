@@ -18,6 +18,8 @@ export function plantMaterial(opts: {
   freq: number;
   doubleSide?: boolean;
   snow?: boolean;
+  /** painted canvas atlas (canvas-atlas.ts); parts pick a cell through their texInfo attribute */
+  atlas?: THREE.Texture | null;
 }) {
   const m = new THREE.MeshLambertMaterial({
     vertexColors: true,
@@ -32,6 +34,43 @@ export function plantMaterial(opts: {
     s.uniforms["uHeight"] = uHeight;
     s.uniforms["uSway"] = uSway;
     s.uniforms["uFreq"] = uFreq;
+    if (opts.atlas) {
+      s.uniforms["uEcoAtlas"] = { value: opts.atlas };
+      s.vertexShader = s.vertexShader
+        .replace(
+          "#include <common>",
+          "#include <common>\nattribute vec2 texInfo; varying vec3 vEcoPos; varying vec3 vEcoN; varying vec2 vEcoTex;",
+        )
+        .replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nvEcoPos = position; vEcoN = normal; vEcoTex = texInfo;",
+        );
+      s.fragmentShader = s.fragmentShader
+        .replace(
+          "#include <common>",
+          /* glsl */ `#include <common>
+uniform sampler2D uEcoAtlas; varying vec3 vEcoPos; varying vec3 vEcoN; varying vec2 vEcoTex;
+vec4 ecoCell(vec2 q, float col, float row) {
+  vec2 f = fract(q);
+  vec2 uv = vec2((col + 0.01 + f.x * 0.98) / 4.0, 1.0 - (row + 1.0 - (0.01 + f.y * 0.98)) / 2.0);
+  vec2 k = vec2(0.98 / 4.0, 0.98 / 2.0);
+  return textureGrad(uEcoAtlas, uv, dFdx(q) * k, dFdy(q) * k);
+}`,
+        )
+        .replace(
+          "#include <map_fragment>",
+          /* glsl */ `#include <map_fragment>
+  if (vEcoTex.x >= 0.0) {
+    // object-space triplanar projection of one canvas cell, so the paint sticks to each instance
+    vec3 w = pow(abs(normalize(vEcoN)), vec3(4.0));
+    w /= (w.x + w.y + w.z + 1e-4);
+    float col = mod(vEcoTex.x, 4.0), row = floor(vEcoTex.x / 4.0 + 0.01);
+    vec3 p = vEcoPos / max(vEcoTex.y, 0.01);
+    vec4 t = ecoCell(p.zy, col, row) * w.x + ecoCell(p.xz, col, row) * w.y + ecoCell(p.xy, col, row) * w.z;
+    diffuseColor.rgb *= t.rgb;
+  }`,
+        );
+    }
     s.vertexShader =
       "uniform float uTime; uniform vec2 uWind; uniform float uHeight; uniform float uSway; uniform float uFreq;\n" +
       s.vertexShader.replace(
@@ -56,7 +95,7 @@ export function plantMaterial(opts: {
       gl_Position = projectionMatrix * mvPosition;`,
       );
   };
-  m.customProgramCacheKey = () => "eco-plant";
+  m.customProgramCacheKey = () => (opts.atlas ? "eco-plant-atlas" : "eco-plant");
   return m;
 }
 

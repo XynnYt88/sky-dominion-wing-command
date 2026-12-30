@@ -3,10 +3,15 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { rng } from "../terrain";
 import type { SpeciesId } from "../ecosystem-rules";
+import { ATLAS } from "./atlas-cells";
 
-type Part = { g: THREE.BufferGeometry; color: string };
+/**
+ * tex = cell of the painted canvas atlas (ecosystem/canvas-atlas.ts, see ATLAS), tile = metres covered by one
+ * repeat of that cell. Parts without tex keep a plain vertex colour (texInfo.x = -1).
+ */
+type Part = { g: THREE.BufferGeometry; color: string; tex?: number; tile?: number };
 
-function prep(g: THREE.BufferGeometry, color: string) {
+function prep(g: THREE.BufferGeometry, color: string, tex = -1, tile = 1) {
   const geo = g.index ? g.toNonIndexed() : g;
   if (geo !== g) g.dispose();
   geo.deleteAttribute("uv");
@@ -20,12 +25,18 @@ function prep(g: THREE.BufferGeometry, color: string) {
     col[i * 3 + 2] = c.b;
   }
   geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  const ti = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    ti[i * 2] = tex;
+    ti[i * 2 + 1] = tile;
+  }
+  geo.setAttribute("texInfo", new THREE.BufferAttribute(ti, 2));
   return geo;
 }
 
 /** Merge parts and bake a vertical ambient-occlusion gradient (darker near the ground / inside the crown). */
 function build(parts: Part[], ao = 0.5, flatNormals = true) {
-  const geos = parts.map((p) => prep(p.g, p.color));
+  const geos = parts.map((p) => prep(p.g, p.color, p.tex, p.tile));
   const merged = mergeGeometries(geos, false)!;
   geos.forEach((g) => g.dispose());
   merged.computeVertexNormals();
@@ -288,57 +299,92 @@ function tropicalTree(lo: boolean) {
 }
 
 function sakuraTree(lo: boolean) {
+  // Bark and blossom both carry the painted canvas atlas (bark streaks, five-petal flowers, linen weave)
   const parts: Part[] = [];
   const H = 24;
-  parts.push({ g: cyl(1.5, 0.85, H, lo ? 3 : 6, V(0, 0, 0), V(0, H, 0)), color: "#4e3932" });
+  const BARK = "#7a5a50";
+  const bark = { color: BARK, tex: ATLAS.bark, tile: 6 };
+  parts.push({ g: cyl(1.5, 0.85, H, lo ? 3 : 6, V(0, 0, 0), V(0, H, 0)), ...bark });
   if (!lo) {
-    parts.push({ g: cyl(0.75, 0.35, 11, 4, V(0, H * 0.52, 0), V(7.5, H * 0.9, 2)), color: "#4e3932" });
-    parts.push({ g: cyl(0.7, 0.35, 10, 4, V(0, H * 0.48, 0), V(-6.5, H * 0.88, -2.5)), color: "#4e3932" });
+    parts.push({ g: cyl(0.75, 0.35, 11, 4, V(0, H * 0.52, 0), V(7.5, H * 0.9, 2)), ...bark });
+    parts.push({ g: cyl(0.7, 0.35, 10, 4, V(0, H * 0.48, 0), V(-6.5, H * 0.88, -2.5)), ...bark });
+    parts.push({ g: cyl(0.5, 0.25, 7, 4, V(0, H * 0.7, 0), V(2, H * 1.05, -6)), ...bark });
   }
   const canopy: [number, number, number, number, string][] = lo
-    ? [[13.5, 0, H + 3, 0, "#f5adc7"]]
+    ? [[13.5, 0, H + 3, 0, "#f7b8cf"]]
     : [
         [9.5, 0, H + 5, 0, "#f7b5cd"],
         [8.5, 7.5, H + 1.5, 2, "#ffd4e4"],
-        [8, -6.5, H + 1.5, -2.5, "#e88fb1"],
+        [8, -6.5, H + 1.5, -2.5, "#ee9dbc"],
         [7.5, 1.5, H + 2.5, -7, "#fbc4d8"],
         [7, -1.5, H + 7, 5.5, "#ffe0ec"],
+        [5.5, 4.5, H + 6, -3.5, "#f9c0d5"],
       ];
   canopy.forEach(([r, x, y, z, c], i) =>
-    parts.push({ g: blob(r, x, y, z, 0.56, 31 + i), color: c }),
+    parts.push({ g: blob(r, x, y, z, 0.56, 31 + i), color: c, tex: ATLAS.blossom, tile: 7 }),
   );
-  return build(parts, 0.48);
+  return build(parts, 0.55);
+}
+
+/** A box whose faces are textured from one atlas cell; used for doors, shutters and facades. */
+function slab(w: number, h: number, d: number, x: number, y: number, z: number) {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return g;
 }
 
 function villageHouse(lo: boolean) {
+  // Locked village house: every door and window shutter is closed and barred, nothing is lit or open
   const parts: Part[] = [];
-  // Stone plinth foundation
-  const plinth = new THREE.BoxGeometry(19, 2.2, 14);
-  plinth.translate(0, 1.1, 0);
-  parts.push({ g: plinth, color: "#6c6a66" });
-  // Warm plaster walls
-  const body = new THREE.BoxGeometry(17.5, 9, 12.5);
-  body.translate(0, 6.7, 0);
-  parts.push({ g: body, color: "#e9e0d2" });
-  // Dark slate gabled roof
+  parts.push({ g: slab(19, 2.2, 14, 0, 1.1, 0), color: "#ffffff", tex: ATLAS.stone, tile: 4 });
+  parts.push({ g: slab(17.5, 9, 12.5, 0, 6.7, 0), color: "#f6efe4", tex: ATLAS.plaster, tile: 6 });
   const roof = new THREE.ConeGeometry(14.5, 7.5, 4, 1);
   roof.rotateY(Math.PI / 4);
   roof.scale(1.12, 1, 0.84);
   roof.translate(0, 14.5, 0);
-  parts.push({ g: roof, color: "#3d424c" });
+  parts.push({ g: roof, color: "#8a919c", tex: ATLAS.roof, tile: 3.5 });
+  // Closed front door (always present so far LODs still read as shut)
+  parts.push({ g: slab(3.4, 6, 0.5, 0, 5.2, 6.4), color: "#ffffff", tex: ATLAS.door, tile: 6 });
   if (!lo) {
-    // Timber eaves trim & warm shoji window bands
-    const beam = new THREE.BoxGeometry(18.2, 1.1, 13.2);
-    beam.translate(0, 11.1, 0);
-    parts.push({ g: beam, color: "#5c4331" });
-    const winF = new THREE.BoxGeometry(12, 2.8, 0.4);
-    winF.translate(0, 6.6, 6.35);
-    parts.push({ g: winF, color: "#f2c67c" });
-    const winB = new THREE.BoxGeometry(12, 2.8, 0.4);
-    winB.translate(0, 6.6, -6.35);
-    parts.push({ g: winB, color: "#d6ad6b" });
+    parts.push({ g: slab(18.2, 1.1, 13.2, 0, 11.1, 0), color: "#5c4331" });
+    // Closed shutters over every window, front, back and sides
+    for (const x of [-5.6, 5.6]) {
+      parts.push({ g: slab(3, 2.8, 0.4, x, 7, 6.4), color: "#ffffff", tex: ATLAS.shutter, tile: 3 });
+      parts.push({ g: slab(3, 2.8, 0.4, x, 7, -6.4), color: "#ffffff", tex: ATLAS.shutter, tile: 3 });
+    }
+    for (const z of [-2.5, 2.5]) {
+      parts.push({ g: slab(0.4, 2.8, 3, 8.9, 7, z), color: "#ffffff", tex: ATLAS.shutter, tile: 3 });
+      parts.push({ g: slab(0.4, 2.8, 3, -8.9, 7, z), color: "#ffffff", tex: ATLAS.shutter, tile: 3 });
+    }
+    // Door step
+    parts.push({ g: slab(5, 0.6, 1.6, 0, 2.5, 7.4), color: "#77736c" });
   }
-  return build(parts, 0.62);
+  return build(parts, 0.68);
+}
+
+function shophouse(lo: boolean) {
+  // Kesawan heritage shophouse row (three units). Facades are painted canvas: locked folding doors below,
+  // closed arched shutters above. Plaster sides, terracotta roof behind a stepped parapet.
+  const parts: Part[] = [];
+  const W = 30,
+    D = 16,
+    H = 12;
+  parts.push({ g: slab(W, H, D, 0, H / 2, 0), color: "#f3e7c8", tex: ATLAS.plaster, tile: 6 });
+  parts.push({ g: slab(W, H, 0.4, 0, H / 2, D / 2 + 0.2), color: "#ffffff", tex: ATLAS.facade, tile: 10 });
+  if (!lo) parts.push({ g: slab(W, H, 0.4, 0, H / 2, -D / 2 - 0.2), color: "#ffffff", tex: ATLAS.facade, tile: 10 });
+  // Five-foot-way canopy ledge and parapet
+  parts.push({ g: slab(W + 0.6, 0.5, 2.4, 0, 5.4, D / 2 + 1.2), color: "#8b5a3c" });
+  parts.push({ g: slab(W + 0.4, 1.6, 0.6, 0, H + 0.8, D / 2 - 0.1), color: "#efe0bb" });
+  const roof = new THREE.ConeGeometry(D * 0.78, 4.2, 4, 1);
+  roof.rotateY(Math.PI / 4);
+  roof.scale(W / D, 1, 0.95);
+  roof.translate(0, H + 2, -0.6);
+  parts.push({ g: roof, color: "#d7826a", tex: ATLAS.roof, tile: 3 });
+  if (!lo) {
+    for (const x of [-W / 3, 0, W / 3]) parts.push({ g: slab(1.2, 2.6, 1.2, x, H + 1.3, D / 2 - 0.1), color: "#e6d4a8" });
+    for (const x of [-W / 6, W / 6]) parts.push({ g: slab(0.6, H, 0.7, x, H / 2, D / 2 + 0.45), color: "#e9dcb6" });
+  }
+  return build(parts, 0.72);
 }
 
 function pine(lo: boolean) {
@@ -461,6 +507,8 @@ export function speciesGeometry(id: SpeciesId, lo: boolean): THREE.BufferGeometr
       return sakuraTree(lo);
     case "villageHouse":
       return villageHouse(lo);
+    case "shophouse":
+      return shophouse(lo);
     case "pine":
       return pine(lo);
     case "cactus":

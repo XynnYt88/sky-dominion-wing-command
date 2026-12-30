@@ -8,13 +8,14 @@ import { fbm, riverDist, rng, START_Z, WORLD } from "./terrain";
 import { BASTION, BASTION_SITES } from "./bastion-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
 
-export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura";
+export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura" | "kesawan" | "bukit" | "danau" | "padang";
 export type Layer = "tree" | "bush" | "grass" | "rock" | "building" | "fog" | "foam";
 export type SpeciesId =
   | "palm"
   | "tropicalTree"
   | "sakuraTree"
   | "villageHouse"
+  | "shophouse"
   | "pine"
   | "cactus"
   | "bush"
@@ -94,6 +95,12 @@ const MAP_BIOME: Partial<Record<MapKind, Biome>> = {
   city: "tropical",
   volcano: "desert",
   sakura: "sakura",
+  kesawan: "kesawan",
+  bukit: "bukit",
+  danau: "danau",
+  padang: "padang",
+  sakuraGrove: "sakura",
+  sakuraPeak: "sakura",
 };
 const VEG_BIOME: Record<string, Biome> = {
   palm: "island",
@@ -109,7 +116,7 @@ export function biomeForMap(map: { id: MapKind; veg: string }): Biome {
   return MAP_BIOME[map.id] ?? VEG_BIOME[map.veg] ?? "tropical";
 }
 
-const RIVER_MAPS: MapKind[] = ["desert", "mountains", "forest", "sakura"];
+const RIVER_MAPS: MapKind[] = ["desert", "mountains", "forest", "sakura", "kesawan", "bukit", "sakuraGrove"];
 const MAP_DENSITY: Partial<Record<MapKind, number>> = {
   city: 0.45,
   volcano: 0.35,
@@ -178,6 +185,21 @@ const SPECIES: Record<SpeciesId, Species> = {
     tintVar: 0.1,
     sway: 0,
     edgeBonus: 1.6,
+  }),
+  shophouse: S({
+    // Kesawan heritage shophouse row: two storeys, arched upper windows, doors and shutters locked shut
+    id: "shophouse",
+    layer: "building",
+    chunk: 300,
+    perChunk: 46,
+    minH: 6,
+    maxH: 40,
+    maxSlope: 0.12,
+    scale: [0.92, 1.12],
+    cluster: 0.22,
+    tint: "#ffffff",
+    tintVar: 0.12,
+    sway: 0,
   }),
   pine: S({
     id: "pine",
@@ -330,6 +352,10 @@ const BIOME_SPECIES: Record<Biome, SpeciesId[]> = {
   mountain: ["pine", "grass", "rock", "bush", "valleyFog"],
   island: ["palm", "bush", "grass", "rock", "shoreFoam"],
   sakura: ["sakuraTree", "pine", "villageHouse", "bush", "grass", "reeds", "rock", "valleyFog"],
+  kesawan: ["shophouse", "palm", "tropicalTree", "bush", "grass", "reeds"],
+  bukit: ["tropicalTree", "pine", "villageHouse", "bush", "grass", "rock", "reeds", "valleyFog"],
+  danau: ["tropicalTree", "palm", "villageHouse", "reeds", "bush", "grass", "rock", "valleyFog"],
+  padang: ["grass", "dryGrass", "bush", "tropicalTree", "villageHouse", "rock"],
 };
 
 /** Per-biome adjustments to the shared species table. */
@@ -368,6 +394,39 @@ function tune(biome: Biome, s: Species, mapId: MapKind): Species {
   if (biome === "sakura" && s.id === "rock") {
     t.perChunk = 18;
     t.maxSlope = 2.8;
+  }
+  if (biome === "sakura" && s.id === "sakuraTree" && mapId === "sakuraGrove") {
+    t.perChunk = 96; // Part 5: the grove is a sea of blossom
+    t.cluster = 0.24;
+  }
+  if (biome === "sakura" && mapId === "sakuraPeak" && s.id === "villageHouse") t.perChunk = 10;
+  if (biome === "sakura" && mapId === "sakuraPeak" && s.id === "sakuraTree") t.maxH = 720;
+  if (biome === "sakura" && mapId === "sakuraPeak" && s.id === "pine") t.minH = 560; // keep the duel plateau pink
+  if (biome === "kesawan") {
+    if (s.id === "palm") { t.perChunk = 16; t.maxH = 70; }
+    if (s.id === "tropicalTree") { t.perChunk = 26; t.minH = 30; }
+    if (s.id === "bush") t.perChunk = 18;
+    if (s.id === "grass") t.perChunk = 50;
+  }
+  if (biome === "bukit") {
+    if (s.id === "tropicalTree") { t.perChunk = 60; t.cluster = 0.4; }
+    if (s.id === "pine") { t.perChunk = 20; t.minH = 380; }
+    if (s.id === "villageHouse") { t.perChunk = 8; t.maxSlope = 0.18; }
+    if (s.id === "grass") t.perChunk = 120;
+  }
+  if (biome === "danau") {
+    if (s.id === "reeds") { t.near = "shore"; t.minH = 0.4; t.maxH = 10; t.perChunk = 90; }
+    if (s.id === "villageHouse") { t.perChunk = 16; t.minH = 3; t.maxH = 90; }
+    if (s.id === "palm") { t.perChunk = 14; t.maxH = 60; }
+    if (s.id === "tropicalTree") t.perChunk = 56;
+  }
+  if (biome === "padang") {
+    if (s.id === "grass") { t.perChunk = 170; t.cluster = 0.08; }
+    if (s.id === "dryGrass") { t.perChunk = 110; t.cluster = 0.2; }
+    if (s.id === "tropicalTree") { t.perChunk = 7; t.cluster = 0.55; }
+    if (s.id === "bush") { t.perChunk = 16; t.cluster = 0.45; }
+    if (s.id === "villageHouse") { t.perChunk = 4; t.cluster = 0.62; }
+    if (s.id === "rock") t.perChunk = 5;
   }
   if (biome === "island" && s.id === "palm") {
     t.perChunk = 44;
@@ -563,6 +622,7 @@ const SALT: Record<SpeciesId, number> = {
   tropicalTree: 2,
   sakuraTree: 13,
   villageHouse: 14,
+  shophouse: 15,
   pine: 3,
   cactus: 4,
   bush: 5,
@@ -660,6 +720,7 @@ export function generateChunk(
     }
     if (pick > weight) continue;
 
+    if (sp.id === "shophouse") yaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2); // rows line up along the old-town streets
     const scale = sp.scale[0] + sR * (sp.scale[1] - sp.scale[0]);
     const squash = sp.layer === "rock" ? 0.45 + qR * 0.7 : sp.layer === "building" ? 0.92 + qR * 0.16 : 0.9 + qR * 0.22;
     const snow =
