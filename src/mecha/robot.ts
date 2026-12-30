@@ -277,6 +277,19 @@ export class Robot {
   }
 
   /** Extra rotations layered after the pose (e.g. holding a jet overhead while walking). */
+  /** Additive layer: rotates bones by `b` on top of whatever the mixer / pose already produced. */
+  nudge(b: Pose["b"], w = 1) {
+    if (w < 0.001) return;
+    for (const [key, v] of Object.entries(b)) {
+      const r = this.bones[key as BoneKey];
+      if (!r) continue;
+      _e.set(D(v[0] * w), D(v[1] * w), D(v[2] * w), "YXZ");
+      _q.setFromEuler(_e);
+      _q2.copy(r.bwInv).multiply(_q).multiply(r.bw);
+      r.bone.quaternion.multiply(_q2);
+    }
+  }
+
   overlay(b: Pose["b"], w: number) {
     if (w < 0.001) return;
     for (const [key, v] of Object.entries(b)) {

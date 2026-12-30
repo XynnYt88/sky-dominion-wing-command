@@ -9,7 +9,19 @@ import {
   AIR_TUCK,
   CROUCH,
   FRONT_KICK,
+  GUARD,
   HERO_LAND,
+  HOOK_L,
+  JUMP_KICK,
+  KICK_CHAMBER,
+  PUNCH_L_WIND,
+  PUNCH_R_WIND,
+  SIDE_CHAMBER,
+  SIDE_KICK,
+  SPIN_KICK,
+  UPPER_R,
+  add,
+  track,
   MISSILE_BRACE,
   PUNCH_L_HIT,
   PUNCH_R_HIT,
@@ -23,7 +35,7 @@ import {
   idle,
   type Pose,
 } from "../../mecha/poses";
-import { MECHA_HOP_CROUCH, MECHA_JUMP_TIME } from "../mecha-combat-rules";
+import { MECHA_HOP_CROUCH, MECHA_JUMP_TIME, PHANTOM_T, STRIKE_TIMING, phantomHidden, type StrikeKind } from "../mecha-combat-rules";
 import { input } from "../input";
 
 /**
@@ -51,9 +63,70 @@ function windFly(t: number, w: number, bankDeg: number): Pose {
   };
 }
 
+/** Wind-up and impact pose of every combo move: punches L-R-hook-uppercut, kicks front-side-spin. */
+const STRIKES: Record<StrikeKind, { wind: Pose; hit: Pose }[]> = {
+  punch: [
+    { wind: PUNCH_L_WIND, hit: add(PUNCH_L_HIT, { spine: [6, 0, 0], spine1: [0, -10, 0], lArm: [-6, 0, 0] }) },
+    { wind: PUNCH_R_WIND, hit: add(PUNCH_R_HIT, { spine: [6, 0, 0], spine1: [0, 10, 0], rArm: [-6, 0, 0] }) },
+    { wind: add(PUNCH_L_WIND, { spine1: [0, 26, 0], spine2: [0, 12, 0] }), hit: add(HOOK_L, { spine1: [0, -12, 0] }) },
+    { wind: { ...add(PUNCH_R_WIND, { spine: [18, 0, 0], spine1: [10, -10, 0] }), drop: 0.22 }, hit: add(UPPER_R, { spine: [-8, 0, 0] }) },
+  ],
+  kick: [
+    { wind: KICK_CHAMBER, hit: add(FRONT_KICK, { spine: [-6, 0, 0], rUpLeg: [-8, 0, 0] }) },
+    { wind: SIDE_CHAMBER, hit: SIDE_KICK },
+    { wind: SIDE_CHAMBER, hit: SPIN_KICK },
+  ],
+};
+/** Two-hand crush: both fists squeeze the jet in front of the chest. */
+const CRUSH: Pose = {
+  b: { spine: [12, 0, 0], spine1: [8, 0, 0], spine2: [4, 0, 0], head: [-14, 0, 0], lArm: [-76, -22, -8], rArm: [-76, 22, 8], lFore: [-58, -28, 0], rFore: [-58, 28, 0], lHand: [0, 0, 0], rHand: [0, 0, 0], lUpLeg: [-22, 0, 4], rUpLeg: [-10, 0, -4], lLeg: [34, 0, 0], rLeg: [20, 0, 0], lFoot: [20, 0, 0], rFoot: [24, 0, 0] },
+  fistL: 1, fistR: 1,
+};
+/** Riding the enemy down: hands grip it below the body, knees tucked, head down. */
+const SLAM_HOLD: Pose = {
+  b: { spine: [22, 0, 0], spine1: [10, 0, 0], head: [-26, 0, 0], lArm: [-38, -12, 6], rArm: [-38, 12, -6], lFore: [-24, 0, 0], rFore: [-24, 0, 0], lUpLeg: [-48, 0, 6], rUpLeg: [-48, 0, -6], lLeg: [78, 0, 0], rLeg: [78, 0, 0], lFoot: [10, 0, 0], rFoot: [10, 0, 0] },
+  fistL: 1, fistR: 1,
+};
+const SLAM_DIVE: Pose = add(SLAM_HOLD, { spine: [14, 0, 0], lArm: [-22, 0, 0], rArm: [-22, 0, 0], head: [-8, 0, 0] });
+
+function strikePose(kind: StrikeKind, move: number, el: number, dash: number, air: boolean): Pose {
+  const tm = STRIKE_TIMING[kind];
+  const set = STRIKES[kind];
+  const m = set[move % set.length]!;
+  const hit = kind === "kick" && air && move % set.length === 0 ? JUMP_KICK : m.hit;
+  let p: Pose;
+  if (el < dash) {
+    // thruster dash: lean hard into it with the blow cocked
+    p = add(m.wind, { spine: [kind === "kick" ? 8 : 22, 0, 0], head: [kind === "kick" ? 0 : -14, 0, 0] });
+  } else {
+    const u = el - dash;
+    p = track(u, [[0, m.wind], [tm.hit * 0.7, m.wind], [tm.hit, hit], [tm.hit + 0.12, hit], [tm.total, GUARD]]);
+  }
+  return air ? { ...p, footIK: false } : p;
+}
+
+function phantomPose(el: number, t: number, carry: boolean, diving: boolean, impactAt: number): { pose: Pose; thrust: number; glow: number; k: number } {
+  const T = PHANTOM_T;
+  if (impactAt >= 0) {
+    const u = t - impactAt;
+    return { pose: u < 0.55 ? HERO_LAND : blend(CROUCH, STAND, Math.min(1, (u - 0.55) / 0.5)), thrust: 0.15, glow: 1 + Math.max(0, 1 - u) * 2, k: 18 };
+  }
+  if (el < T.appear) return { pose: GUARD, thrust: 0.3, glow: 1 + Math.min(1, el / T.vanish) * 4, k: 10 };
+  if (el < T.windup) {
+    const sh = Math.sin(t * 38) * 3;
+    return { pose: add(CRUSH, { lFore: [sh, 0, 0], rFore: [-sh, 0, 0], spine1: [0, sh * 0.5, 0] }), thrust: 0.7, glow: 2.2, k: 16 };
+  }
+  if (el < T.release) return { pose: THROW_WIND, thrust: 0.7, glow: 1.8, k: 16 };
+  if (el < T.appear2) return { pose: THROW_RELEASE, thrust: 0.7, glow: 1 + Math.min(1, Math.max(0, el - (T.vanish2 - 0.3)) / 0.3) * 4, k: 16 };
+  if (!diving) return { pose: carry ? SLAM_HOLD : AIR_TUCK, thrust: 0.8, glow: 2, k: 14 };
+  return { pose: carry ? SLAM_DIVE : add(AIR_TUCK, { spine: [24, 0, 0] }), thrust: 1, glow: 2.6, k: 14 };
+}
+
 const rootQ = new THREE.Quaternion();
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
+const tmpC = new THREE.Vector3();
+const tmpD = new THREE.Vector3();
 
 /**
  * Mounts inside PlayerJet for MYTHIC-GYHU 34 only.
@@ -148,12 +221,26 @@ export function MythicMechaForm({ world }: { world: World }) {
       afterburner.visible = false;
     }
 
+    // PHANTOM STRIKE: flicker out, stay gone between teleports, flicker back in
+    const ph = world.phantom;
+    if (robot && loadedRef.current && ph && world.mythicMecha && !fx.active) {
+      const el = world.t - ph.t0;
+      const T = PHANTOM_T;
+      const flick = (el > T.vanish - 0.22 && el < T.vanish) || (el >= T.appear && el < T.appear + 0.16) || (el > T.vanish2 - 0.22 && el < T.vanish2) || (el >= T.appear2 && el < T.appear2 + 0.16);
+      robot.root.visible = !phantomHidden(el) && (!flick || Math.floor(world.t * 40) % 2 === 0);
+      if (flick) robot.root.scale.set(0.95 * (1 + (Math.random() - 0.5) * 0.35), 0.95 * (1 + (Math.random() - 0.5) * 0.12), 0.95);
+      else robot.root.scale.setScalar(0.95);
+    } else if (robot && robot.root.scale.x !== 0.95) robot.root.scale.setScalar(0.95);
+
     // visual lean (afterburner, into the wind) and bank into turns: the host only, never the flight attitude
     if (world.mythicMecha && !world.mechaGrounded) {
       group.rotation.set(world.mechaLean * 0.6, 0, world.mechaBank, "YXZ");
     } else {
       const a = 1 - Math.exp(-8 * Math.min(dt, 0.05));
-      group.rotation.set(group.rotation.x * (1 - a), 0, group.rotation.z * (1 - a), "YXZ");
+      // sprinting on foot: the whole body tips forward into the run
+      const sprint = world.mythicMecha && world.mechaGrounded && !world.mechaStrike && !world.phantom && world.mechaHopAt < 0 ? Math.min(1, Math.max(0, (world.player.speed - 18) / 18)) : 0;
+      const leanX = sprint * 0.13;
+      group.rotation.set(group.rotation.x + (leanX - group.rotation.x) * a, 0, group.rotation.z * (1 - a), "YXZ");
     }
 
     // Drive mecha poses, IK and thrusters while visible
@@ -170,8 +257,24 @@ export function MythicMechaForm({ world }: { world: World }) {
       let k = 8;
       let glow = 1;
       let walkW = 0, runW = 0;
+      // legs keep running while the arms fire: missile / Disi on the move only change the upper body
+      const footLoco = grounded && spd > 1 && world.mechaHopAt < 0 && !world.mechaStrike && !world.phantom;
+      const strike = world.mechaStrike;
 
-      if (act === "jump") {
+      if (world.phantom) {
+        const p = world.phantom;
+        const r = phantomPose(t - p.t0, t, p.carryC, p.diveAt >= 0, p.impactAt);
+        pose = r.pose; thrustPower = r.thrust; glow = r.glow; k = r.k;
+        openLaunchers = 0;
+      } else if (strike && (act === "punchL" || act === "punchR" || act === "kick")) {
+        pose = strikePose(strike.kind, strike.move, t - strike.t0, strike.dash, !grounded);
+        thrustPower = t - strike.t0 < strike.dash ? 1 : grounded ? 0.12 : 0.8;
+        k = 26;
+      } else if (footLoco && (act === "aimR" || act === "missile")) {
+        pose = STAND;
+        if (world.mechaRun) runW = 0.9; else walkW = 0.9;
+        if (act === "missile") openLaunchers = 1;
+      } else if (act === "jump") {
         // crouch, push off, tuck, then open up into flight
         if (grounded) { pose = CROUCH; thrustPower = 0.3; k = 16; }
         else {
@@ -225,11 +328,21 @@ export function MythicMechaForm({ world }: { world: World }) {
       if (walkName) weights[walkName] = clipW.current.walk;
       if (runName) weights[runName] = clipW.current.run;
       robot.setClipWeights(weights);
-      const sp = Math.max(0.6, spd / (act === "run" ? 30 : 14));
+      // faster cadence for a real sprint
+      const sp = Math.max(0.6, spd / (runW > 0 ? 24 : 14));
       if (walkName) robot.clips[walkName]!.timeScale = sp;
       if (runName) robot.clips[runName]!.timeScale = sp;
       robot.mixer.update(d);
       robot.applyPose(pose, d, k);
+      // sprint lean on top of the Running clip: chest forward, head kept up toward the road ahead
+      const sprintW = clipW.current.run;
+      if (sprintW > 0.05) robot.nudge({ spine: [10, 0, 0], spine1: [7, 0, 0], spine2: [3, 0, 0], neck: [-6, 0, 0], head: [-9, 0, 0], lFore: [-12, 0, 0], rFore: [-12, 0, 0] }, sprintW);
+      // spin kick: the whole body turns through the kick
+      const sk = world.mechaStrike;
+      if (sk && sk.kind === "kick" && sk.move % 3 === 2 && t - sk.t0 >= sk.dash) {
+        const u = Math.min(1, (t - sk.t0 - sk.dash) / STRIKE_TIMING.kick.hit);
+        robot.root.rotation.y = -u * Math.PI * 2 * (t - sk.t0 - sk.dash < STRIKE_TIMING.kick.total ? 1 : 0);
+      } else robot.root.rotation.y = 0;
 
       // ---- IK layer: head / body follow the camera look, arms aim at the enemy ----
       robot.root.updateMatrixWorld(true);
@@ -264,7 +377,9 @@ export function MythicMechaForm({ world }: { world: World }) {
       }
       if (gunOn) {
         // left-hand cannon points at the locked enemy, or straight ahead
-        const a = aimAt(lockTgt, robot.bones.lArm.bone, 0);
+        // no lock: fire where the camera looks
+        const gunTgt = lockTgt ?? tmpC.copy(world.player.pos).addScaledVector(world.mechaAimDir(tmpD), 400);
+        const a = aimAt(gunTgt, robot.bones.lArm.bone, 0);
         overlay.lArm = [-90 - a.pitch, a.yaw * 0.75, 0];
         overlay.lFore = [-4, 0, 0];
         overlay.lHand = [0, 0, 0];
@@ -286,7 +401,7 @@ export function MythicMechaForm({ world }: { world: World }) {
           if (Math.abs(a.yaw) < 115) { lookYaw = a.yaw; lookPitch = -a.pitch * 0.8; headW = 1; }
         }
       }
-      if (act === "lockdown" || act === "grab" || act === "throw") headW = 0;
+      if (act === "lockdown" || act === "grab" || act === "throw" || world.phantom || (strike && t - strike.t0 < strike.dash + STRIKE_TIMING[strike.kind].total)) headW = 0;
       const lk = look.current, ls = 1 - Math.exp(-7 * d);
       lk.yaw += (lookYaw - lk.yaw) * ls; lk.pitch += (lookPitch - lk.pitch) * ls; lk.w += (headW - lk.w) * ls;
       lookYaw = lk.yaw; lookPitch = lk.pitch; headW = lk.w;

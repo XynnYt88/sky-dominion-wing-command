@@ -15,7 +15,7 @@ export const MECHA_SHIELD_KILLS = 10;
 /** Height of the hips pivot above the feet, so the feet stand on ground or water. */
 export const MECHA_STAND = 9;
 export const MECHA_WALK_SPEED = 16;
-export const MECHA_RUN_SPEED = 34;
+export const MECHA_RUN_SPEED = 42;
 /** Joystick pulled back past this lifts the mecha off the ground (free mode only; LAND locks it on foot). */
 export const MECHA_TAKEOFF_PULL = 0.55;
 
@@ -118,4 +118,87 @@ export function formPool(form: "jet" | "mecha") {
 
 export function cooldownLeft(readyAt: number, t: number): number {
   return Math.max(0, readyAt - t);
+}
+
+/**
+ * Melee: PUNCH / KICK seek the locked or nearest enemy — in the air or on the ground — dash in
+ * with the thrusters, then play a keyframed strike. Pressing again inside the combo window
+ * chains the next move (jab → cross → hook → uppercut, front → side → spin kick).
+ */
+export const MELEE_SEEK_RANGE = 900;
+export const MELEE_DASH_SPEED = 700;
+export const MELEE_DASH_MAX = 0.6;
+/** Fastest the dash may go to catch a fleeing target before the dash time runs out. */
+export const MELEE_DASH_TOP = 1600;
+/** Stop this far outside the target's radius so the fist / foot lands on it, not inside it. */
+export const MELEE_STOP = 15;
+export const MELEE_COMBO_WINDOW = 0.9;
+export type StrikeKind = "punch" | "kick";
+/** Strike timing after the dash (seconds): impact frame and full move length. */
+export const STRIKE_TIMING: Record<StrikeKind, { hit: number; total: number }> = {
+  punch: { hit: 0.16, total: 0.46 },
+  kick: { hit: 0.24, total: 0.62 },
+};
+export const STRIKE_MOVES: Record<StrikeKind, number> = { punch: 4, kick: 3 };
+export const STRIKE_DAMAGE: Record<StrikeKind, number> = { punch: 320, kick: 440 };
+/** Last move of a combo hits harder and knocks the target back further. */
+export const STRIKE_FINISHER = 1.8;
+
+/** Dash time to close `dist` metres (already minus the target radius); 0 when nothing to reach. */
+export function meleeDashTime(dist: number): number {
+  if (!Number.isFinite(dist)) return 0;
+  return Math.min(MELEE_DASH_MAX, Math.max(0, (dist - MELEE_STOP) / MELEE_DASH_SPEED));
+}
+
+/** Next move of the combo: chains inside the window, otherwise starts over at move 0. */
+export function nextComboMove(prevMove: number, lastEnd: number, t: number, moves: number): number {
+  if (prevMove < 0 || t - lastEnd > MELEE_COMBO_WINDOW) return 0;
+  return (prevMove + 1) % moves;
+}
+
+/**
+ * PHANTOM STRIKE: vanish like the transform, teleport behind an enemy jet and crush it, throw it
+ * into a second enemy, vanish again, appear above a third and slam it into the ground.
+ * Times are seconds from the button press.
+ */
+export const PHANTOM_COOLDOWN = 28;
+export const PHANTOM_RANGE = 4200;
+export const PHANTOM_T = {
+  /** head close-up, body dissolves */
+  vanish: 0.55,
+  /** appears behind jet A */
+  appear: 0.8,
+  /** wind-up starts / jet leaves the hand */
+  windup: 1.8,
+  release: 2.1,
+  /** vanishes again while the thrown jet flies */
+  vanish2: 2.45,
+  /** appears above target C, then dives */
+  appear2: 2.85,
+  dive: 3.15,
+  maxDive: 2.6,
+  /** time on the ground after the slam before control returns */
+  after: 1.1,
+  /** hard safety stop */
+  max: 9,
+} as const;
+export const PHANTOM_THROW_SPEED = 700;
+export const PHANTOM_SLAM_RADIUS = 160;
+
+export type PhantomShot = "head" | "behind" | "throwWide" | "followThrow" | "above" | "ground" | "impact";
+
+/** Which camera shot the Phantom Strike cinematic uses at `el` seconds. */
+export function phantomShot(el: number, diving: boolean, impacted: boolean): PhantomShot {
+  if (el < PHANTOM_T.appear) return "head";
+  if (el < PHANTOM_T.windup) return "behind";
+  if (el < PHANTOM_T.release + 0.05) return "throwWide";
+  if (el < PHANTOM_T.appear2) return "followThrow";
+  if (impacted) return "impact";
+  if (diving) return "ground";
+  return "above";
+}
+
+/** 1 while the mecha is gone between teleports, 0 when visible. */
+export function phantomHidden(el: number): number {
+  return (el >= PHANTOM_T.vanish && el < PHANTOM_T.appear) || (el >= PHANTOM_T.vanish2 && el < PHANTOM_T.appear2) ? 1 : 0;
 }

@@ -211,7 +211,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 .hud-radar { position: absolute; left: calc(15% + 74px); bottom: 8px; width: 100px; height: 100px; opacity: .9; }
 .subtitle { position: absolute; bottom: 130px; left: 50%; transform: translateX(-50%); max-width: 70vw; background: oklch(0 0 0 / .6); padding: 6px 12px; color: oklch(0.97 0 0); font-family: "Chakra Petch"; font-size: 14px; } .subtitle b { color: var(--amber); margin-right: 6px; }
 .cockpit-frame { position: absolute; inset: 0; box-shadow: inset 0 -16vh 6vh -4vh oklch(0.1 0.01 240), inset 0 0 0 2px rgb(131 240 163 / .2); }
-.pause-btn { position: absolute; top: 8px; right: 50%; margin-right: -30vw; width: 40px; height: 34px; font: inherit; color: var(--hud); background: oklch(0 0 0 / .4); border: 1px solid var(--hud); }
+.pause-btn { position: absolute; z-index: 40; pointer-events: auto; top: 8px; right: 50%; margin-right: -30vw; width: 40px; height: 34px; font: inherit; color: var(--hud); background: oklch(0 0 0 / .4); border: 1px solid var(--hud); }
 .controls { position: absolute; inset: auto 0 0 0; height: 55%; pointer-events: none; }
 .joy-zone { position: absolute; left: 0; bottom: 0; width: 42%; height: 100%; touch-action: none; }
 .joy-base { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 2px solid rgb(131 240 163 / .5); background: oklch(0 0 0 / .2); display: grid; place-items: center; } .joy-idle { left: 40px; bottom: 30px; opacity: .6; }

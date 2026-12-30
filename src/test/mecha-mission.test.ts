@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as THREE from "three";
 import { input } from "../game/input";
 import { World } from "../game/world";
 import { JET_ARMOR, JET_HP, MECHA_AB_SPEED, MECHA_ARMOR, MECHA_HP, MECHA_SHIELD, MECHA_STAND } from "../game/mecha-combat-rules";
@@ -241,5 +242,54 @@ describe("MYTHIC mecha on foot (third-person)", () => {
     input.lockdown = true;
     for (let i = 0; i < 60; i++) w.step(0.02);
     expect(w.player.speed).toBeLessThan(25);
+  });
+  it("punch dashes to an enemy in the air and hits it", () => {
+    const w = mechaWorld();
+    for (const e of w.ents) if (e.team === "enemy") e.alive = false;
+    const jet = w.spawnFighter(["su27"], 1, w.player.pos.clone().add(w.player.dir.clone().multiplyScalar(250)).add(new THREE.Vector3(0, 60, 0)))!;
+    const d0 = jet.pos.distanceTo(w.player.pos);
+    const hp0 = jet.hp;
+    input.punch = true;
+    w.step(0.02);
+    expect(w.mechaStrike?.target).toBe(jet);
+    let atHit = Infinity;
+    for (let i = 0; i < 40 && w.mechaStrike; i++) { w.step(0.02); if (w.mechaStrike?.hit && atHit === Infinity) atHit = jet.pos.distanceTo(w.player.pos); }
+    expect(atHit).toBeLessThan(d0 * 0.4);
+    expect(!jet.alive || jet.hp < hp0).toBe(true);
+    expect(w.mechaGrounded).toBe(false); // it boosted up to meet the jet
+  });
+  it("chains punches into a combo", () => {
+    const w = mechaWorld();
+    const moves: number[] = [];
+    for (let n = 0; n < 4; n++) {
+      input.punch = true;
+      w.step(0.02);
+      moves.push(w.mechaStrike!.move);
+      for (let i = 0; i < 14; i++) w.step(0.02);
+    }
+    expect(moves).toEqual([0, 1, 2, 3]);
+  });
+  it("phantom strike crushes and throws one jet into another, slams a third and lands", () => {
+    const w = mechaWorld();
+    for (const e of w.ents) if (e.team === "enemy") e.alive = false;
+    const base = w.player.pos.clone();
+    const a = w.spawnFighter(["su27"], 1, base.clone().add(new THREE.Vector3(0, 200, 600)))!;
+    const b = w.spawnFighter(["su27"], 1, base.clone().add(new THREE.Vector3(300, 220, 900)))!;
+    const c = w.spawnFighter(["su27"], 1, base.clone().add(new THREE.Vector3(-400, 260, 700)))!;
+    w.mythic.armorUntil = -99;
+    input.phantom = true;
+    w.step(0.02);
+    expect(w.phantom).not.toBeNull();
+    const hp = w.player.hp;
+    w.damage(w.player, 500, "enemy");
+    expect(w.player.hp).toBe(hp);
+    let grounded = false;
+    for (let i = 0; i < 500 && w.phantom; i++) { w.step(0.02); grounded = w.mechaGrounded; }
+    expect(w.phantom).toBeNull();
+    expect(a.alive).toBe(false);
+    expect(b.alive).toBe(false);
+    expect(c.alive).toBe(false);
+    expect(grounded).toBe(true);
+    expect(w.phantomReadyAt - w.t).toBeGreaterThan(20);
   });
 });

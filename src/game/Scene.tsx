@@ -22,7 +22,10 @@ import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
 import { MythicPhase } from "./fx/MythicPhase";
 import { MythicMechaForm } from "./fx/MythicMechaForm";
-import { LOCKDOWN_FIRE_AT } from "./mecha-combat-rules";
+import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./mecha-combat-rules";
+
+/** Last Phantom Strike camera shot, so every new shot is a hard cut. */
+let lastPhantomShot: PhantomShot | "" = "";
 import { GrezyKillBlasts } from "./fx/GrezyKillBlasts";
 import { YugyuBlasts } from "./fx/YugyuBlasts";
 import { VoidreaverStandIn } from "./fx/FxPreview";
@@ -805,6 +808,66 @@ function CameraRig({ world }: { world: World }) {
       wantUp = new THREE.Vector3(0, 1, 0);
       k = init.current ? 1 - Math.exp(-4 * dt) : 1;
       fov = 55 + t * 15;
+    } else if (world.phantom && world.mythicMecha) {
+      // PHANTOM STRIKE: a different camera for every beat, hard cuts between them
+      const ph = world.phantom;
+      const el = world.t - ph.t0;
+      const T = PHANTOM_T;
+      const shot = phantomShot(el, ph.diveAt >= 0, ph.impactAt >= 0);
+      const cut = shot !== lastPhantomShot;
+      lastPhantomShot = shot;
+      const head = world.mechaRigReady ? world.mechaHead.clone() : p.pos.clone().add(new THREE.Vector3(0, 6, 0));
+      const flat = new THREE.Vector3(p.dir.x, 0, p.dir.z);
+      if (flat.lengthSq() < 1e-4) flat.set(0, 0, 1);
+      flat.normalize();
+      const side = new THREE.Vector3(flat.z, 0, -flat.x);
+      const UPV = new THREE.Vector3(0, 1, 0);
+      wantUp.set(0, 1, 0);
+      k = cut ? 1 : 1 - Math.exp(-6 * dt);
+      if (shot === "head") {
+        // 1 · eyes close-up while the body starts to dissolve
+        const u = Math.min(1, el / T.appear);
+        desired.copy(head).addScaledVector(flat, 16 - u * 4).addScaledVector(side, 3.5).addScaledVector(UPV, 1.6 - u * 0.4);
+        target = head.clone(); fov = 40 - u * 6; k = 1;
+      } else if (shot === "behind") {
+        // 2 · in front of the caught jet: the mecha towers up right behind it
+        const u = (el - T.appear) / (T.windup - T.appear);
+        const a = ph.a && ph.a.alive ? ph.a.pos : p.pos.clone().addScaledVector(flat, 15);
+        desired.copy(p.pos).addScaledVector(flat, 62 - u * 12).addScaledVector(side, 18 - u * 6).addScaledVector(UPV, 6 + u * 2);
+        target = p.pos.clone().lerp(a, 0.55).add(new THREE.Vector3(0, 3, 0)); fov = 50;
+      } else if (shot === "throwWide") {
+        // 3 · wide side shot for the wind-up
+        desired.copy(p.pos).addScaledVector(side, -48).addScaledVector(flat, 12).addScaledVector(UPV, 9);
+        target = p.pos.clone().addScaledVector(flat, 18).add(new THREE.Vector3(0, 3, 0)); fov = 58;
+      } else if (shot === "followThrow") {
+        // 4 · chase the thrown jet into its friend
+        const jet = ph.a && ph.a.alive && !ph.aDone ? ph.a.pos : null;
+        if (jet && ph.vel.lengthSq() > 1) {
+          const v = ph.vel.clone().normalize();
+          const perp = new THREE.Vector3(v.z, 0, -v.x).normalize();
+          desired.copy(jet).addScaledVector(v, -55).addScaledVector(perp, 14).addScaledVector(UPV, 12);
+          target = ph.b && ph.b.alive ? jet.clone().lerp(ph.b.pos, 0.5) : jet.clone().addScaledVector(v, 60);
+          fov = 62; k = cut ? 1 : 1 - Math.exp(-10 * dt);
+        } else {
+          // the jet already blew up: hold on the fireball area
+          const at = ph.b ? ph.b.pos : p.pos;
+          desired.copy(cam.position); target = at.clone(); fov = 60; k = 1 - Math.exp(-4 * dt);
+        }
+      } else if (shot === "above") {
+        // 5 · low angle from the front, looking up at the mecha appearing above its prey
+        desired.copy(p.pos).addScaledVector(flat, 42).addScaledVector(side, 14).addScaledVector(UPV, -12);
+        target = p.pos.clone().add(new THREE.Vector3(0, -2, 0)); fov = 56;
+      } else if (shot === "ground") {
+        // 6 · ground camera at the impact point watching the dive come down
+        desired.copy(ph.anchor);
+        target = p.pos.clone().lerp(ph.ground, 0.25); fov = 62; k = cut ? 1 : 1 - Math.exp(-12 * dt);
+      } else {
+        // 7 · impact: same ground camera, slowly rising out of the dust
+        const u = Math.min(1, (world.t - ph.impactAt) / T.after);
+        desired.copy(ph.anchor).addScaledVector(UPV, u * 14);
+        target = ph.ground.clone().add(new THREE.Vector3(0, 8, 0)); fov = 64;
+      }
+      desired.y = Math.max(desired.y, Math.max(0, world.height(desired.x, desired.z)) + 2);
     } else if (world.lockdownActive && world.mythicMecha) {
       // LOCKDOWN: close-up on the mecha's glowing eyes, then over the head as every launcher fires
       const el = world.t - world.lockdownAt;
@@ -894,6 +957,13 @@ function CameraRig({ world }: { world: World }) {
         if (lockedTarget) target.lerp(lockedTarget.pos, 0.12);
       } else if (world.lockTarget && world.lockT > 0) fov = 62;
       if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0));
+    }
+    if (!world.phantom) lastPhantomShot = "";
+    // melee / slam impact: short camera shake
+    const shakeT = world.t - world.mechaImpactAt;
+    if (world.mythicMecha && shakeT >= 0 && shakeT < 0.32 && world.cam !== "cockpit") {
+      const s = (1 - shakeT / 0.32) * world.mechaImpactPower * 1.6;
+      desired.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
     }
     if (!init.current) { cam.position.copy(desired); look.current.copy(target); init.current = true; }
     cam.position.lerp(desired, k);
