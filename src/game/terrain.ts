@@ -1,4 +1,5 @@
 import type { MapKind } from "./data";
+import { caytrueHeight } from "./caytrue-rules";
 
 export const WORLD = 8000;
 export const START_Z = -2600;
@@ -178,6 +179,8 @@ function makeBaseHeight(kind: MapKind, seed: number) {
         const r = 1 - Math.abs(2 * n - 1);
         return startSea(x, z, (n - 0.42) * 900 + r * 300);
       }
+      case "caytrueCity": case "portHalden": case "ashford": case "merrowBay": case "kingsbridge": case "lowellPoint": case "grandVireo":
+        return caytrueHeight(kind, x, z, n);
       case "city": {
         const d = Math.max(Math.abs(x), Math.abs(z)) / 1700;
         const h = lerp(6, n * 700 - 60, ss(0.9, 1.4, d));

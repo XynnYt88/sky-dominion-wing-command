@@ -26,6 +26,12 @@ import { GrauyFx } from "./fx/GrauyFx";
 import { EnemyMecha } from "./fx/EnemyMecha";
 import { grauyShot, GRAUY_T } from "./grauy-rules";
 import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./mecha-combat-rules";
+import { duelOutroShot, type DuelOutroShot } from "./duel-rules";
+import { DuelFx } from "./fx/DuelFx";
+import { CaytrueCity } from "./CaytrueCity";
+import { CAYTRUE_CITIES, isCaytrue } from "./caytrue-rules";
+/** Last Mission 40 outro camera shot (hard cut on change). */
+let lastDuelShot: DuelOutroShot | "" = "";
 
 /** Last Phantom Strike camera shot, so every new shot is a hard cut. */
 let lastPhantomShot: PhantomShot | "" = "";
@@ -268,6 +274,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
       const y = world.height(x, z);
       if (y < 4 || (kind === "palm" && y > 180)) continue;
       if (map.id === "city" && Math.abs(x) < 1300 && Math.abs(z) < 1300) continue;
+      if (isCaytrue(map.id)) { const h = CAYTRUE_CITIES[map.id].half + 120; if (Math.abs(x) < h && Math.abs(z) < h) continue; }
       if (map.id === "base" && Math.abs(x) < 180 && Math.abs(z - START_Z) < 1100) continue;
       out.push({ x, y, z, scale: 1.1 + r() * 0.4, yaw: r() * Math.PI * 2 });
     }
@@ -528,7 +535,7 @@ function PlayerView({ world, paint }: { world: World; paint: string }) {
     if (!g) return;
     g.position.copy(world.player.pos);
     g.quaternion.copy(world.player.q);
-    g.visible = world.cam !== "cockpit" && (world.player.alive || world.t - world.endT < 0.3);
+    g.visible = world.cam !== "cockpit" && !world.playerHidden && (world.player.alive || world.t - world.endT < 0.3);
   });
   return (
     <group ref={ref}>
@@ -730,6 +737,43 @@ function CameraRig({ world }: { world: World }) {
       desired.copy(p.pos).addScaledVector(fwd, t < 3 ? 18 : -45).addScaledVector(right, t < 3 ? 50 : 25).add(new THREE.Vector3(0, t < 3 ? 9 : 14, 0));
       target = p.pos.clone().addScaledVector(fwd, t < 3 ? 5 : 110);
       wantUp.set(0, 1, 0); fov = 55; k = 1;
+    } else if ((world.status === "outro" && world.duelOutro) || (world.duelOutroDone && world.status !== "play" && world.t - world.duelOutroDone.t0 < 12)) {
+      // Mission 40 outro: finisher shot → teleport out, or blink → stab → body laser → wreck
+      const o = (world.duelOutro ?? world.duelOutroDone)!;
+      const el = world.t - o.t0;
+      const boss = world.redMecha!;
+      const shot = world.duelOutro ? duelOutroShot(o.kind, el) : o.kind === "win" ? "vanished" : "loseWreck";
+      const cut = shot !== lastDuelShot;
+      lastDuelShot = shot;
+      const UPV = new THREE.Vector3(0, 1, 0);
+      const b = o.back;
+      const side = new THREE.Vector3(b.z, 0, -b.x);
+      const wr = boss.pos;
+      wantUp.set(0, 1, 0);
+      fov = 50;
+      switch (shot) {
+        case "finisher": {
+          const kind = o.ending?.shot ?? "side";
+          if (kind === "orbit") { const a = el * 0.55; desired.copy(wr).add(new THREE.Vector3(Math.cos(a) * 95, 28, Math.sin(a) * 95)); }
+          else if (kind === "low") desired.set(wr.x + side.x * 55 - b.x * 30, Math.max(world.height(wr.x, wr.z), 0) + 8, wr.z + side.z * 55 - b.z * 30);
+          else if (kind === "top") desired.copy(wr).add(new THREE.Vector3(0, 130, 0)).addScaledVector(b, -30);
+          else if (kind === "chase") desired.copy(wr).addScaledVector(b, -55).addScaledVector(UPV, 34).addScaledVector(side, 18);
+          else desired.copy(wr).addScaledVector(side, 80).addScaledVector(UPV, 12);
+          desired.y = Math.max(desired.y, Math.max(world.height(desired.x, desired.z), 0) + 6);
+          target = wr.clone();
+          fov = 52;
+          break;
+        }
+        case "teleport": desired.copy(p.pos).addScaledVector(b, 24).addScaledVector(side, 9).addScaledVector(UPV, 6); target = p.pos.clone().addScaledVector(UPV, 3); fov = 44; break;
+        case "vanished": desired.copy(o.anchor).addScaledVector(b, 70).addScaledVector(UPV, 26).addScaledVector(side, 20); target = o.anchor.clone(); fov = 50; break;
+        case "loseFace": desired.copy(p.pos).addScaledVector(b, -26).addScaledVector(UPV, 9).addScaledVector(side, 7); target = wr.clone(); fov = 48; break;
+        case "loseBehind": desired.copy(p.pos).addScaledVector(side, 46).addScaledVector(UPV, 10); target = p.pos.clone().addScaledVector(b, -5); fov = 50; break;
+        case "loseStab": desired.copy(p.pos).addScaledVector(b, 19).addScaledVector(side, 7).addScaledVector(UPV, 5); target = p.pos.clone().addScaledVector(UPV, 3); fov = 42; break;
+        case "loseCharge": desired.copy(wr).addScaledVector(side, -15).addScaledVector(UPV, 7).addScaledVector(b, 4); target = world.bossChest(boss); fov = 40; break;
+        case "loseLaser": desired.copy(p.pos).addScaledVector(side, 85).addScaledVector(UPV, 16).addScaledVector(b, 60); target = p.pos.clone().addScaledVector(b, 90); fov = 55; break;
+        default: desired.copy(o.anchor).addScaledVector(side, 120).addScaledVector(UPV, 48).addScaledVector(b, -50); target = o.anchor.clone(); fov = 55;
+      }
+      k = cut ? 1 : 1 - Math.exp(-3 * dt);
     } else if (world.status === "outro" && world.shark && world.endingStage === "sinking") {
       const s = world.shark;
       desired.copy(s.pos).setY(15).add(new THREE.Vector3(65, 0, 55));
@@ -1046,10 +1090,11 @@ function CameraRig({ world }: { world: World }) {
       if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0));
     }
     if (!world.phantom) lastPhantomShot = "";
+    if (!world.duelOutro && !world.duelOutroDone) lastDuelShot = "";
     if (!world.grauySkill) lastGrauyShot = "";
     // melee / slam impact: short camera shake
     const shakeT = world.t - world.mechaImpactAt;
-    if (world.mythicMecha && shakeT >= 0 && shakeT < 0.32 && world.cam !== "cockpit") {
+    if ((world.mythicMecha || world.duelOutro) && shakeT >= 0 && shakeT < 0.32 && world.cam !== "cockpit") {
       const s = (1 - shakeT / 0.32) * world.mechaImpactPower * 1.6;
       desired.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
     }
@@ -1184,6 +1229,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <Vegetation world={world} count={propCount} />
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
+      {isCaytrue(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}
@@ -1204,6 +1250,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="yugyu-fx"><YugyuBlasts world={world} /></SafeBoundary>
       <SafeBoundary name="mythic-fx"><MythicKillBlasts world={world} /></SafeBoundary>
       {world.isGrauy && <SafeBoundary name="grauy-fx"><GrauyFx world={world} /></SafeBoundary>}
+      <SafeBoundary name="duel-fx"><DuelFx world={world} /></SafeBoundary>
       <CameraRig world={world} />
       <HudProjection world={world} />
       {usePost && graphics && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={msaaSamples} config={graphics} /></SafeBoundary>}

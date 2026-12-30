@@ -1066,3 +1066,29 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 .mythic-chip.kills { border-color: rgba(180, 108, 255, 0.7); color: #eadcff; background: rgba(26, 10, 48, 0.72); }
 
 .hangar-loading { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 6px 14px; border-radius: 6px; background: rgba(10, 14, 18, 0.78); color: #e3b341; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+
+/* Mission 40 boss bar (GRAUY-36: 12 000 HP + Void shield) */
+.boss-bar { position: absolute; top: 46px; left: 50%; width: min(560px, 62vw); margin-left: calc(min(560px, 62vw) / -2); pointer-events: none; z-index: 6; transform-origin: 50% 0; font-family: inherit; }
+.boss-bar .boss-name { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 3px; text-shadow: 0 0 8px rgba(0,0,0,.8); }
+.boss-bar .boss-name b { font-size: 14px; letter-spacing: .22em; color: #fff; }
+.boss-bar .boss-name span { font-size: 9px; letter-spacing: .2em; opacity: .75; }
+.boss-row { display: grid; grid-template-columns: 46px 1fr auto; align-items: center; gap: 6px; margin-top: 3px; }
+.boss-row small { font-size: 9px; letter-spacing: .18em; opacity: .85; }
+.boss-row em { font-style: normal; font-size: 10px; letter-spacing: .08em; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.boss-track { position: relative; height: 10px; border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.55); clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); overflow: hidden; }
+.boss-row.shield .boss-track { height: 6px; }
+.boss-fill { position: absolute; inset: 0 auto 0 0; transform-origin: 0 50%; transition: width .18s linear; }
+.boss-bar.void .boss-name { color: #e2c8ff; }
+.boss-bar.void .hp .boss-fill { background: linear-gradient(90deg, #5a12b0, #b04cff 70%, #f0d8ff); box-shadow: 0 0 12px #b04cff; }
+.boss-bar.void .shield .boss-fill { background: linear-gradient(90deg, #2a8cff, #7ee6ff); box-shadow: 0 0 10px #59d0ff; }
+.boss-bar.crimson .hp .boss-fill { background: linear-gradient(90deg, #8a0610, #ff2a1a 70%, #ffd0c0); box-shadow: 0 0 12px #ff2a1a; }
+.boss-bar.crimson .shield .boss-fill { background: linear-gradient(90deg, #ff7a40, #ffd27a); }
+.boss-bar.hit .boss-track { border-color: #fff; }
+.intro-title.duel-ending .intro-name { color: #ff4a50; text-shadow: 0 0 18px rgba(255, 30, 40, .7); }
+.end-banner .end-ending { display: block; margin-top: 6px; font-size: .38em; letter-spacing: .3em; opacity: .9; }
+/* GSAP red square-outline teleport pulse */
+.teleport-flash { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; visibility: hidden; z-index: 7; }
+.teleport-flash .tp-box { grid-area: 1 / 1; width: 34vmin; height: 34vmin; border: 2px solid #ff1e2c; box-shadow: 0 0 18px #ff1e2c, inset 0 0 18px rgba(255, 30, 44, .6); }
+.teleport-flash .tp-box:nth-child(2) { width: 48vmin; height: 48vmin; border-width: 1px; }
+.teleport-flash .tp-box:nth-child(3) { width: 22vmin; height: 22vmin; border-width: 3px; }
+.teleport-flash[data-color="void"] .tp-box { border-color: #b04cff; box-shadow: 0 0 18px #b04cff, inset 0 0 18px rgba(176, 76, 255, .6); }

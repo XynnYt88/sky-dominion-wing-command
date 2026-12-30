@@ -6,12 +6,12 @@ import { missionUnlocked, state } from "../game/store";
 
 describe("Sakura Highlands biome and Missions 34–40", () => {
   it("has Missions 34–40 in order as seven parts, each in a different place", () => {
-    const ids = MISSIONS.slice(33).map((m) => m.id);
+    const ids = MISSIONS.slice(33, 40).map((m) => m.id);
     expect(ids).toEqual([34, 35, 36, 37, 38, 39, 40]);
-    const maps = MISSIONS.slice(33).map((m) => m.map);
+    const maps = MISSIONS.slice(33, 40).map((m) => m.map);
     expect(maps).toEqual(["kesawan", "bukit", "danau", "padang", "sakuraGrove", "sakura", "sakuraPeak"]);
     expect(new Set(maps).size).toBe(7);
-    MISSIONS.slice(33).forEach((m, i) => expect(m.title.startsWith(`Part ${i + 1} ·`)).toBe(true));
+    MISSIONS.slice(33, 40).forEach((m, i) => expect(m.title.startsWith(`Part ${i + 1} ·`)).toBe(true));
     for (const id of ["sakura", "sakuraGrove", "sakuraPeak"] as const) expect(MAPS[id].veg).toBe("sakura");
   });
 

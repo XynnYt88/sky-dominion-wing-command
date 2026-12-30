@@ -7,6 +7,7 @@ import type { MapKind, MissionType, Quality, Weather } from "./data";
 import { fbm, riverDist, rng, START_Z, WORLD } from "./terrain";
 import { BASTION, BASTION_SITES } from "./bastion-rules";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
+import { CAYTRUE_CITIES, isCaytrue } from "./caytrue-rules";
 
 export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura" | "kesawan" | "bukit" | "danau" | "padang";
 export type Layer = "tree" | "bush" | "grass" | "rock" | "building" | "fog" | "foam";
@@ -573,6 +574,8 @@ export function exclusionsFor(
     STRIKE_BASES.forEach((b) => circles.push({ x: b.x, z: b.z, r: 160 }));
   } else {
     if (mission.map === "city") rects.push({ x0: -1350, x1: 1350, z0: -1350, z1: 1350 });
+    // Caytrue: the whole built-up grid stays clear of wild plants (the parks get their own trees)
+    if (isCaytrue(mission.map)) { const h = CAYTRUE_CITIES[mission.map].half + 120; rects.push({ x0: -h, x1: h, z0: -h, z1: h }); }
     if (mission.map === "base") {
       rects.push({ x0: -200, x1: 200, z0: START_Z - 1150, z1: START_Z + 1150 }); // runway
       rects.push({ x0: -650, x1: 650, z0: -650, z1: 650 }); // hangars / apron

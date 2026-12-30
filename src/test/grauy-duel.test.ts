@@ -5,7 +5,7 @@ import { World, type Loadout } from "../game/world";
 import { MISSIONS } from "../game/data";
 import { STRIKE_MOVES } from "../game/mecha-combat-rules";
 import { GRAUY_JET_HP, GRAUY_SHIELD_MAX, GRAUY_SHIELD_PER_KILL, GRAUY_SHIELD_START, distToSegment, grauyAllows, grauyShieldOnKill, isBuilding, laserTargetable } from "../game/grauy-rules";
-import { BOSS_SKILL, DUEL_MISSION_ID, RED_MECHA, duelBossFor, duelPlayerAircraft, newRedMechaBrain, nextBossSkill, redMechaDecide } from "../game/duel-rules";
+import { BOSS_SKILL, GRAUY_BOSS, DUEL_WIN_T, DUEL_LOSE_T, DUEL_MISSION_ID, RED_MECHA, duelBossFor, duelPlayerAircraft, newRedMechaBrain, nextBossSkill, redMechaDecide } from "../game/duel-rules";
 import { MECHA_HP } from "../game/mecha-combat-rules";
 import { TRANSFORM_PALETTES } from "../mecha/transformFx";
 
@@ -97,7 +97,8 @@ describe("Mission 40 · GRAUY-36 vs MYTHIC-GYHU 34", () => {
     expect(w.ac.id).toBe("mythic34");
     expect(w.redMecha?.name).toBe("GRAUY-36");
     expect(w.redMecha?.model).toBe("void-mecha");
-    expect(w.redMecha?.maxHp).toBe(1200 + MECHA_HP);
+    expect(w.redMecha?.maxHp).toBe(GRAUY_BOSS.hp);
+    expect(w.redMecha?.maxShield).toBe(GRAUY_BOSS.shield);
   });
   it("the boss uses the player's skills in rotation, each announced first", () => {
     expect([0, 1, 2, 3].map(nextBossSkill)).toEqual(["barrage", "phantom", "cloak", "barrage"]);
@@ -149,5 +150,42 @@ describe("Mission 40 · GRAUY-36 vs MYTHIC-GYHU 34", () => {
     w.damage(w.redMecha!, w.redMecha!.maxHp * 2, "missile");
     for (let i = 0; i < 10; i++) w.step(0.05);
     expect(w.status).toBe("win");
+  });
+});
+
+describe("Mission 40 endings", () => {
+  const run = (w: World, secs: number) => { for (let i = 0; i < secs / 0.02; i++) w.step(0.02); };
+  it("the shield soaks damage before GRAUY-36's 12 000 HP", () => {
+    const w = play(DUEL_MISSION_ID, red);
+    const e = w.redMecha!;
+    w.damage(e, 1000, "gun");
+    expect(e.shield).toBe(GRAUY_BOSS.shield - 1000);
+    expect(e.hp).toBe(GRAUY_BOSS.hp);
+  });
+  it("win: the finisher picks the ending, then MYTHIC-GYHU 34 teleports out", () => {
+    const w = play(DUEL_MISSION_ID, red);
+    const e = w.redMecha!;
+    e.shield = 0;
+    w.damage(e, 999999, "gun");
+    expect(w.status).toBe("outro");
+    expect(w.duelOutro?.kind).toBe("win");
+    expect(w.duelOutro?.finisher).toBe("gun");
+    run(w, DUEL_WIN_T.vanish + 0.1);
+    expect(w.teleports.some((t) => t.kind === "out" && t.color === "red")).toBe(true);
+    expect(w.playerHidden).toBe(true);
+    run(w, DUEL_WIN_T.end - DUEL_WIN_T.vanish + 0.2);
+    expect(w.status).toBe("win");
+  });
+  it("lose: GRAUY-36 blinks behind, stabs and lasers MYTHIC-GYHU 34", () => {
+    const w = play(DUEL_MISSION_ID, red);
+    w.damage(w.player, 999999, "enemy");
+    expect(w.duelOutro?.kind).toBe("lose");
+    run(w, DUEL_LOSE_T.stab + 0.05);
+    expect(w.duelOutro?.stabbed).toBe(true);
+    expect(w.redMecha!.pos.distanceTo(w.player.pos)).toBeLessThan(20);
+    run(w, DUEL_LOSE_T.laser - DUEL_LOSE_T.stab + 0.05);
+    expect(w.duelOutro?.beam).not.toBeNull();
+    run(w, DUEL_LOSE_T.end - DUEL_LOSE_T.laser + 0.2);
+    expect(w.status).toBe("fail");
   });
 });
