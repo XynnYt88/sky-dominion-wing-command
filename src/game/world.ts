@@ -4092,7 +4092,10 @@ export class World {
   /** Bamboo-forest dive opening cinematic for Huolie (火烈國) Missions 50–60. */
   stepHuolieCine(dt: number) {
     const spec = this.huolie;
-    if (!spec || this.status !== "intro") return;
+    if (!spec || this.status !== "intro") {
+      if (this.mission.cine === "bambooDive") this.cineCam = null;
+      return;
+    }
     const lead = bambooDivePose(spec, this.t, 0);
     this.player.pos.set(lead.x, lead.y, lead.z);
     const pq = new THREE.Quaternion().setFromEuler(new THREE.Euler(lead.pitch, 0, lead.bank, "YXZ"));
@@ -4113,9 +4116,11 @@ export class World {
     const groundY = Math.max(12, this.height(spec.cineGrove.x, spec.cineGrove.z));
     const cam = bambooDiveCamera(spec, groundY, this.t, lead);
     if (cam) {
+      const camFloor = Math.max(2, this.height(cam.pos[0], cam.pos[2])) + 6;
+      const leadFloor = Math.max(0, this.height(lead.x, lead.z)) + 160;
       this.cineCam = {
-        pos: new THREE.Vector3(cam.pos[0], cam.pos[1], cam.pos[2]),
-        look: new THREE.Vector3(cam.look[0], cam.look[1], cam.look[2]),
+        pos: new THREE.Vector3(cam.pos[0], Math.max(cam.pos[1], camFloor), cam.pos[2]),
+        look: new THREE.Vector3(cam.look[0], Math.max(cam.look[1], leadFloor), cam.look[2]),
         fov: cam.fov,
       };
     } else {
