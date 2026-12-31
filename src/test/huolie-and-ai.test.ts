@@ -1,3 +1,7 @@
+import { HUOLIE_WORLD_SIZE } from "../game/huolie-rules";
+import { sceneWorldSize } from "../game/Campaign2Scene";
+import { World } from "../game/world";
+import { AIRCRAFT } from "../game/data";
 import { describe, expect, it } from "vitest";
 import { MISSIONS } from "@/game/data";
 import {
@@ -116,5 +120,21 @@ describe("Squadron tank targeting distribution", () => {
     expect(picked?.id).toBe(1);
     const pickedDead = pickSingleTankTarget([{ id: 1, alive: false }], new Set(), player, 0.1);
     expect(pickedDead?.id).toBe(99);
+  });
+  it("clears cineCam after Huolie intro ends and uses full HUOLIE_WORLD_SIZE terrain", () => {
+    for (const id of [50, 53, 60]) {
+      const w = new World(id, { aircraft: AIRCRAFT[0]!.id, special: "aam", upgrades: { engine: 0, armor: 0, missile: 0, gun: 0 }, sensitivity: 1, invert: false, autoLevel: true });
+      expect(sceneWorldSize(w)).toBe(HUOLIE_WORLD_SIZE);
+      w.t = 2.5;
+      w.stepHuolieCine(0.016);
+      expect(w.cineCam).not.toBeNull();
+      const camGround = Math.max(0, w.height(w.cineCam!.pos.x, w.cineCam!.pos.z));
+      expect(w.cineCam!.pos.y).toBeGreaterThan(camGround + 4);
+      // Once intro ends and status transitions to play, cineCam MUST be cleared
+      w.status = "play";
+      w.t = HUOLIE_INTRO_LEN + 1;
+      w.stepHuolieCine(0.016);
+      expect(w.cineCam).toBeNull();
+    }
   });
 });

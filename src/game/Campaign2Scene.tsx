@@ -9,6 +9,7 @@ import type { World } from "./world";
 import { BASTION } from "./bastion-rules";
 import { DEEP_STRIKE } from "./deep-strike-rules";
 import { C2, c2Pads, type Pad } from "./campaign2-rules";
+import { HUOLIE_WORLD_SIZE } from "./huolie-rules";
 
 export function sceneMapFor(world: World) {
   if (world.mission.id === 23) return { ...MAPS.mountains, snowLine: 9999, peak: MAPS.mountains.high };
@@ -17,6 +18,7 @@ export function sceneMapFor(world: World) {
 }
 
 export function sceneWorldSize(world: World) {
+  if (world.huolie) return HUOLIE_WORLD_SIZE;
   if (world.c2) return C2.worldSize;
   if (world.mission.id === 23) return BASTION.worldSize;
   if (world.mission.type === "strike") return DEEP_STRIKE.worldSize;

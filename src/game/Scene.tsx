@@ -1182,7 +1182,12 @@ function CameraRig({ world }: { world: World }) {
       if (!cinePrev.current || cinePrev.current.distanceTo(c.pos) > 60) { cam.position.copy(c.pos); look.current.copy(c.look); }
       cinePrev.current = (cinePrev.current ?? new THREE.Vector3()).copy(c.pos);
       desired.copy(c.pos); target = c.look.clone(); fov = c.fov; wantUp.set(0, 1, 0); k = 1 - Math.exp(-4 * dt);
-    } else cinePrev.current = null;
+    } else if (cinePrev.current) {
+      // Cinematic ended: snap cleanly back to chase camera instead of lerping through terrain hills
+      cinePrev.current = null;
+      cam.position.copy(desired);
+      look.current.copy(target);
+    }
     if (!world.phantom) lastPhantomShot = "";
     if (!world.duelOutro && !world.duelOutroDone) lastDuelShot = "";
     if (!world.grauySkill) lastGrauyShot = "";
@@ -1192,8 +1197,13 @@ function CameraRig({ world }: { world: World }) {
       const s = (1 - shakeT / 0.32) * world.mechaImpactPower * 1.6;
       desired.add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
     }
+    // Never let any non-cockpit camera clip underneath the terrain mesh (missions 1–60+)
+    const minDesiredY = Math.max(0, world.height(desired.x, desired.z)) + (world.cineCam ? 2.5 : 4.5);
+    if (desired.y < minDesiredY) desired.y = minDesiredY;
     if (!init.current) { cam.position.copy(desired); look.current.copy(target); init.current = true; }
     cam.position.lerp(desired, k);
+    const minCamY = Math.max(0, world.height(cam.position.x, cam.position.z)) + (world.cineCam ? 2.5 : 3.5);
+    if (cam.position.y < minCamY) cam.position.y = minCamY;
     look.current.lerp(target, Math.min(1, k * 1.5));
     up.current.lerp(wantUp, 1 - Math.exp(-5 * dt)).normalize();
     cam.up.copy(up.current);
