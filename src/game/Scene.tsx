@@ -29,6 +29,8 @@ import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./me
 import { duelOutroShot, type DuelOutroShot } from "./duel-rules";
 import { DuelFx } from "./fx/DuelFx";
 import { CaytrueCity } from "./CaytrueCity";
+import { HuolieWorld } from "./HuolieWorld";
+import { inHuolieSettlement } from "./huolie-rules";
 import { inAnyCity, isUrban } from "./caytrue-rules";
 /** Last Mission 40 outro camera shot (hard cut on change). */
 let lastDuelShot: DuelOutroShot | "" = "";
@@ -275,6 +277,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
       if (y < 4 || (kind === "palm" && y > 180)) continue;
       if (map.id === "city" && Math.abs(x) < 1300 && Math.abs(z) < 1300) continue;
       if (world.urbanFrame && inAnyCity(world.urbanFrame, x, z)) continue;
+      if (world.huolie && inHuolieSettlement(world.huolie, x, z, 60)) continue;
       if (map.id === "base" && Math.abs(x) < 180 && Math.abs(z - START_Z) < 1100) continue;
       out.push({ x, y, z, scale: 1.1 + r() * 0.4, yaw: r() * Math.PI * 2 });
     }
@@ -1321,6 +1324,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {map.id === "huolie" && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}

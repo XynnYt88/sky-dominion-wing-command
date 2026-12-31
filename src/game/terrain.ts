@@ -181,7 +181,7 @@ function makeBaseHeight(kind: MapKind, seed: number, city?: CityId) {
         const r = 1 - Math.abs(2 * n - 1);
         return startSea(x, z, (n - 0.42) * 900 + r * 300);
       }
-      case "caytrue": case "nihara": case "idasy":
+      case "caytrue": case "nihara": case "idasy": case "huolie":
         return urbanHeight(frame!, x, z, n);
       case "city": {
         const d = Math.max(Math.abs(x), Math.abs(z)) / 1700;
