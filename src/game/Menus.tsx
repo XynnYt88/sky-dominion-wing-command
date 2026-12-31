@@ -1,4 +1,5 @@
 import { GraphicsSettings } from "./GraphicsSettings";
+import { threatStars } from "./threat";
 import { ContactShadows, Environment, Lightformer, OrbitControls, useGLTF } from "@react-three/drei";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -340,7 +341,7 @@ export function MissionSelect() {
               <div className="mc-body">
                 <b>{open ? m.title : "CLASSIFIED"}</b>
                 <small>{map.name} · {TYPE_LABEL[m.type]}</small>
-                <small>{"★".repeat(m.diff)}{"☆".repeat(5 - m.diff)} · {m.time} · {m.weather}</small>
+                <small>{threatStars(m.diff)} · {m.time} · {m.weather}</small>
               </div>
               {g.save.completed[m.id] !== undefined && <span className="mc-done">✓</span>}
             </button>
@@ -375,7 +376,7 @@ export function Briefing() {
             <span>AREA <b>{map.name}</b></span>
             <span>TIME <b>{m.time}</b></span>
             <span>WEATHER <b>{m.weather}</b></span>
-            <span>THREAT <b>{"★".repeat(m.diff)}</b></span>
+            <span>THREAT <b>{threatStars(m.diff)}</b></span>
             <span>HOSTILES <b>{m.air} air · {m.ships} naval · {m.ground} ground{m.boss ? " · ACE" : ""}</b></span>
             {m.timeLimit && <span>TIME LIMIT <b>{Math.floor(m.timeLimit / 60)}:{String(m.timeLimit % 60).padStart(2, "0")}</b></span>}
             <span>REWARD <b>₡ {m.reward.toLocaleString()}</b></span>
