@@ -51,7 +51,9 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
   low: {
     ...BASE_VERY_LOW,
     preset: "low",
-    renderScale: 0.7,
+    // budget-phone profile (Snapdragon 6s Gen 1 / 662 / 680 class): renders at 90 %, the governor may go down to
+    // 70 %, and the frame cap runs 30 -> 45 -> 60 depending on what the device can hold
+    renderScale: 0.9,
     anisotropicFiltering: 2,
     viewDistance: "medium",
     terrainQuality: "medium",
@@ -60,7 +62,7 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
     afterburner: "medium",
     missileTrail: "medium",
     explosions: "medium",
-    fpsTarget: 45,
+    fpsTarget: 60,
     adaptiveResolution: true,
     dynamicScaling: true,
   },

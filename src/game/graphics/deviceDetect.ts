@@ -11,7 +11,7 @@ const DEFAULT_SUPPORT: FeatureSupport = {
   maxTextureSize: 4096,
 };
 
-const KNOWN_CHIPSET_RULES: Array<{ pattern: RegExp; hint: string; tierBonus: number }> = [
+const KNOWN_CHIPSET_RULES: Array<{ pattern: RegExp; hint: string; tierBonus: number; maxPreset?: "very_low" | "low" | "medium" }> = [
   // High-end GPUs / SoCs
   { pattern: /adreno\s*(?:\(tm\)\s*)?(8\d\d|7[3-9]\d|75\d|74\d|73\d|72\d)/i, hint: "Snapdragon 7/8 Gen class", tierBonus: 28 },
   { pattern: /immortalis|mali-g(720|715|710|615|610)/i, hint: "Dimensity 8000/9000 / Flagship Mali", tierBonus: 24 },
@@ -22,7 +22,10 @@ const KNOWN_CHIPSET_RULES: Array<{ pattern: RegExp; hint: string; tierBonus: num
   { pattern: /mali-g(77|76|68|57)/i, hint: "Dimensity 700/810/6100+ / Helio G99 class", tierBonus: 4 },
   { pattern: /mali-g52/i, hint: "Helio G85/G88 / Mid-Low Mali", tierBonus: -6 },
   // Low-end GPUs / SoCs
-  { pattern: /adreno\s*(?:\(tm\)\s*)?(610|506|505|504|4\d\d|3\d\d)/i, hint: "Snapdragon 450/460/662/680 class", tierBonus: -18 },
+  // Adreno 610/612/613 report desktop-like WebGL limits (16k textures, HDR targets, 4x MSAA) that would score
+  // them into Medium, but the GPU itself is entry-level: cap these at Low (the governor still tunes it live)
+  { pattern: /adreno\s*(?:\(tm\)\s*)?(61[023])\b/i, hint: "Snapdragon 6s Gen 1 / 662 / 665 / 680 / 4 Gen 2 class", tierBonus: -18, maxPreset: "low" },
+  { pattern: /adreno\s*(?:\(tm\)\s*)?(506|505|504|4\d\d|3\d\d)/i, hint: "Snapdragon 450/460 class", tierBonus: -18, maxPreset: "low" },
   { pattern: /powervr\s*(ge8\d\d\d|rogue|gm)/i, hint: "Helio G25/G35/G36/G37 (PowerVR)", tierBonus: -26 },
   { pattern: /mali-g(51|31)|mali-t|mali-4\d\d/i, hint: "Exynos 850 / Unisoc T606/T610 / Entry Mali", tierBonus: -22 },
   { pattern: /swiftshader|llvmpipe|software/i, hint: "Software WebGL Renderer", tierBonus: -40 },
@@ -55,6 +58,7 @@ export function scoreDeviceCapabilities(input: {
   const notes: string[] = [];
   let score = 24;
   let chipsetHint = "Unknown GPU";
+  let maxPreset: "very_low" | "low" | "medium" | null = null;
 
   // 1. Real WebGL feature limits (primary signal)
   if (input.webgl2) {
@@ -86,6 +90,7 @@ export function scoreDeviceCapabilities(input: {
     if (rule.pattern.test(input.renderer)) {
       chipsetHint = rule.hint;
       score += rule.tierBonus;
+      maxPreset = rule.maxPreset ?? null;
       break;
     }
   }
@@ -126,6 +131,15 @@ export function scoreDeviceCapabilities(input: {
   } else {
     tier = "high";
     recommendedPreset = input.isMobile ? "high" : "ultra";
+  }
+
+  if (maxPreset) {
+    const order = ["very_low", "low", "medium", "high", "ultra"] as const;
+    if (order.indexOf(recommendedPreset) > order.indexOf(maxPreset)) {
+      recommendedPreset = maxPreset;
+      tier = "low";
+      notes.push(`${chipsetHint}: entry-level GPU, starting on ${maxPreset.replace("_", " ")} with adaptive quality.`);
+    }
   }
 
   return { score: clamped, tier, recommendedPreset, chipsetHint, notes };

@@ -103,4 +103,8 @@ export interface PerfSnapshot {
   effectiveScale: number;
   dynamicFxScale: number;
   memoryMb: number | null;
+  /** Scenery detail-distance multiplier chosen by the adaptive governor. */
+  detailScale?: number;
+  /** Frame cap the adaptive governor currently holds (0 = unlimited). */
+  fpsCap?: number;
 }
