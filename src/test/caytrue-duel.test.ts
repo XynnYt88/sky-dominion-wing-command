@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MAPS, MISSIONS } from "../game/data";
-import { CAYTRUE_CITIES, CAYTRUE_IDS, cityLayout, caytrueHeight, inPark, isCaytrue, roofAt, toLocal } from "../game/caytrue-rules";
+import { MISSIONS } from "../game/data";
+import { CAYTRUE_CITIES, CITY_IDS, URBAN_IDS, URBAN_REGIONS, cityCentre, cityLayout, caytrueHeight, inPark, isUrban, roofAt, toLocal, urbanFrame, urbanHeight } from "../game/caytrue-rules";
+import { UrbanState } from "../game/urban-rules";
 import { GRAUY_BOSS, DUEL_ENDINGS, DUEL_LOSE_T, DUEL_WIN_T, bossAbsorb, bossShieldRegen, duelBossStats, duelOutroShot } from "../game/duel-rules";
 
 describe("Mission 40 · GRAUY-36 boss", () => {
@@ -27,25 +28,38 @@ describe("Mission 40 · GRAUY-36 boss", () => {
   });
 });
 
-describe("Caytrue (Missions 41–60)", () => {
-  it("missions 41–60 fly over seven Caytrue cities", () => {
-    const ms = MISSIONS.filter((m) => m.id >= 41 && m.id <= 60);
-    expect(ms).toHaveLength(20);
-    expect(ms.every((m) => isCaytrue(m.map))).toBe(true);
-    expect(new Set(ms.map((m) => m.map)).size).toBe(7);
-    for (const id of CAYTRUE_IDS) expect(MAPS[id].name).toBe(CAYTRUE_CITIES[id].name);
+describe("Urban campaign (Missions 40–80)", () => {
+  it("40–45 Caytrue, 46–60 Nihara, 61–80 Idasy, each with four cities", () => {
+    for (const m of MISSIONS.filter((x) => x.id >= 40 && x.id <= 80)) {
+      const want = m.id <= 45 ? "caytrue" : m.id <= 60 ? "nihara" : "idasy";
+      expect(m.map).toBe(want);
+      expect(isUrban(m.map)).toBe(true);
+      expect(m.city ? CAYTRUE_CITIES[m.city].region : want).toBe(want);
+    }
+    expect(MISSIONS.filter((m) => m.id >= 41 && m.id <= 80)).toHaveLength(40);
+    for (const r of URBAN_IDS) expect(URBAN_REGIONS[r].cities).toHaveLength(4);
+    expect(URBAN_REGIONS.idasy.cities).toEqual(["jakarta", "bandung", "cirebon", "semarang"]);
   });
-  it("each city has a dense, deterministic grid of towers with a landmark spire", () => {
-    for (const id of CAYTRUE_IDS) {
+  it("tanks fight in every city; purple mechas in Nihara; mission 60 is a solo storm finale", () => {
+    expect(MISSIONS.filter((m) => m.id >= 41 && m.id <= 80).every((m) => (m.tanks ?? 0) > 0)).toBe(true);
+    const m46 = MISSIONS.find((m) => m.id === 46)!;
+    expect(m46.solo && m46.cine).toBe("stormArrival");
+    expect(m46.watchers).toBe(3);
+    const m60 = MISSIONS.find((m) => m.id === 60)!;
+    expect(m60.cine).toBe("finale");
+    expect(m60.solo).toBe(true);
+  });
+  it("each city has a dense, deterministic grid with houses", () => {
+    for (const id of CITY_IDS) {
       const a = cityLayout(id);
       expect(a.length).toBeGreaterThan(250);
-      expect(a.filter((b) => b.spire)).toHaveLength(1);
+      expect(a.some((b) => b.style === "house" && b.gable)).toBe(true);
       expect(Math.max(...a.map((b) => b.h))).toBeGreaterThanOrEqual(CAYTRUE_CITIES[id].peak);
-      expect(new Set(a.map((b) => b.style)).size).toBeGreaterThanOrEqual(4);
+      expect(cityLayout(id)).toBe(a);
     }
   });
   it("keeps the park, plaza and river free of buildings", () => {
-    for (const id of CAYTRUE_IDS) {
+    for (const id of CITY_IDS) {
       const spec = CAYTRUE_CITIES[id];
       for (const b of cityLayout(id)) {
         const [lx, lz] = toLocal(spec, b.x, b.z);
@@ -55,8 +69,32 @@ describe("Caytrue (Missions 41–60)", () => {
       expect(roofAt(id, 0, 0)).toBe(0);
     }
   });
-  it("streets are flat and the river sits below water", () => {
+  it("streets are flat in every city of the region frame", () => {
     expect(caytrueHeight("caytrueCity", 0, 0, 0.5)).toBe(6);
-    expect(caytrueHeight("caytrueCity", 1650, 0, 0.5)).toBeLessThan(0);
+    const f = urbanFrame("idasy", "jakarta");
+    for (const id of URBAN_REGIONS.idasy.cities) {
+      const [x, z] = cityCentre(f, id);
+      expect(urbanHeight(f, x + 72, z + 40, 0.5)).toBe(6);
+    }
+  });
+});
+
+describe("Destructible city", () => {
+  const u = new UrbanState(urbanFrame("caytrue", "caytrueCity"));
+  it("buildings are solid and fall after enough damage", () => {
+    const i = u.buildings.findIndex((b) => !b.ruined && b.style !== "house" && b.h > 40);
+    const b = u.buildings[i]!;
+    expect(u.hitAt(b.wx, 10, b.wz)).toBe(i);
+    const pos = { x: b.wx, y: 6, z: b.wz };
+    expect(u.pushOut(pos, 5)).toBe(i);
+    expect(u.hitAt(pos.x, 10, pos.z, 4)).not.toBe(i);
+    expect(u.damageBuilding(i, 1e6, 3)).toBe(true);
+    expect(u.standing(i)).toBe(false);
+    expect(u.roof(i)).toBeLessThan(b.h);
+  });
+  it("blasts wreck the street props", () => {
+    const p = u.props[0]!;
+    expect(u.smashProps(p.wx, p.wz, 2, 1).length).toBeGreaterThan(0);
+    expect(u.propDeadAt[0]).toBeGreaterThanOrEqual(0);
   });
 });

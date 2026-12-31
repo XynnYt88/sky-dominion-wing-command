@@ -432,7 +432,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
       {cut && <div className="intro-title"><div className="intro-kicker">{cut.kind === "boss" ? "WARNING · GIANT CONTACT" : `${cut.ent.name} · TALON FLIGHT`}</div><div className="intro-name">{cut.kind === "boss" ? "LEVIATHAN" : cut.crashed ? `${cut.ent.name} DOWN` : cut.hitAt >= 0 ? "HIT · GOING DOWN" : "MISSILE ON HIS SIX"}</div></div>}
       {duo && <div className="intro-title"><div className="intro-kicker">TALON 1 · VIPER</div><div className="intro-name">DUO INTERCEPT</div></div>}
       {outro && world.duelOutro && <div className="intro-title duel-ending"><div className="intro-kicker">{world.duelOutro.kind === "win" ? "GRAUY-36 DEFEATED" : "MYTHIC-GYHU 34 DOWN"}</div><div className="intro-name">{world.duelOutro.kind === "win" ? world.duelOutro.ending?.title ?? "VICTORY" : "ENDING · BACKSTAB"}</div></div>}
-      {outro && !world.duelOutro && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
+      {outro && !world.duelOutro && !world.finale && <div className="intro-title"><div className="intro-kicker">TIDAL APEX</div><div className="intro-name">{world.endingStage === "sinking" ? "APEX NEUTRALIZED" : world.endingStage === "missiles" ? "FINAL INTERCEPT" : "RETURN TO RESOLUTE"}</div></div>}
 
       {!cinematic && !ending && (
         <>

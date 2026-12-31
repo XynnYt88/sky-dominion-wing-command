@@ -170,6 +170,8 @@ export function Precipitation({
     const wrap = box * 100; // a whole number of boxes, so wrapping never shows
     off.set(off.x % wrap, off.y % wrap, off.z % wrap);
     if (!snow) u["uLen"]!.value = 2.4 + Math.min(6, p.speed * 0.025);
+    // mission 60 victory: the rain stops as the sky clears
+    u["uOpacity"]!.value = (snow ? 0.9 : 0.32 + pr.amount * 0.18) * (1 - (world.skyClear ?? 0));
   });
   if (!geo || !mat) return null;
   return <mesh geometry={geo} material={mat} frustumCulled={false} renderOrder={3} />;

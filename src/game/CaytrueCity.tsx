@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef } from "react";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { World } from "./world";
 import type { Quality } from "./data";
 import {
-  CAYTRUE_CITIES, CAYTRUE_GRID, FACADE_STYLES, PITCH_X, PITCH_Z, cityLayout, inHarbor, inPark, inRiver, toWorld,
-  type CaytrueBuilding, type CaytrueId, type FacadeStyle,
+  CAYTRUE_CITIES, CAYTRUE_GRID, FACADE_STYLES, PITCH_X, PITCH_Z, URBAN_REGIONS, cityCentre, inHarbor, inPark, inRiver, toWorld,
+  type CaytrueCitySpec, type FacadeStyle, type Landmark, type PlacedBuilding, type Theme,
 } from "./caytrue-rules";
+import { COLLAPSE, PROP_SIZE, type PropKind, type UrbanState } from "./urban-rules";
 
 /** One facade texture tile covers this many metres (≈ 6 floors × 6 window bays). */
 const TILE_W = 24, TILE_H = 24;
@@ -195,92 +197,205 @@ function facadeMaterial(map: THREE.Texture, emissiveMap: THREE.Texture, metal: b
 
 interface Instance { x: number; y: number; z: number; w: number; h: number; d: number; rot: number }
 
-function buildingBoxes(list: CaytrueBuilding[], ground: number) {
-  const byStyle = new Map<FacadeStyle, Instance[]>(FACADE_STYLES.map((s) => [s, []]));
-  const spires: Instance[] = [], tanks: Instance[] = [], lights: THREE.Vector3[] = [];
-  for (const b of list) {
-    const arr = byStyle.get(b.style)!;
-    // main shaft plus setback tiers (wedding-cake towers)
-    let base = ground, w = b.w, d = b.d, remaining = b.h;
-    const tiers = b.tiers;
-    const shaft = tiers ? b.h * (tiers === 3 ? 0.62 : tiers === 2 ? 0.72 : 0.82) : b.h;
-    arr.push({ x: b.x, y: base + shaft / 2, z: b.z, w, h: shaft, d, rot: b.rot });
-    base += shaft; remaining -= shaft;
-    for (let t = 0; t < tiers; t++) {
-      w *= 0.74; d *= 0.74;
-      const h = remaining / (tiers - t);
-      arr.push({ x: b.x, y: base + h / 2, z: b.z, w, h, d, rot: b.rot });
-      base += h; remaining -= h;
-    }
-    if (b.spire) spires.push({ x: b.x, y: base, z: b.z, w: Math.min(w, d) * 0.22, h: b.h * 0.22, d: 0, rot: 0 });
-    if (b.waterTower) {
-      const [ox, oz] = [(b.w * 0.22), (b.d * 0.18)];
-      tanks.push({ x: b.x + ox, y: base, z: b.z - oz, w: 3.4, h: 6, d: 3.4, rot: 0 });
-    }
-    if (b.h > 110) lights.push(new THREE.Vector3(b.x, base + (b.spire ? b.h * 0.22 : 1.5), b.z));
-  }
-  return { byStyle, spires, tanks, lights };
+interface Instance { x: number; y: number; z: number; w: number; h: number; d: number; rot: number }
+/** One rendered piece of a building: which instanced mesh and slot, and its standing transform. */
+interface Part { mesh: THREE.InstancedMesh; slot: number; it: Instance; top: boolean; tint: boolean }
+
+const HOUSE_WALLS: Record<Theme, string[]> = {
+  ny: ["#d9cdb8", "#b9c4cf", "#e8e2d4", "#a8584a", "#c9b08a", "#8fa3b5"],
+  jp: ["#efeae0", "#d8d2c4", "#c7c9c6", "#e6dcc8", "#b7aea0"],
+  id: ["#f1ece0", "#e9d9b8", "#cfe6d6", "#f0cdb6", "#d9e2ef", "#f3e6a8"],
+};
+const HOUSE_ROOFS: Record<Theme, string[]> = {
+  ny: ["#3b3f45", "#5a4033", "#2f3a46"],
+  jp: ["#3a4552", "#2c333b", "#56606b"],
+  id: ["#b5532e", "#9c4426", "#c0653a"],
+};
+
+/** Triangular prism, ridge along x, 1 × 1 × 1, base at y = 0. */
+function gableGeometry() {
+  const g = new THREE.BufferGeometry();
+  const v = [
+    // two roof slopes
+    -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 1, 0, -0.5, 0, -0.5, 0.5, 1, 0, -0.5, 1, 0,
+    -0.5, 0, 0.5, -0.5, 1, 0, 0.5, 1, 0, -0.5, 0, 0.5, 0.5, 1, 0, 0.5, 0, 0.5,
+    // gable ends
+    -0.5, 0, -0.5, -0.5, 1, 0, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 1, 0,
+  ];
+  g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
+function buildingParts(b: PlacedBuilding, ground: number) {
+  const out: { list: "style" | "spire" | "tank" | "gable"; it: Instance; top: boolean }[] = [];
+  let base = ground, w = b.w, d = b.d, remaining = b.h;
+  const tiers = b.tiers;
+  const shaft = tiers ? b.h * (tiers === 3 ? 0.62 : tiers === 2 ? 0.72 : 0.82) : b.h;
+  out.push({ list: "style", it: { x: b.wx, y: base + shaft / 2, z: b.wz, w, h: shaft, d, rot: b.rot }, top: false });
+  base += shaft; remaining -= shaft;
+  for (let t = 0; t < tiers; t++) {
+    w *= 0.74; d *= 0.74;
+    const h = remaining / (tiers - t);
+    out.push({ list: "style", it: { x: b.wx, y: base + h / 2, z: b.wz, w, h, d, rot: b.rot }, top: false });
+    base += h; remaining -= h;
+  }
+  if (b.spire) out.push({ list: "spire", it: { x: b.wx, y: base, z: b.wz, w: Math.min(w, d) * 0.22, h: b.h * 0.22, d: 0, rot: 0 }, top: true });
+  if (b.waterTower) out.push({ list: "tank", it: { x: b.wx + b.w * 0.22, y: base, z: b.wz - b.d * 0.18, w: 3.4, h: 6, d: 3.4, rot: 0 }, top: true });
+  if (b.gable) out.push({ list: "gable", it: { x: b.wx, y: base, z: b.wz, w: b.w * 1.06, h: Math.min(b.w, b.d) * 0.42, d: b.d * 1.06, rot: b.rot }, top: true });
+  return out;
+}
+
+const dummy = new THREE.Object3D();
+const tmpC = new THREE.Color();
+function place(mesh: THREE.InstancedMesh, slot: number, it: Instance, s = 1, tilt = 0, hide = false) {
+  dummy.position.set(it.x, CAYTRUE_GRID.ground + (it.y - CAYTRUE_GRID.ground) * s, it.z);
+  dummy.rotation.set(tilt, -it.rot, tilt * 0.6);
+  if (hide) dummy.scale.setScalar(0);
+  else dummy.scale.set(it.w, it.h * s, it.d || it.w);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(slot, dummy.matrix);
+}
+
+/** Simple vehicle / street furniture geometries (unit = metres, length along z, base at y = 0). */
+function propGeometry(kind: PropKind): { body: THREE.BufferGeometry; trim?: THREE.BufferGeometry } {
+  const s = PROP_SIZE[kind];
+  const box = (w: number, h: number, d: number, x = 0, y = 0, z = 0) => new THREE.BoxGeometry(w, h, d).translate(x, y + h / 2, z);
+  switch (kind) {
+    case "car": return { body: mergeGeometries([box(s.w, s.h * 0.5, s.l, 0, 0.25), box(s.w * 0.9, s.h * 0.4, s.l * 0.5, 0, 0.25 + s.h * 0.5, -0.2)])!, trim: box(s.w * 0.92, s.h * 0.3, s.l * 0.46, 0, 0.3 + s.h * 0.5, -0.2) };
+    case "van": return { body: box(s.w, s.h, s.l, 0, 0.3), trim: box(s.w * 1.01, s.h * 0.3, s.l * 0.25, 0, 0.3 + s.h * 0.55, s.l * 0.36) };
+    case "bus": return { body: box(s.w, s.h, s.l, 0, 0.35), trim: box(s.w * 1.02, s.h * 0.32, s.l * 0.94, 0, 0.35 + s.h * 0.52) };
+    case "moto": return { body: mergeGeometries([box(0.3, 0.6, s.l, 0, 0.3), box(0.5, 0.5, 0.6, 0, 0.7, -0.2)])! };
+    case "stop": return { body: mergeGeometries([box(1.8, 0.15, s.l, 0, s.h), box(0.12, s.h, s.l, -0.8, 0), box(0.12, s.h, 0.12, 0.8, 0, -s.l / 2 + 0.2), box(0.12, s.h, 0.12, 0.8, 0, s.l / 2 - 0.2)])!, trim: box(0.06, 1.4, s.l * 0.9, -0.74, 0.8) };
+    case "bin": return { body: new THREE.CylinderGeometry(0.4, 0.34, s.h, 8).translate(0, s.h / 2, 0) };
+    case "tree": return { body: new THREE.CylinderGeometry(0.22, 0.32, 3.2, 6).translate(0, 1.6, 0), trim: new THREE.IcosahedronGeometry(2.6, 0).translate(0, 5.2, 0) };
+  }
+}
+const TRIM_COLOR: Record<PropKind, string> = { car: "#1c2630", van: "#1c2630", bus: "#1a232c", moto: "#222", stop: "#7fb3d6", bin: "#333", tree: "#3f6e2e" };
+const BODY_COLOR: Partial<Record<PropKind, string>> = { stop: "#5f6a72", bin: "#2f4a33", tree: "#5a4030" };
+
+/** National landmarks on each city's central plaza. */
+function landmark(kind: Landmark, theme: Theme, disposables: { dispose(): void }[]): THREE.Group | null {
+  if (kind === "spire") return null;
+  const g = new THREE.Group();
+  const mat = (color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra }); disposables.push(m); return m; };
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, ry = 0) => { disposables.push(geo); const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.y = ry; o.castShadow = true; o.receiveShadow = true; g.add(o); return o; };
+  const white = mat("#ece8df"), gold = mat("#e0b23c", { metalness: 0.9, roughness: 0.25, emissive: new THREE.Color("#ffb52e"), emissiveIntensity: 0.6 });
+  if (kind === "monas") {
+    add(new THREE.BoxGeometry(70, 4, 70), mat("#bdb6a6"), 0, 2);
+    add(new THREE.BoxGeometry(44, 14, 44), white, 0, 11);
+    add(new THREE.CylinderGeometry(4.2, 6.5, 100, 4), white, 0, 68, 0, Math.PI / 4);
+    add(new THREE.CylinderGeometry(7, 3, 6, 4), white, 0, 120, 0, Math.PI / 4);
+    add(new THREE.ConeGeometry(3.2, 12, 8), gold, 0, 129);
+  } else if (kind === "sate") {
+    add(new THREE.BoxGeometry(110, 16, 28), white, 0, 8);
+    add(new THREE.BoxGeometry(110, 3, 30), mat("#7a3b2a"), 0, 17.5);
+    add(new THREE.BoxGeometry(22, 14, 22), white, 0, 25);
+    for (let k = 0; k < 3; k++) add(new THREE.ConeGeometry(16 - k * 4, 6, 4), mat("#5b2e22"), 0, 34 + k * 5, 0, Math.PI / 4);
+    add(new THREE.CylinderGeometry(0.4, 0.4, 16, 6), gold, 0, 56);
+    for (let k = 0; k < 6; k++) add(new THREE.SphereGeometry(1.1, 8, 6), gold, 0, 50 + k * 2);
+  } else if (kind === "lawang") {
+    const roof = mat("#8b3a2b");
+    for (const [x, z, w, d] of [[0, -30, 120, 20], [-50, 10, 20, 70], [50, 10, 20, 70]] as const) {
+      add(new THREE.BoxGeometry(w, 18, d), white, x, 9, z);
+      add(new THREE.BoxGeometry(w + 2, 4, d + 2), roof, x, 20, z);
+    }
+    for (const x of [-12, 12]) { add(new THREE.BoxGeometry(10, 30, 10), white, x, 15, -42); add(new THREE.SphereGeometry(6, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat("#4a4f55", { metalness: 0.5 }), x, 30, -42); }
+  } else if (kind === "pagoda") {
+    const wood = mat("#7c2f24"), tile = mat("#2c333b");
+    for (let k = 0; k < 5; k++) {
+      const s = 18 - k * 2.6;
+      add(new THREE.BoxGeometry(s, 7, s), wood, 0, 4 + k * 9);
+      add(new THREE.CylinderGeometry(s * 0.55, s * 0.95, 2.2, 4), tile, 0, 8.5 + k * 9, 0, Math.PI / 4);
+    }
+    add(new THREE.CylinderGeometry(0.5, 0.5, 14, 6), gold, 0, 56);
+  } else if (kind === "lattice") {
+    const red = new THREE.MeshStandardMaterial({ color: "#e8462a", wireframe: true }), wht = new THREE.MeshStandardMaterial({ color: "#f2f2f2", wireframe: true });
+    disposables.push(red, wht);
+    const bands = [[0, 60, 32, 18], [60, 60, 18, 10], [120, 70, 10, 4], [190, 60, 4, 1]] as const;
+    bands.forEach(([y, h, r0, r1], i) => add(new THREE.CylinderGeometry(r1, r0, h, 4, 6, true), i % 2 ? wht : red, 0, y + h / 2, 0, Math.PI / 4));
+    add(new THREE.BoxGeometry(26, 6, 26), mat("#e8462a"), 0, 80);
+    add(new THREE.BoxGeometry(12, 5, 12), mat("#f2f2f2"), 0, 150);
+  }
+  void theme;
+  return g;
+}
+
+function streetsFor(spec: CaytrueCitySpec) {
+  const streets: [number, number][] = [], parks: [number, number][] = [];
+  const n = Math.ceil(spec.half / PITCH_X) + 1, m = Math.ceil(spec.half / PITCH_Z) + 1;
+  for (let i = -n; i <= n; i++) for (let j = -m; j <= m; j++) {
+    const lx = i * PITCH_X, lz = j * PITCH_Z;
+    const [x, z] = toWorld(spec, lx, lz);
+    if (inRiver(spec, x, z) || inHarbor(spec, x, z)) continue;
+    if (spec.riverX !== null && Math.abs(x - spec.riverX) < 150) continue;
+    (inPark(spec, lx, lz) ? parks : streets).push([x, z]);
+  }
+  return { streets, parks };
+}
+
+/** Every city of the mission's region: buildings that collapse, houses, street props and landmarks. */
 export function CaytrueCity({ world, quality }: { world: World; quality: Quality }) {
-  const id = world.mission.map as CaytrueId;
-  const spec = CAYTRUE_CITIES[id];
+  const urban = world.urban as UrbanState;
+  const frame = urban.frame;
   const group = useRef<THREE.Group>(null);
   const lightMat = useRef<THREE.MeshBasicMaterial | null>(null);
   const facadeMats = useRef<THREE.MeshStandardMaterial[]>([]);
+  const anim = useRef({ seen: 0, falling: [] as number[] });
 
   const built = useMemo(() => {
     const ground = CAYTRUE_GRID.ground;
     const res = quality === "low" ? 256 : 512;
-    const layout = cityLayout(id);
-    const { byStyle, spires, tanks, lights } = buildingBoxes(layout, ground);
     const box = new THREE.BoxGeometry(1, 1, 1);
     const roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(256), roughness: 0.95 });
     const objects: THREE.Object3D[] = [];
     const disposables: { dispose(): void }[] = [box, roofMat, roofMat.map!];
-    const dummy = new THREE.Object3D();
-    const fill = (mesh: THREE.InstancedMesh, list: Instance[], fn?: (o: THREE.Object3D, i: Instance) => void) => {
-      list.forEach((it, i) => {
-        dummy.position.set(it.x, it.y, it.z); dummy.rotation.set(0, -it.rot, 0); dummy.scale.set(it.w, it.h, it.d);
-        fn?.(dummy, it);
-        dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix);
+    // ---- buildings
+    const lists = new Map<string, { b: number; it: Instance; top: boolean }[]>();
+    const push = (k: string, v: { b: number; it: Instance; top: boolean }) => { const a = lists.get(k); if (a) a.push(v); else lists.set(k, [v]); };
+    const lights: THREE.Vector3[] = [];
+    urban.buildings.forEach((b, i) => {
+      for (const p of buildingParts(b, ground)) push(p.list === "style" ? b.style : p.list, { b: i, it: p.it, top: p.top });
+      if (b.h > 110 && !b.ruined) lights.push(new THREE.Vector3(b.wx, ground + b.h * (b.spire ? 1.22 : 1) + 1.5, b.wz));
+    });
+    const parts: Part[][] = urban.buildings.map(() => []);
+    const mats: THREE.MeshStandardMaterial[] = [];
+    const theme = (i: number) => CAYTRUE_CITIES[urban.buildings[i]!.city].theme;
+    const pick = <T,>(arr: T[], i: number) => arr[Math.abs(Math.floor(Math.sin(i * 12.9898) * 43758.5453)) % arr.length]!;
+    const makeMesh = (key: string, geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], tint: boolean, color?: (b: number) => string) => {
+      const list = lists.get(key);
+      if (!list?.length) return;
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      mesh.castShadow = true; mesh.receiveShadow = true; mesh.name = `city-${key}`;
+      list.forEach((v, slot) => {
+        const ruined = !urban.standing(v.b);
+        place(mesh, slot, v.it, ruined ? COLLAPSE.rubble : 1, ruined ? 0.05 : 0, ruined && v.top);
+        if (tint) mesh.setColorAt(slot, tmpC.set(ruined ? "#4a4540" : color ? color(v.b) : "#ffffff"));
+        parts[v.b]!.push({ mesh, slot, it: v.it, top: v.top, tint });
       });
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
+      objects.push(mesh); disposables.push(mesh);
     };
-    const mats: THREE.MeshStandardMaterial[] = [];
     for (const style of FACADE_STYLES) {
-      const list = byStyle.get(style)!;
-      if (!list.length) continue;
+      if (!lists.get(style)?.length) continue;
       const { map, emissiveMap } = facadeTextures(style, res);
       const fm = facadeMaterial(map, emissiveMap, style === "glass");
-      mats.push(fm);
-      disposables.push(map, emissiveMap, fm);
+      mats.push(fm); disposables.push(map, emissiveMap, fm);
       // BoxGeometry groups: +x, -x, +y (roof), -y, +z, -z
-      const mesh = new THREE.InstancedMesh(box, [fm, fm, roofMat, roofMat, fm, fm], list.length);
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      mesh.name = `caytrue-${style}`;
-      fill(mesh, list);
-      objects.push(mesh);
-      disposables.push(mesh);
+      makeMesh(style, box, [fm, fm, roofMat, roofMat, fm, fm], true, style === "house" ? (b) => pick(HOUSE_WALLS[theme(b)], b) : undefined);
     }
-    // spires
-    if (spires.length) {
-      const cone = new THREE.ConeGeometry(1, 1, 8).translate(0, 0.5, 0);
-      const mat = new THREE.MeshStandardMaterial({ color: "#c9ccd2", metalness: 0.9, roughness: 0.25 });
-      const mesh = new THREE.InstancedMesh(cone, mat, spires.length);
-      fill(mesh, spires, (o, it) => o.scale.set(it.w, it.h, it.w));
-      objects.push(mesh); disposables.push(cone, mat, mesh);
-    }
-    // rooftop water towers (classic NYC wooden tanks)
-    if (tanks.length) {
-      const tank = new THREE.CylinderGeometry(1, 1, 1, 10).translate(0, 1.1, 0);
-      const mat = new THREE.MeshStandardMaterial({ color: "#6b4a30", roughness: 0.9 });
-      const mesh = new THREE.InstancedMesh(tank, mat, tanks.length);
-      fill(mesh, tanks, (o, it) => o.scale.set(it.w, it.h, it.d));
-      objects.push(mesh); disposables.push(tank, mat, mesh);
-    }
-    // aviation warning lights on the towers
+    const cone = new THREE.ConeGeometry(1, 1, 8).translate(0, 0.5, 0);
+    const spireMat = new THREE.MeshStandardMaterial({ color: "#c9ccd2", metalness: 0.9, roughness: 0.25 });
+    const tankGeo = new THREE.CylinderGeometry(1, 1, 1, 10).translate(0, 1.1, 0);
+    const tankMat = new THREE.MeshStandardMaterial({ color: "#6b4a30", roughness: 0.9 });
+    const gable = gableGeometry();
+    const gableMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.85, side: THREE.DoubleSide });
+    disposables.push(cone, spireMat, tankGeo, tankMat, gable, gableMat);
+    makeMesh("spire", cone, spireMat, false);
+    makeMesh("tank", tankGeo, tankMat, false);
+    makeMesh("gable", gable, gableMat, true, (b) => pick(HOUSE_ROOFS[theme(b)], b + 7));
     if (lights.length) {
       const sph = new THREE.SphereGeometry(1.6, 8, 6);
       const mat = new THREE.MeshBasicMaterial({ color: "#ff2a2a", fog: false });
@@ -290,80 +405,96 @@ export function CaytrueCity({ world, quality }: { world: World; quality: Quality
       mesh.computeBoundingSphere();
       objects.push(mesh); disposables.push(sph, mat, mesh);
     }
-    // street-grid ground tiles and parks (skip river and harbour cells)
-    const streets: [number, number][] = [], parks: [number, number][] = [];
-    const n = Math.ceil(spec.half / PITCH_X) + 1, m = Math.ceil(spec.half / PITCH_Z) + 1;
-    for (let i = -n; i <= n; i++) for (let j = -m; j <= m; j++) {
-      const lx = i * PITCH_X, lz = j * PITCH_Z;
-      const [x, z] = toWorld(spec, lx, lz);
-      if (inRiver(spec, x, z) || inHarbor(spec, x, z)) continue;
-      if (spec.riverX !== null && Math.abs(x - spec.riverX) < 150) continue;
-      if (spec.harborZ !== null && z > spec.harborZ - 50) continue;
-      (inPark(spec, lx, lz) ? parks : streets).push([x, z]);
-    }
+    // ---- streets, parks, park trees, bridges and landmarks of each city
     const plane = new THREE.PlaneGeometry(PITCH_X, PITCH_Z).rotateX(-Math.PI / 2);
-    for (const [cells, park] of [[streets, false], [parks, true]] as const) {
-      if (!cells.length) continue;
-      const tex = streetTexture(res, park);
-      const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      const mesh = new THREE.InstancedMesh(plane, mat, cells.length);
-      mesh.receiveShadow = true;
-      cells.forEach(([x, z], i) => { dummy.position.set(x, ground + 0.35, z); dummy.rotation.set(0, -spec.angle, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
-      mesh.computeBoundingSphere();
-      objects.push(mesh); disposables.push(tex, mat, mesh);
-    }
     disposables.push(plane);
-    // park trees
-    if (parks.length) {
-      const r = rand(spec.seed);
-      const trunk = new THREE.CylinderGeometry(0.5, 0.7, 6, 6).translate(0, 3, 0);
-      const crown = new THREE.IcosahedronGeometry(5, 0).translate(0, 9, 0);
-      const tm = new THREE.MeshStandardMaterial({ color: "#5a4030" }), cm = new THREE.MeshStandardMaterial({ color: "#3f6e2e", roughness: 0.9, flatShading: true });
-      const count = Math.min(parks.length * 9, 900);
-      const tMesh = new THREE.InstancedMesh(trunk, tm, count), cMesh = new THREE.InstancedMesh(crown, cm, count);
-      const c = new THREE.Color();
-      for (let i = 0; i < count; i++) {
-        const [px, pz] = parks[i % parks.length]!;
-        dummy.position.set(px + (r() - 0.5) * 95, ground, pz + (r() - 0.5) * 95);
-        dummy.rotation.set(0, r() * 6.28, 0); dummy.scale.setScalar(0.8 + r() * 0.7); dummy.updateMatrix();
-        tMesh.setMatrixAt(i, dummy.matrix); cMesh.setMatrixAt(i, dummy.matrix);
-        cMesh.setColorAt(i, c.setHSL(0.26 + r() * 0.08, 0.45, 0.25 + r() * 0.12));
+    const streetTex = streetTexture(res, false), parkTex = streetTexture(res, true);
+    const streetMat = new THREE.MeshStandardMaterial({ map: streetTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const parkMat = new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    disposables.push(streetTex, parkTex, streetMat, parkMat);
+    const deck = new THREE.MeshStandardMaterial({ color: "#5d5f63", roughness: 0.8 });
+    const steel = new THREE.MeshStandardMaterial({ color: "#7a6a58", roughness: 0.6, metalness: 0.4 });
+    disposables.push(deck, steel);
+    const trunk = new THREE.CylinderGeometry(0.5, 0.7, 6, 6).translate(0, 3, 0);
+    const crown = new THREE.IcosahedronGeometry(5, 0).translate(0, 9, 0);
+    const tm = new THREE.MeshStandardMaterial({ color: "#5a4030" }), cm = new THREE.MeshStandardMaterial({ color: "#3f6e2e", roughness: 0.9, flatShading: true });
+    disposables.push(trunk, crown, tm, cm);
+    for (const id of URBAN_REGIONS[frame.region].cities) {
+      const spec = CAYTRUE_CITIES[id];
+      const [cx, cz] = cityCentre(frame, id);
+      const { streets, parks } = streetsFor(spec);
+      for (const [cells, mat] of [[streets, streetMat], [parks, parkMat]] as const) {
+        if (!cells.length) continue;
+        const mesh = new THREE.InstancedMesh(plane, mat, cells.length);
+        mesh.receiveShadow = true;
+        cells.forEach(([x, z], i) => { dummy.position.set(cx + x, ground + 0.35, cz + z); dummy.rotation.set(0, -spec.angle, 0); dummy.scale.setScalar(1); dummy.updateMatrix(); mesh.setMatrixAt(i, dummy.matrix); });
+        mesh.computeBoundingSphere();
+        objects.push(mesh); disposables.push(mesh);
       }
-      tMesh.computeBoundingSphere(); cMesh.computeBoundingSphere();
-      tMesh.castShadow = cMesh.castShadow = true;
-      objects.push(tMesh, cMesh); disposables.push(trunk, crown, tm, cm, tMesh, cMesh);
-    }
-    // suspension bridges over the river
-    if (spec.riverX !== null) {
-      const deck = new THREE.MeshStandardMaterial({ color: "#5d5f63", roughness: 0.8 });
-      const steel = new THREE.MeshStandardMaterial({ color: "#7a6a58", roughness: 0.6, metalness: 0.4 });
-      disposables.push(deck, steel);
-      const span = 2 * 150 + 40;
-      for (const bz of [-900, 0, 900]) {
-        const g = new THREE.Group();
-        g.position.set(spec.riverX, ground + 14, bz);
-        const d = new THREE.Mesh(box, deck); d.scale.set(span, 3, 26); g.add(d);
-        for (const tx of [-90, 90]) {
-          for (const tz of [-11, 11]) { const t = new THREE.Mesh(box, steel); t.scale.set(6, 70, 4); t.position.set(tx, 33, tz); g.add(t); }
-          const top = new THREE.Mesh(box, steel); top.scale.set(6, 5, 26); top.position.set(tx, 66, 0); g.add(top);
+      if (parks.length) {
+        const r = rand(spec.seed);
+        const count = Math.min(parks.length * 9, quality === "low" ? 300 : 700);
+        const tMesh = new THREE.InstancedMesh(trunk, tm, count), cMesh = new THREE.InstancedMesh(crown, cm, count);
+        for (let i = 0; i < count; i++) {
+          const [px, pz] = parks[i % parks.length]!;
+          dummy.position.set(cx + px + (r() - 0.5) * 95, ground, cz + pz + (r() - 0.5) * 95);
+          dummy.rotation.set(0, r() * 6.28, 0); dummy.scale.setScalar(0.8 + r() * 0.7); dummy.updateMatrix();
+          tMesh.setMatrixAt(i, dummy.matrix); cMesh.setMatrixAt(i, dummy.matrix);
+          cMesh.setColorAt(i, tmpC.setHSL(0.26 + r() * 0.08, 0.45, 0.25 + r() * 0.12));
         }
-        // main cables
-        const pts: THREE.Vector3[] = [];
-        for (let k = 0; k <= 24; k++) { const x = -span / 2 + (span * k) / 24; const a = Math.abs(x) <= 90 ? 68 - (1 - (x / 90) ** 2) * 56 : 68 - ((Math.abs(x) - 90) / (span / 2 - 90)) * 64; pts.push(new THREE.Vector3(x, a, 0)); }
-        const cg = new THREE.BufferGeometry().setFromPoints(pts);
-        const cm = new THREE.LineBasicMaterial({ color: "#3a3430" });
-        for (const tz of [-11, 11]) { const l = new THREE.Line(cg, cm); l.position.z = tz; g.add(l); }
-        disposables.push(cg, cm);
-        objects.push(g);
+        tMesh.computeBoundingSphere(); cMesh.computeBoundingSphere();
+        tMesh.castShadow = cMesh.castShadow = true;
+        objects.push(tMesh, cMesh); disposables.push(tMesh, cMesh);
       }
+      if (spec.riverX !== null) {
+        const span = 2 * 150 + 40;
+        for (const bz of [-900, 0, 900]) {
+          if (Math.abs(bz) > spec.half) continue;
+          const g = new THREE.Group();
+          g.position.set(cx + spec.riverX, ground + 14, cz + bz);
+          const d = new THREE.Mesh(box, deck); d.scale.set(span, 3, 26); g.add(d);
+          for (const tx of [-90, 90]) {
+            for (const tz of [-11, 11]) { const t = new THREE.Mesh(box, steel); t.scale.set(6, 70, 4); t.position.set(tx, 33, tz); g.add(t); }
+            const top = new THREE.Mesh(box, steel); top.scale.set(6, 5, 26); top.position.set(tx, 66, 0); g.add(top);
+          }
+          objects.push(g);
+        }
+      }
+      const lm = landmark(spec.landmark, spec.theme, disposables);
+      if (lm) { lm.position.set(cx, ground, cz); lm.rotation.y = -spec.angle; objects.push(lm); }
     }
-    return { objects, disposables, mats };
-  }, [id, spec, quality]);
+    // ---- street props (school buses, cars, bus stops, bins, trees)
+    const propMeshes: Partial<Record<PropKind, { body: THREE.InstancedMesh; trim?: THREE.InstancedMesh | undefined; slots: number[] }>> = {};
+    const propSlot = new Int32Array(urban.props.length);
+    const byKind = new Map<PropKind, number[]>();
+    urban.props.forEach((p, i) => { const a = byKind.get(p.kind); if (a) a.push(i); else byKind.set(p.kind, [i]); });
+    for (const [kind, idx] of byKind) {
+      const geo = propGeometry(kind);
+      const bm = new THREE.MeshStandardMaterial({ color: BODY_COLOR[kind] ?? "#ffffff", roughness: kind === "tree" ? 0.9 : 0.45, metalness: kind === "car" || kind === "van" || kind === "bus" ? 0.35 : 0.05 });
+      const tmat = geo.trim ? new THREE.MeshStandardMaterial({ color: TRIM_COLOR[kind], roughness: kind === "tree" ? 0.9 : 0.15, metalness: kind === "tree" ? 0 : 0.4, flatShading: kind === "tree", transparent: kind === "stop", opacity: kind === "stop" ? 0.55 : 1 }) : null;
+      const body = new THREE.InstancedMesh(geo.body, bm, idx.length);
+      const trim = geo.trim && tmat ? new THREE.InstancedMesh(geo.trim, tmat, idx.length) : undefined;
+      body.castShadow = true; body.receiveShadow = true;
+      idx.forEach((pi, slot) => {
+        const p = urban.props[pi]!;
+        dummy.position.set(p.wx, ground + 0.4, p.wz); dummy.rotation.set(0, -p.rot, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
+        body.setMatrixAt(slot, dummy.matrix); trim?.setMatrixAt(slot, dummy.matrix);
+        if (!BODY_COLOR[kind]) body.setColorAt(slot, tmpC.set(p.color));
+        propSlot[pi] = slot;
+      });
+      body.computeBoundingSphere(); trim?.computeBoundingSphere();
+      objects.push(body); disposables.push(geo.body, bm, body);
+      if (trim && geo.trim && tmat) { objects.push(trim); disposables.push(geo.trim, tmat, trim); }
+      propMeshes[kind] = { body, trim, slots: idx };
+    }
+    return { objects, disposables, mats, parts, propMeshes, propSlot };
+  }, [urban, frame, quality]);
 
   useEffect(() => {
     const g = group.current;
     built.objects.forEach((o) => g?.add(o));
     facadeMats.current = built.mats;
+    anim.current = { seen: 0, falling: [] };
     return () => {
       built.objects.forEach((o) => o.removeFromParent());
       built.disposables.forEach((d) => d.dispose());
@@ -373,9 +504,44 @@ export function CaytrueCity({ world, quality }: { world: World; quality: Quality
   const time = world.mission.time;
   useFrame(() => {
     const glow = time === "night" ? 1.5 : time === "dusk" ? 0.9 : time === "dawn" ? 0.6 : 0.12;
-    for (const m of facadeMats.current) m.emissiveIntensity = glow;
+    for (const m of facadeMats.current) m.emissiveIntensity = glow * (1 - world.skyClear * 0.6);
     if (lightMat.current) lightMat.current.color.setRGB(Math.sin(world.t * 3) > 0.2 ? 1 : 0.12, 0.08, 0.08);
+    // new collapses and wrecked props
+    const a = anim.current;
+    const dirty = new Set<THREE.InstancedMesh>(), dirtyColor = new Set<THREE.InstancedMesh>();
+    for (; a.seen < urban.events.length; a.seen++) {
+      const ev = urban.events[a.seen]!;
+      if (ev.kind === "building") { a.falling.push(ev.index); continue; }
+      const p = urban.props[ev.index]!;
+      const pm = built.propMeshes[p.kind];
+      if (!pm) continue;
+      const slot = built.propSlot[ev.index]!;
+      const vehicle = p.kind === "car" || p.kind === "bus" || p.kind === "van" || p.kind === "moto";
+      dummy.position.set(p.wx, CAYTRUE_GRID.ground + 0.4, p.wz);
+      dummy.rotation.set(p.kind === "tree" ? Math.PI / 2 : 0.08, -p.rot, vehicle ? 0.12 : 0);
+      dummy.scale.set(1, vehicle ? 0.65 : p.kind === "tree" ? 1 : 0, 1);
+      dummy.updateMatrix();
+      pm.body.setMatrixAt(slot, dummy.matrix); dirty.add(pm.body);
+      if (pm.trim) { if (!vehicle && p.kind !== "tree") dummy.scale.setScalar(0); dummy.updateMatrix(); pm.trim.setMatrixAt(slot, dummy.matrix); dirty.add(pm.trim); }
+      if (vehicle) { pm.body.setColorAt(slot, tmpC.set("#1d1b19")); dirtyColor.add(pm.body); }
+    }
+    // buildings sink into rubble
+    if (a.falling.length) {
+      a.falling = a.falling.filter((i) => {
+        const k = Math.min(1, Math.max(0, (world.t - urban.fallenAt[i]!) / COLLAPSE.time));
+        const s = 1 - Math.pow(k, 1.6) * (1 - COLLAPSE.rubble);
+        const tilt = Math.sin(i * 7.31) * 0.09 * k;
+        for (const part of built.parts[i]!) {
+          place(part.mesh, part.slot, part.it, s, tilt, part.top);
+          dirty.add(part.mesh);
+          if (part.tint) { part.mesh.setColorAt(part.slot, tmpC.set("#ffffff").lerp(new THREE.Color("#4a4540"), k)); dirtyColor.add(part.mesh); }
+        }
+        return k < 1;
+      });
+    }
+    for (const m of dirty) m.instanceMatrix.needsUpdate = true;
+    for (const m of dirtyColor) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   });
 
-  return <group ref={group} name={`caytrue-${id}`} />;
+  return <group ref={group} name={`urban-${frame.region}`} />;
 }

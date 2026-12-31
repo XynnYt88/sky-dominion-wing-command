@@ -1,5 +1,5 @@
 import type { MapKind } from "./data";
-import { caytrueHeight } from "./caytrue-rules";
+import { isUrban, urbanFrame, urbanHeight, type CityId } from "./caytrue-rules";
 
 export const WORLD = 8000;
 export const START_Z = -2600;
@@ -139,11 +139,13 @@ function withErosion(kind: MapKind, seed: number, base: (x: number, z: number) =
   };
 }
 
-export function makeHeight(kind: MapKind, seed: number) {
+export function makeHeight(kind: MapKind, seed: number, city?: CityId) {
+  if (isUrban(kind)) return makeBaseHeight(kind, seed, city);
   return withErosion(kind, seed, makeBaseHeight(kind, seed));
 }
 
-function makeBaseHeight(kind: MapKind, seed: number) {
+function makeBaseHeight(kind: MapKind, seed: number, city?: CityId) {
+  const frame = isUrban(kind) ? urbanFrame(kind, city) : null;
   const startSea = (x: number, z: number, h: number) => {
     const d = Math.hypot(x / 900, (z - START_Z) / 1100);
     return lerp(Math.min(h, -40), h, ss(0.8, 1.4, d));
@@ -179,8 +181,8 @@ function makeBaseHeight(kind: MapKind, seed: number) {
         const r = 1 - Math.abs(2 * n - 1);
         return startSea(x, z, (n - 0.42) * 900 + r * 300);
       }
-      case "caytrueCity": case "portHalden": case "ashford": case "merrowBay": case "kingsbridge": case "lowellPoint": case "grandVireo":
-        return caytrueHeight(kind, x, z, n);
+      case "caytrue": case "nihara": case "idasy":
+        return urbanHeight(frame!, x, z, n);
       case "city": {
         const d = Math.max(Math.abs(x), Math.abs(z)) / 1700;
         const h = lerp(6, n * 700 - 60, ss(0.9, 1.4, d));

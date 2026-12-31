@@ -29,7 +29,7 @@ import { LOCKDOWN_FIRE_AT, PHANTOM_T, phantomShot, type PhantomShot } from "./me
 import { duelOutroShot, type DuelOutroShot } from "./duel-rules";
 import { DuelFx } from "./fx/DuelFx";
 import { CaytrueCity } from "./CaytrueCity";
-import { CAYTRUE_CITIES, isCaytrue } from "./caytrue-rules";
+import { inAnyCity, isUrban } from "./caytrue-rules";
 /** Last Mission 40 outro camera shot (hard cut on change). */
 let lastDuelShot: DuelOutroShot | "" = "";
 
@@ -265,7 +265,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   const placements = useMemo(() => {
     const r = rng(map.seed * 7);
     const out: PropPlacement[] = [];
-    const range = world.c2 ? C2.worldSize : world.mission.id === 23 ? BASTION.worldSize : WORLD;
+    const range = world.c2 ? C2.worldSize : world.mission.id === 23 ? BASTION.worldSize : sceneWorldSize(world);
         const maxTrees = world.mission.type === "strike" ? 90 : count;
     for (let tries = 0; out.length < maxTrees && tries < maxTrees * 100; tries++) {
       const island = STRIKE_BASES[out.length % STRIKE_BASES.length];
@@ -274,7 +274,7 @@ function Vegetation({ world, count }: { world: World; count: number }) {
       const y = world.height(x, z);
       if (y < 4 || (kind === "palm" && y > 180)) continue;
       if (map.id === "city" && Math.abs(x) < 1300 && Math.abs(z) < 1300) continue;
-      if (isCaytrue(map.id)) { const h = CAYTRUE_CITIES[map.id].half + 120; if (Math.abs(x) < h && Math.abs(z) < h) continue; }
+      if (world.urbanFrame && inAnyCity(world.urbanFrame, x, z)) continue;
       if (map.id === "base" && Math.abs(x) < 180 && Math.abs(z - START_Z) < 1100) continue;
       out.push({ x, y, z, scale: 1.1 + r() * 0.4, yaw: r() * Math.PI * 2 });
     }
@@ -574,6 +574,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   const far = useRef<THREE.Group>(null);
   const mk = useRef<THREE.Mesh>(null);
   const isAir = e.kind === "air" || e.kind === "boss" || e.kind === "bomber";
+  const noProxy = e.kind === "tank" || e.kind === "shell";
   const markerMat = useMemo(() => new THREE.MeshBasicMaterial({ color: e.team === "enemy" ? "#ff5040" : "#58e08a", transparent: true, opacity: 0.9, depthTest: false, fog: false }), [e.team]);
   useFrame(({ camera }) => {
     const g = ref.current;
@@ -589,7 +590,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
       far.current.visible = isAir && dist >= lod;
     }
     if (mk.current) {
-      const show = e.alive && (e.kind === "bomber" || e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
+      const show = e.alive && e.kind !== "shell" && !e.watcher && (e.kind === "bomber" || e.team === "enemy" || e.kind === "transport" || e.kind === "tower" || Boolean(e.wing)) && world.status !== "intro" && dist > 25;
       mk.current.visible = show;
       if (show) {
         mk.current.position.copy(e.pos);
@@ -609,6 +610,8 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   else if (e.kind === "tower") body = <Tower />;
   else if (e.kind === "transport") body = <Transport />;
   else if (e.kind === "mecha") body = <SafeBoundary name="enemy-mecha"><EnemyMecha e={e} world={world} /></SafeBoundary>;
+  else if (e.kind === "tank") body = <TankModel e={e} />;
+  else if (e.kind === "shell") body = <ShellModel />;
   else if (e.kind === "shark") body = (
     <Suspense fallback={null}>
       <GlbModel id="megalodon" length={APEX.sharkLength} onReady={() => { world.assetsReady = true; }} />
@@ -623,11 +626,91 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
     <>
       <group ref={ref}>
         <group ref={near}>{body}</group>
-        <group ref={far} scale={(e.size ?? 16) / 16}><ProxyJet color={e.team === "enemy" ? "#555" : "#778"} /></group>
+        <group ref={far} scale={(e.size ?? 16) / 16}>{!noProxy && <ProxyJet color={e.team === "enemy" ? "#555" : "#778"} />}</group>
       </group>
       <mesh ref={mk} geometry={markerGeo} material={markerMat} renderOrder={10} />
     </>
   );
+}
+
+const TANK_PAINT: Record<string, [string, string]> = { ny: ["#3b3e40", "#2a2c2e"], jp: ["#556043", "#3c4430"], id: ["#8a7a56", "#6a5c40"] };
+/** Procedural main battle tank: hull, tracks, turret that tracks its target, long barrel. */
+function TankModel({ e }: { e: Ent }) {
+  const turret = useRef<THREE.Group>(null);
+  const [hull, dark] = TANK_PAINT[e.model] ?? TANK_PAINT["ny"]!;
+  useFrame(() => {
+    if (!turret.current || !e.tank) return;
+    // turret yaw is world-space; the hull group is already rotated by e.q
+    const hullYaw = Math.atan2(e.dir.x, e.dir.z);
+    turret.current.rotation.y = e.tank.yaw - hullYaw;
+  });
+  const dead = !e.alive;
+  return (
+    <group>
+      <mesh position={[0, 1.6, 0]} castShadow><boxGeometry args={[3.6, 1.4, 7.4]} /><meshStandardMaterial color={dead ? "#1b1a18" : hull} roughness={0.8} metalness={0.2} /></mesh>
+      <mesh position={[0, 2.4, 2.9]} rotation={[-0.5, 0, 0]} castShadow><boxGeometry args={[3.4, 0.4, 1.6]} /><meshStandardMaterial color={dead ? "#1b1a18" : hull} roughness={0.8} /></mesh>
+      {[-1.75, 1.75].map((x) => <mesh key={x} position={[x, 0.75, 0]} castShadow><boxGeometry args={[0.9, 1.5, 7.8]} /><meshStandardMaterial color="#1e1f20" roughness={0.95} /></mesh>)}
+      <group ref={turret} position={[0, 2.6, -0.4]}>
+        <mesh castShadow><boxGeometry args={[2.8, 1.1, 3.4]} /><meshStandardMaterial color={dead ? "#1b1a18" : dark} roughness={0.75} metalness={0.25} /></mesh>
+        <mesh position={[0, 0.1, 3.6]} rotation={[Math.PI / 2 - 0.08, 0, 0]} castShadow><cylinderGeometry args={[0.16, 0.2, 5.4, 8]} /><meshStandardMaterial color="#2b2c2d" metalness={0.5} roughness={0.5} /></mesh>
+        <mesh position={[0.7, 0.75, -0.6]}><cylinderGeometry args={[0.25, 0.25, 0.4, 8]} /><meshStandardMaterial color="#2b2c2d" /></mesh>
+      </group>
+    </group>
+  );
+}
+
+function ShellModel() {
+  return (
+    <group>
+      <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.35, 0.35, 2.2, 8]} /><meshStandardMaterial color="#c9a24a" metalness={0.8} roughness={0.3} emissive="#ff7a1a" emissiveIntensity={1.2} /></mesh>
+      <mesh position={[0, 0, 1.3]}><sphereGeometry args={[0.36, 8, 6]} /><meshBasicMaterial color="#ffd27a" /></mesh>
+    </group>
+  );
+}
+
+/** Mission 60: the butterfly that lands on the Mythic's hand. */
+function Butterfly({ world }: { world: World }) {
+  const g = useRef<THREE.Group>(null);
+  const l = useRef<THREE.Mesh>(null);
+  const r = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const b = world.finale?.butterfly;
+    if (!g.current) return;
+    g.current.visible = !!b;
+    if (!b) return;
+    g.current.position.copy(b);
+    g.current.rotation.y = world.t * 0.6;
+    const flap = Math.sin(world.t * 22) * 0.9;
+    if (l.current) l.current.rotation.z = 0.2 + flap;
+    if (r.current) r.current.rotation.z = -0.2 - flap;
+  });
+  return (
+    <group ref={g} visible={false} scale={1.8}>
+      <mesh><capsuleGeometry args={[0.05, 0.4, 4, 6]} /><meshBasicMaterial color="#20160e" /></mesh>
+      <mesh ref={l} position={[0, 0, 0]}><planeGeometry args={[0.7, 0.55]} /><meshBasicMaterial color="#ff9a2a" side={THREE.DoubleSide} transparent opacity={0.95} /></mesh>
+      <mesh ref={r} position={[0, 0, 0]}><planeGeometry args={[0.7, 0.55]} /><meshBasicMaterial color="#ff9a2a" side={THREE.DoubleSide} transparent opacity={0.95} /></mesh>
+    </group>
+  );
+}
+
+/** Mission 60 victory: the storm clears into a sunset. */
+function ClearingSky({ world }: { world: World }) {
+  const { scene } = useThree();
+  const [on, setOn] = useState(false);
+  const start = useRef<{ fog: THREE.Color; density: number } | null>(null);
+  const sunset = useMemo(() => new THREE.Color("#f3a76c"), []);
+  useFrame(() => {
+    const k = world.skyClear;
+    if (k <= 0) return;
+    if (!on && k > 0.15) setOn(true);
+    const fog = scene.fog as THREE.FogExp2 | null;
+    if (!fog) return;
+    if (!start.current) start.current = { fog: fog.color.clone(), density: fog.density };
+    fog.color.copy(start.current.fog).lerp(sunset, k);
+    fog.density = start.current.density * (1 - k * 0.7);
+    if (scene.background instanceof THREE.Color) scene.background.copy(fog.color);
+  });
+  return on ? <Sky distance={45000} sunPosition={[50, 9, -60]} turbidity={7} rayleigh={3} mieCoefficient={0.006} mieDirectionalG={0.85} /> : null;
 }
 
 function Entities({ world }: { world: World }) {
@@ -717,6 +800,7 @@ function CameraRig({ world }: { world: World }) {
   const look = useRef(new THREE.Vector3());
   const up = useRef(new THREE.Vector3(0, 1, 0));
   const init = useRef(false);
+  const cinePrev = useRef<THREE.Vector3 | null>(null);
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05);
     const p = world.player;
@@ -1089,6 +1173,13 @@ function CameraRig({ world }: { world: World }) {
       } else if (world.lockTarget && world.lockT > 0) fov = 62;
       if (world.ab) desired.add(new THREE.Vector3((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0));
     }
+    if (world.cineCam) {
+      // urban cinematics (tank street, storm arrival, mission 60 finale): hard cut when the shot jumps
+      const c = world.cineCam;
+      if (!cinePrev.current || cinePrev.current.distanceTo(c.pos) > 60) { cam.position.copy(c.pos); look.current.copy(c.look); }
+      cinePrev.current = (cinePrev.current ?? new THREE.Vector3()).copy(c.pos);
+      desired.copy(c.pos); target = c.look.clone(); fov = c.fov; wantUp.set(0, 1, 0); k = 1 - Math.exp(-4 * dt);
+    } else cinePrev.current = null;
     if (!world.phantom) lastPhantomShot = "";
     if (!world.duelOutro && !world.duelOutroDone) lastDuelShot = "";
     if (!world.grauySkill) lastGrauyShot = "";
@@ -1199,7 +1290,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
   const shadowsOn = shadowSize > 0;
   const baseSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
   // corridor maps are 26 km long: a few more segments keep the mountain walls crisp
-  const terrainSeg = world.c2 ? Math.min(320, Math.round(baseSeg * 1.4)) : baseSeg;
+  const terrainSeg = world.c2 ? Math.min(320, Math.round(baseSeg * 1.4)) : world.urbanFrame ? Math.min(384, Math.round(baseSeg * 1.5)) : baseSeg;
   const waterSeg = graphics ? WATER_SEGMENTS[graphics.waterQuality] : 48;
   const cloudCount = graphics ? CLOUD_COUNT_BY_QUALITY[graphics.cloudQuality] : q.clouds;
   const propCount = graphics ? PROP_COUNT_BY_DETAIL[graphics.objectDetail] : PROP_BUDGET[effectiveQuality];
@@ -1229,7 +1320,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <Vegetation world={world} count={propCount} />
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
-      {isCaytrue(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}
@@ -1251,6 +1342,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="mythic-fx"><MythicKillBlasts world={world} /></SafeBoundary>
       {world.isGrauy && <SafeBoundary name="grauy-fx"><GrauyFx world={world} /></SafeBoundary>}
       <SafeBoundary name="duel-fx"><DuelFx world={world} /></SafeBoundary>
+      {world.mission.cine === "finale" && <><Butterfly world={world} /><ClearingSky world={world} /></>}
       <CameraRig world={world} />
       <HudProjection world={world} />
       {usePost && graphics && <SafeBoundary name="cinematic-post"><CinematicPost world={world} atm={atm} msaa={msaaSamples} config={graphics} /></SafeBoundary>}

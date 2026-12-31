@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { MAPS } from "./data";
 import { WORLD } from "./terrain";
+import { urbanWorldSize } from "./caytrue-rules";
 import type { World } from "./world";
 import { BASTION } from "./bastion-rules";
 import { DEEP_STRIKE } from "./deep-strike-rules";
@@ -19,6 +20,7 @@ export function sceneWorldSize(world: World) {
   if (world.c2) return C2.worldSize;
   if (world.mission.id === 23) return BASTION.worldSize;
   if (world.mission.type === "strike") return DEEP_STRIKE.worldSize;
+  if (world.urbanFrame) return urbanWorldSize(world.urbanFrame);
   return WORLD;
 }
 

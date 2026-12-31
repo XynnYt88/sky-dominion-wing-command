@@ -54,6 +54,8 @@ function GameView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [g.runKey],
   );
+  // dev builds only: lets browser tests inspect and fast-forward the running mission
+  if (import.meta.env.DEV) (window as unknown as { __world?: World }).__world = world;
   const recorder = useRef(new CinematicRecorder());
   const [recording, setRecording] = useState(false);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);

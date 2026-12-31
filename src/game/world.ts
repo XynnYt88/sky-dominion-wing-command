@@ -21,10 +21,12 @@ import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, 
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
 import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, routeProgress, squadTriggers, type C2Spec } from "./campaign2-rules";
-import { isCaytrue, roofAt } from "./caytrue-rules";
+import { CAYTRUE_CITIES, PITCH_X, URBAN_REGIONS, cityCentre, isUrban, roofAt, toWorld, urbanFrame, urbanWorldSize, type CityId, type UrbanFrame } from "./caytrue-rules";
+import { UrbanState } from "./urban-rules";
+import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
-export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha";
+export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha" | "tank" | "shell";
 export interface Ent {
   id: number;
   kind: Kind;
@@ -66,6 +68,14 @@ export interface Ent {
   captured?: boolean;
   /** Enemy mecha brain + current act (drives its pose in Scene). */
   mecha?: RedMechaBrain;
+  /** Rogue purple mecha (missions 46–80): duel AI without the duel script. */
+  rogue?: boolean;
+  /** Mission 46: a purple mecha watching the storm arrival — not a target, teleports away. */
+  watcher?: boolean;
+  /** Ground tank driving an avenue; turret yaw (world) for the renderer. */
+  tank?: { city: CityId; lx: number; lz: number; sgn: number; yaw: number };
+  /** Tank shell: who fired it. */
+  shellFrom?: Ent;
   /** Boss shield (Mission 40 GRAUY-36): absorbs hits before the hull. */
   shield?: number;
   maxShield?: number;
@@ -231,6 +241,18 @@ export class World {
   grauyEmergeAt = -99;
   /** Mission 40: the enemy MYTHIC-GYHU 34 mecha. */
   redMecha: Ent | null = null;
+  // ---- urban war (missions 40–80): destructible cities, tanks, shell catching, cinematics
+  urbanFrame: UrbanFrame | null = null;
+  urban: UrbanState | null = null;
+  private urbanSeen = 0;
+  private urbanHitCd = 0;
+  shellCatch: { shell: Ent; tank: Ent; t0: number } | null = null;
+  catchReadyAt = 0;
+  /** Scripted camera for the urban cinematics (Scene uses it instead of the chase camera). */
+  cineCam: { pos: THREE.Vector3; look: THREE.Vector3; fov: number } | null = null;
+  /** 0 = storm, 1 = clear sunset sky (mission 60 victory). */
+  skyClear = 0;
+  finale: { kind: "win" | "lose"; t0: number; anchor: THREE.Vector3; face: THREE.Vector3; butterfly: THREE.Vector3 | null; shooters: Ent[]; nextShot: number } | null = null;
   /** Mission 40 · MYTHIC-GYHU 34 vs GRAUY-36 outro cinematic (win = finisher + teleport out, lose = stab + body laser). */
   duelOutro: {
     kind: "win" | "lose"; t0: number; finisher: DuelFinisher; ending: DuelEnding | null;
@@ -371,7 +393,8 @@ export class World {
     this.mission = mission;
     const map = MAPS[this.mission.map];
     this.c2 = c2Spec(missionId);
-    this.height = this.c2 ? makeC2Height(this.c2) : missionId === 23 ? bastionHeight : this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed);
+    if (isUrban(map.id)) { this.urbanFrame = urbanFrame(map.id, this.mission.city); this.urban = new UrbanState(this.urbanFrame); }
+    this.height = this.c2 ? makeC2Height(this.c2) : missionId === 23 ? bastionHeight : this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed, this.mission.city);
     this.lo = lo;
     this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft) ?? AIRCRAFT[0];
     const up = lo.upgrades;
@@ -407,8 +430,17 @@ export class World {
       this.throttle = 1;
     } else {
       this.player.pos.y = safeFlightAltitude(this.height, 0, START_Z);
+      if (this.urban) this.player.pos.y = Math.max(this.player.pos.y, 560);
       this.player.speed = 120;
     }
+    if (this.mission.cine === "stormArrival") {
+      // dives out of the storm clouds alone
+      this.introLen = 11;
+      this.player.pos.set(0, 1250, START_Z - 600);
+      this.player.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.24);
+      this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+      this.player.speed = 175;
+    } else if (this.mission.cine === "tankStreet") this.introLen = 9;
     Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
 
     if (missionId === 23) { this.player.pos.set(0, 650, BASTION.startZ); this.player.speed = 160; this.wingOrder = "cover"; }
@@ -417,7 +449,7 @@ export class World {
     const offs = [new THREE.Vector3(-30, 0, -25), new THREE.Vector3(30, 0, -25), new THREE.Vector3(0, 8, -50)];
     WINGMEN.forEach((w, i) => {
       const offset = offs[i];
-      if (!offset) return;
+      if (!offset || this.mission.solo) return;
       const p = this.player.pos.clone().add(offset);
       if (this.takeoff) p.set(offset.x * 3, 260, START_Z - 200 + offset.z);
       const e = this.makeEnt("air", "friend", w.call, w.aircraft, p, new THREE.Vector3(0, 0, 1), 9999, this.takeoff ? 110 : 120);
@@ -548,8 +580,8 @@ export class World {
       for (let i = 0; i < m.ground; i++) {
         const p = this.randomPoint(false, 2200, 300);
         // Caytrue: air-defence nests sit on the rooftops between the towers
-        if (isCaytrue(m.map)) p.y = Math.max(p.y, roofAt(m.map, p.x, p.z));
-        this.makeEnt("sam", "enemy", isCaytrue(m.map) && p.y > 20 ? "ROOFTOP SAM" : "SAM SITE", "sam", p, new THREE.Vector3(0, 0, 1), 70 + diff * 10, 0);
+        if (this.urbanFrame) p.y = Math.max(p.y, roofAt(this.urbanFrame, p.x, p.z));
+        this.makeEnt("sam", "enemy", this.urbanFrame && p.y > 20 ? "ROOFTOP SAM" : "SAM SITE", "sam", p, new THREE.Vector3(0, 0, 1), 70 + diff * 10, 0);
       }
       if (m.type === "escort") {
         const t = this.makeEnt("transport", "friend", "HERMES", "transport", new THREE.Vector3(0, 450, START_Z + 300), new THREE.Vector3(0, 0, 1), 260, 0);
@@ -572,6 +604,7 @@ export class World {
       this.bossSpawned = true;
       this.spawnRedMecha();
     }
+    if (this.urban) this.spawnUrbanForces(w);
     if (m.boss && w === m.waves && !this.bossSpawned) {
       this.bossSpawned = true;
       const b = this.makeEnt("boss", "enemy", "CRIMSON FANG", "su57", new THREE.Vector3(0, 900, 2200), new THREE.Vector3(0, 0, -1), 380 + diff * 40, 170);
@@ -587,6 +620,8 @@ export class World {
   // ---------------------------------------------------------------- Mission 40 · enemy MYTHIC-GYHU 34
   /** Which Mythic the duel boss is: always the one the player is not flying. */
   get duelBoss(): DuelMythic { return duelBossFor(this.ac.id); }
+  /** Square play area for the mission (urban regions are much larger than the classic 8 km maps). */
+  get areaSize() { return this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : this.urbanFrame ? urbanWorldSize(this.urbanFrame) : WORLD; }
   spawnRedMecha() {
     const at = new THREE.Vector3(0, 0, START_Z + 1500);
     at.y = Math.max(this.height(at.x, at.z), 0) + 260;
@@ -623,6 +658,8 @@ export class World {
   }
 
   /** Enemy mecha AI: hover at standoff and fire missile volleys, dash in for punches and kicks. */
+  bossOf(e: Ent): DuelMythic { return e.rogue ? "grauy36" : this.duelBoss; }
+  mechaSay(e: Ent, beat: DuelBeat, once = true) { if (!e.rogue) this.duelSay(beat, once); }
   stepRedMecha(e: Ent, dt: number) {
     const b = e.mecha!;
     const p = this.player;
@@ -630,8 +667,8 @@ export class World {
     const dist = to.length();
     to.normalize();
     const floor = Math.max(this.height(e.pos.x, e.pos.z), 0) + 12;
-    if (this.duelReplyAt > 0 && this.t >= this.duelReplyAt) { this.duelReplyAt = -1; this.duelSay("reply"); }
-    if (!b.half && e.hp < e.maxHp * 0.5) { b.half = true; this.duelSay("half"); }
+    if (this.duelReplyAt > 0 && this.t >= this.duelReplyAt) { this.duelReplyAt = -1; this.mechaSay(e, "reply"); }
+    if (!b.half && e.hp < e.maxHp * 0.5) { b.half = true; this.mechaSay(e, "half"); }
     if (e.maxShield) e.shield = bossShieldRegen(e.shield ?? 0, e.maxShield, this.t - (e.shieldHitAt ?? -99), Math.min(dt, 0.05));
     if (this.status !== "play") { e.pos.y += (Math.max(floor + 60, e.pos.y) - e.pos.y) * dt; return; }
     const face = () => { e.dir.set(to.x, 0, to.z); if (e.dir.lengthSq() < 1e-6) e.dir.set(0, 0, 1); e.dir.normalize(); e.q.setFromAxisAngle(UP, Math.atan2(e.dir.x, e.dir.z)); };
@@ -659,7 +696,7 @@ export class World {
           explosion(mid.x, mid.y, mid.z, 0.6);
           this.mechaImpactAt = this.t; this.mechaImpactPower = 1;
           sfx.hit();
-          if (this.mythicMecha) this.duelSay("clash");
+          if (this.mythicMecha) this.mechaSay(e, "clash");
         }
       }
     } else if (choice === "skill") {
@@ -667,7 +704,7 @@ export class World {
       b.skill = skill;
       b.skillFireAt = this.t + BOSS_SKILL.telegraph;
       act(skill === "barrage" ? "missile" : "hover", BOSS_SKILL.telegraph);
-      this.msg(`⚠ ${e.name} · ${DUEL_BOSS[this.duelBoss].skills[skill]}`, "warn");
+      this.msg(`⚠ ${e.name} · ${DUEL_BOSS[this.bossOf(e)].skills[skill]}`, "warn");
       sfx.flare();
     } else if (choice === "melee") {
       act("dash", Math.min(0.7, dist / RED_MECHA.dashSpeed + 0.1));
@@ -680,10 +717,10 @@ export class World {
         const side = k % 2 ? 1 : -1;
         const pos = e.pos.clone().addScaledVector(r, side * 6).add(new THREE.Vector3(0, 8, 0));
         const dir = to.clone().addScaledVector(r, side * 0.3).add(new THREE.Vector3(0, 0.25, 0)).normalize();
-        this.missiles.push({ pos, dir, speed: 120, maxSpeed: 420, turn: 2.2, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg, model: DUEL_BOSS[this.duelBoss].missile, blastScale: 0.9, alive: true, trail: 0 });
+        this.missiles.push({ pos, dir, speed: 120, maxSpeed: 420, turn: 2.2, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg, model: DUEL_BOSS[this.bossOf(e)].missile, blastScale: 0.9, alive: true, trail: 0 });
       }
-      if (Math.random() < 0.25) this.duelSay("taunt");
-      this.msg(this.duelBoss === "grauy36" ? "VOID SALVO INCOMING" : "CRIMSON SALVO INCOMING", "warn");
+      if (Math.random() < 0.25) this.mechaSay(e, "taunt");
+      this.msg(this.bossOf(e) === "grauy36" ? "VOID SALVO INCOMING" : "CRIMSON SALVO INCOMING", "warn");
     } else if (choice === "approach") {
       act("fly", 0.1);
       e.pos.addScaledVector(to, RED_MECHA.flySpeed * 1.6 * dt);
@@ -708,7 +745,7 @@ export class World {
       if (Math.random() < 0.5) fx.fire.emit(e.pos.x, e.pos.y + 6, e.pos.z, (Math.random() - 0.5) * 30, Math.random() * 20, (Math.random() - 0.5) * 30, 0.3, 4, 2, 1, 0.2, 0.2, 1, 1);
       return;
     }
-    const boss = DUEL_BOSS[this.duelBoss];
+    const boss = DUEL_BOSS[this.bossOf(e)];
     if (skill === "barrage") {
       const n = b.half ? BOSS_SKILL.enragedBarrageMissiles : BOSS_SKILL.barrageMissiles;
       const r = tv2.set(-1, 0, 0).applyQuaternion(e.q).clone();
@@ -722,11 +759,11 @@ export class World {
     } else if (skill === "phantom") {
       // vanish and reappear behind the player, then strike: boost away to dodge
       explosion(e.pos.x, e.pos.y, e.pos.z, 0.4);
-      this.addTeleport(e.pos, "out", 14, this.duelBoss === "grauy36" ? "void" : "red");
+      this.addTeleport(e.pos, "out", 14, this.bossOf(e) === "grauy36" ? "void" : "red");
       e.pos.copy(p.pos).addScaledVector(p.dir, -BOSS_SKILL.phantomBehind);
       e.pos.y = Math.max(e.pos.y, floor);
       explosion(e.pos.x, e.pos.y, e.pos.z, 0.4);
-      this.addTeleport(e.pos, "in", 14, this.duelBoss === "grauy36" ? "void" : "red");
+      this.addTeleport(e.pos, "in", 14, this.bossOf(e) === "grauy36" ? "void" : "red");
       b.strikeScale = BOSS_SKILL.phantomDmgScale;
       b.act = "punchR"; b.actUntil = this.t + RED_MECHA.meleeWindup + 0.45;
       b.meleeAt = -1;
@@ -765,12 +802,21 @@ export class World {
   }
 
   enemiesAlive() {
-    return this.ents.filter((e) => e.team === "enemy" && e.alive);
+    return this.ents.filter((e) => e.team === "enemy" && e.alive && !World.inert(e));
   }
 
+  /** Shells and watching mechas are not targets. */
+  static inert(e: Ent) { return e.kind === "shell" || !!e.watcher; }
   updateObjective() {
     const m = this.mission;
     const alive = this.enemiesAlive();
+    if (this.urban && m.id !== DUEL_MISSION_ID) {
+      const tanks = alive.filter((e) => e.kind === "tank").length;
+      const mechas = alive.filter((e) => e.kind === "mecha").length;
+      const extra = `${tanks ? ` · TANKS ${tanks}` : ""}${mechas ? ` · PURPLE MECHAS ${mechas}` : ""}`;
+      if (m.type === "boss" && this.bossSpawned && mechas) { this.objectiveText = `Destroy the purple mechas · ${mechas} left${tanks ? ` · TANKS ${tanks}` : ""}`; return; }
+      if (m.type === "destroy" || m.type === "boss") { this.objectiveText = `Liberate ${URBAN_REGIONS[this.urbanFrame!.region].name} · ${alive.length} targets${extra}`; return; }
+    }
     if (this.c2) {
       const air = alive.filter((e) => e.kind === "air").length;
       const left = this.c2Targets.filter((e) => e.alive).length;
@@ -811,7 +857,7 @@ export class World {
     this.t += dt;
     if (this.lightning > 0) this.lightning -= dt * 3;
     const w = this.mission.weather;
-    if (w === "storm" && Math.random() < dt * 0.12) {
+    if (w === "storm" && this.skyClear < 0.3 && Math.random() < dt * 0.12) {
       this.lightning = 1;
       sfx.thunder();
     }
@@ -849,6 +895,11 @@ export class World {
       fx.fire.step(dt); fx.smoke.step(dt);
       return;
     }
+    if (this.status === "outro" && this.finale) {
+      this.stepUrbanCine(dt);
+      fx.fire.step(dt); fx.smoke.step(dt);
+      return;
+    }
     if (this.status === "outro") {
       this.stepApexEnding(dt);
       fx.fire.step(dt); fx.smoke.step(dt);
@@ -857,8 +908,11 @@ export class World {
     if (this.mission.type === "strike" && this.duoActive) {
       this.stepDuo(dt); this.stepMissiles(dt); fx.fire.step(dt); fx.smoke.step(dt); return;
     }
+    if (this.urban && this.stepUrbanCine(dt)) { fx.fire.step(dt); fx.smoke.step(dt); return; }
     this.stepPlayer(dt);
+    if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
     for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
+    if (this.urban) this.drainUrbanEvents();
     this.stepMissiles(dt);
     this.stepBullets(dt);
     if (this.status === "play") {
@@ -1037,7 +1091,7 @@ export class World {
       p.q.multiply(tmpQ);
     }
     // boundary
-    const lim = (this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
+    const lim = this.areaSize / 2 - 400;
     const limX = this.c2 ? C2.corridorHalf - 700 : lim;
     if (Math.abs(p.pos.x) > limX || Math.abs(p.pos.z) > lim) {
       if (Math.floor(this.t * 2) % 4 === 0) this.msg("RETURN TO MISSION AREA", "warn");
@@ -1084,7 +1138,8 @@ export class World {
 
     this.warningCd = Math.max(0, this.warningCd - dt);
     if (this.status === "play" && this.warningCd <= 0) {
-      const clearance = p.pos.y - Math.max(0, this.height(p.pos.x + p.dir.x * 150, p.pos.z + p.dir.z * 150));
+      const ax = p.pos.x + p.dir.x * 150, az = p.pos.z + p.dir.z * 150;
+      const clearance = p.pos.y - Math.max(0, this.height(ax, az), !this.mythicMecha && this.urban ? this.urban.roofUnder(ax, az, 10) : 0);
       if (this.warn || clearance < 90) { sfx.speak(this.warn ? "Missile alert!" : clearance < 45 ? "Pull up! Pull up!" : "Altitude!", "GPWS"); this.warningCd = 6; }
     }
     this.stepPlayerWeapons(dt);
@@ -1152,7 +1207,7 @@ export class World {
     if (airborne) speed = Math.max(speed, this.mechaHopCarry);
     if (this.mechaHopAt >= 0 && this.t - this.mechaHopAt < MECHA_HOP_CROUCH) speed *= 0.3;
     p.pos.addScaledVector(moving ? move : fwd, speed * dt);
-    const lim = (this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
+    const lim = this.areaSize / 2 - 400;
     const limX = this.c2 ? C2.corridorHalf - 700 : lim;
     p.pos.x = THREE.MathUtils.clamp(p.pos.x, -limX, limX);
     p.pos.z = THREE.MathUtils.clamp(p.pos.z, -lim, lim);
@@ -1296,7 +1351,7 @@ export class World {
     let heading = flat.lengthSq() > 1e-6 ? Math.atan2(flat.x, flat.z) : 0;
     heading -= rollIn * MECHA_TURN_RATE * (this.mechaLanding ? 0.5 : 1) * dt;
     // boundary: steer the heading back toward the mission area
-    const lim = (this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : WORLD) / 2 - 400;
+    const lim = this.areaSize / 2 - 400;
     const limX = this.c2 ? C2.corridorHalf - 700 : lim;
     if (Math.abs(p.pos.x) > limX || Math.abs(p.pos.z) > lim) {
       if (Math.floor(this.t * 2) % 4 === 0) this.msg("RETURN TO MISSION AREA", "warn");
@@ -1400,10 +1455,11 @@ export class World {
       if (step > 0) p.pos.addScaledVector(to.normalize(), step);
       p.speed = step / Math.max(dt, 1e-3);
       for (let i = 0; i < 2; i++) fx.fire.emit(p.pos.x - p.dir.x * 6, p.pos.y - 4, p.pos.z - p.dir.z * 6, -p.dir.x * 60, -40, -p.dir.z * 60, 0.25, 3, 2, 1, 0.45, 0.15, 0.9, 0);
-      if (dist < 24 || el > GRAB_REACH_MAX) { g.phase = "hold"; g.t0 = this.t; this.mechaAction = "hold"; sfx.hit(); this.robotVoice("grab"); this.msg("ENEMY JET CAUGHT", "good"); }
+      if (dist < 24 || el > GRAB_REACH_MAX) { g.phase = "hold"; g.t0 = this.t; this.mechaAction = "hold"; sfx.hit(); this.robotVoice("grab"); this.msg(jet.kind === "shell" ? "TANK SHELL CAUGHT" : "ENEMY JET CAUGHT", "good"); }
     } else {
       jet.pos.copy(hand);
       jet.speed = 0;
+      if ((!g.target || !g.target.alive) && jet.kind === "shell") g.target = this.nearestEnemy(p.pos, (e) => e.kind === "tank");
       if (!g.target || !g.target.alive) g.target = this.nearestEnemy(p.pos, (e) => e !== jet && !e.captured && !(e.kind === "shark" && e.pos.y < -4) && e.pos.distanceTo(p.pos) < GRAB_TARGET_RANGE);
       const aim = g.target ? g.target.pos.clone().sub(p.pos) : p.dir.clone();
       this.faceToward(aim, dt, 4);
@@ -1420,7 +1476,7 @@ export class World {
         this.mechaActionUntil = this.t + 0.5;
         sfx.missile();
         this.robotVoice("throw");
-        this.msg(g.target ? `JET THROWN → ${g.target.name}` : "JET THROWN", "good");
+        this.msg(`${jet.kind === "shell" ? "SHELL" : "JET"} THROWN${g.target ? ` → ${g.target.name}` : ""}`, "good");
       }
     }
     const floor = mechaFloor(this.height(p.pos.x, p.pos.z));
@@ -2596,7 +2652,7 @@ export class World {
     const cos = Math.cos((wd.cone * Math.PI) / 180);
     const cands: [Ent, number][] = [];
     for (const e of this.ents) {
-      if (e.team !== "enemy" || !e.alive) continue;
+      if (e.team !== "enemy" || !e.alive || World.inert(e)) continue;
       const d = tv.copy(e.pos).sub(p.pos);
       const dist = d.length();
       if (dist > wd.range) continue;
@@ -2630,7 +2686,7 @@ export class World {
   nearestEnemy(pos: THREE.Vector3, filter?: (e: Ent) => boolean) {
     let best: Ent | null = null, bd = Infinity;
     for (const e of this.ents) {
-      if (e.team !== "enemy" || !e.alive || (filter && !filter(e))) continue;
+      if (e.team !== "enemy" || !e.alive || World.inert(e) || (filter && !filter(e))) continue;
       const d = e.pos.distanceToSquared(pos);
       if (d < bd) { bd = d; best = e; }
     }
@@ -2715,7 +2771,7 @@ export class World {
       } else if (e.kind === "ship") {
         e.pos.y -= dt * 2;
         if (e.deadT < 8) this.emitDamageSmoke(e);
-      }
+      } else if (e.kind === "tank" && e.deadT < 14) this.emitDamageSmoke(e);
       return;
     }
     const p = this.player;
@@ -2735,6 +2791,9 @@ export class World {
       return;
     }
     if (e.kind === "shark") { this.stepShark(e, dt); return; }
+    if (e.kind === "tank") { this.stepTank(e, dt); return; }
+    if (e.kind === "shell") { this.stepShell(e, dt); return; }
+    if (e.watcher) { this.stepWatcher(e, dt); return; }
     if (e.kind === "mecha") { this.stepRedMecha(e, dt); return; }
     if (e.kind === "sam" || e.kind === "tower") {
       if (e.team === "enemy" && this.status === "play") this.groundFire(e, dt, distP, 2200);
@@ -2829,7 +2888,7 @@ export class World {
     }
     // terrain avoidance
     const ahead = tv3.copy(e.pos).addScaledVector(e.dir, 250);
-    const gh = Math.max(0, this.height(ahead.x, ahead.z), this.height(e.pos.x, e.pos.z));
+    const gh = Math.max(0, this.height(ahead.x, ahead.z), this.height(e.pos.x, e.pos.z), this.urban ? Math.max(this.urban.roofUnder(ahead.x, ahead.z, 30), this.urban.roofUnder(e.pos.x, e.pos.z, 20)) : 0);
     if (e.pos.y < gh + 150) desired.y = Math.max(desired.y, 0.6);
     if (e.pos.y > 3500) desired.y = Math.min(desired.y, -0.2);
     desired.normalize();
@@ -2938,6 +2997,7 @@ export class World {
             }
           }
           explosion(m.pos.x, m.pos.y, m.pos.z, m.blastScale ?? 0.6);
+          if (this.urban && m.pos.y < 480) this.urbanBlast(m.pos, 16, m.dmg * 2);
           if (m.model === "voidpiercer") this.addYugyuBlast(m.pos, 1);
           if (m.model === "starfire") this.addGrauyBurst(m.pos, 0.9);
           if (m.model === "crimsonblade") {
@@ -2952,6 +3012,13 @@ export class World {
         }
       }
       m.pos.addScaledVector(m.dir, m.speed * dt);
+      if (this.urban && m.pos.y < 480 && this.urban.hitAt(m.pos.x, m.pos.y, m.pos.z, 1) >= 0) {
+        this.urbanBlast(m.pos, 22, m.owner === "player" ? m.dmg * 6 : m.dmg * 3);
+        explosion(m.pos.x, m.pos.y, m.pos.z, 0.9);
+        sfx.explosion(m.pos.distanceTo(this.player.pos));
+        m.alive = false;
+        continue;
+      }
       m.trail += dt;
       fx.smoke.emit(m.pos.x - m.dir.x * 3, m.pos.y - m.dir.y * 3, m.pos.z - m.dir.z * 3, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, 2.6, 1.6, 7, 0.92, 0.92, 0.92, 0.5, 0.4);
       if (m.model === "starfire") {
@@ -2960,6 +3027,7 @@ export class World {
       } else fx.fire.emit(m.pos.x - m.dir.x * 2, m.pos.y - m.dir.y * 2, m.pos.z - m.dir.z * 2, 0, 0, 0, 0.06, 3, 1, 1, 0.7, 0.3, 1, 0);
       if (m.life <= 0 || m.pos.y < Math.max(0, this.height(m.pos.x, m.pos.z))) {
         if (m.life > 0) explosion(m.pos.x, m.pos.y, m.pos.z, 0.4);
+        if (m.life > 0 && this.urban) this.urbanBlast(m.pos, 18, m.dmg * 3);
         m.alive = false;
       }
     }
@@ -2973,12 +3041,21 @@ export class World {
       const start = tv.copy(b.pos);
       b.pos.addScaledVector(b.vel, dt);
       if (b.life <= 0) { b.alive = false; continue; }
+      if (this.urban && b.pos.y < 480) {
+        const hb = this.urban.hitAt(b.pos.x, b.pos.y, b.pos.z, 0);
+        if (hb >= 0) {
+          if (b.owner === "player") this.urban.damageBuilding(hb, (b.dmg ?? 3.2) * 0.6, this.t);
+          fx.fire.emit(b.pos.x, b.pos.y, b.pos.z, 0, 4, 0, 0.12, 3, 4, 1, 0.8, 0.5, 1, 0);
+          if (Math.random() < 0.3) fx.smoke.emit(b.pos.x, b.pos.y, b.pos.z, 0, 3, 0, 1.2, 3, 9, 0.6, 0.58, 0.55, 0.5, 0.2);
+          b.alive = false; continue;
+        }
+      }
       if (b.owner !== "player") continue;
       const seg = tv2.copy(b.pos).sub(start);
       const len = seg.length();
       seg.divideScalar(len);
       for (const e of this.ents) {
-        if (e.team !== "enemy" || !e.alive) continue;
+        if (e.team !== "enemy" || !e.alive || World.inert(e)) continue;
         const rel = tv3.copy(e.pos).sub(start);
         const proj = Math.max(0, Math.min(len, rel.dot(seg)));
         const dsq = rel.addScaledVector(seg, -proj).lengthSq();
@@ -3013,6 +3090,10 @@ export class World {
     }
 
     if (e.kind === "shark" && e.pos.y < -4 && src !== "crash") return;
+    if (e.watcher) return;
+    if (e.kind === "shell") { this.killShell(e, false); return; }
+    if (e.isPlayer && this.finale) return;
+    if (e.isPlayer && e.hp - amount <= 0 && this.mission.cine === "finale" && this.status === "play" && src !== "crash") { e.hp = 1; this.beginFinale("lose"); return; }
     if (e.wing) { e.hp = e.maxHp; if (Math.random() < 0.02) this.say(e.name as Speaker, "I'm hit! Still flying!", 2); return; }
     if (e.isPlayer && src === "crash" && this.mythicMecha) return;
     if (e.isPlayer && this.phantom) return;
@@ -3701,8 +3782,417 @@ export class World {
     if (this.t >= this.introLen) { this.status = "play"; input.throttle = 0.75; this.throttle = 0.75; }
   }
 
+  // ---------------------------------------------------------------- urban war (missions 40–80)
+  /** Tanks on the avenues, watching purple mechas and rogue purple mechas. */
+  spawnUrbanForces(w: number) {
+    const m = this.mission;
+    const frame = this.urbanFrame!;
+    if (w === 1 && m.tanks) {
+      const cities = m.tankCities === "all" ? URBAN_REGIONS[frame.region].cities : [frame.focus];
+      for (let i = 0; i < m.tanks; i++) this.spawnTank(cities[i % cities.length]!);
+    }
+    if (w === 1 && m.watchers) {
+      for (let i = 0; i < m.watchers; i++) {
+        const at = new THREE.Vector3((i - (m.watchers - 1) / 2) * 260, 0, -300 + Math.abs(i - 1) * 120);
+        at.y = Math.max(this.height(at.x, at.z), 0, roofAt(frame, at.x, at.z)) + 150;
+        const e = this.makeEnt("mecha", "enemy", "PURPLE MECHA", DUEL_BOSS.grauy36.model, at, new THREE.Vector3(0, 0, -1), 99999, 0);
+        e.watcher = true; e.objective = false; e.radius = RED_MECHA.radius; e.size = RED_MECHA.size; e.mecha = newRedMechaBrain(this.t);
+      }
+    }
+    if (m.mechas && w === m.waves && !this.bossSpawned) {
+      this.bossSpawned = true;
+      const stats = duelBossStats("grauy36", this.pool("jet").hp, this.pool("mecha").hp);
+      const names = ["ROGUE KAGE", "ROGUE ONI", "ROGUE RAIJIN", "ROGUE YAMI"];
+      for (let i = 0; i < m.mechas; i++) {
+        const a = (i / m.mechas) * Math.PI * 2 + 0.6;
+        const at = new THREE.Vector3(Math.sin(a) * 900, 0, 300 + Math.cos(a) * 900);
+        at.y = Math.max(this.height(at.x, at.z), 0) + 420;
+        const e = this.makeEnt("mecha", "enemy", names[i % names.length]!, DUEL_BOSS.grauy36.model, at, new THREE.Vector3(0, 0, -1), rogueMechaHp(stats.hp, m.diff), RED_MECHA.flySpeed);
+        e.rogue = true; e.radius = RED_MECHA.radius; e.size = RED_MECHA.size; e.mecha = newRedMechaBrain(this.t + i * 1.5); e.target = this.player;
+        this.addTeleport(at, "in", 14, "void");
+      }
+      this.bossBarAt = this.t;
+      this.msg(`⚠ ${m.mechas} PURPLE MECHA${m.mechas > 1 ? "S" : ""} INBOUND`, "warn");
+      this.trigger("boss");
+    }
+  }
+
+  spawnTank(city: CityId) {
+    const spec = CAYTRUE_CITIES[city];
+    const cols = Math.max(1, Math.floor(spec.half / PITCH_X) - 1);
+    for (let k = 0; k < 20; k++) {
+      const lx = (Math.floor(this.rand() * (cols * 2)) - cols) * PITCH_X + PITCH_X / 2;
+      const lz = (this.rand() - 0.5) * spec.half * 1.5;
+      const [cx, cz] = cityCentre(this.urbanFrame!, city);
+      const [wx, wz] = toWorld(spec, lx, lz);
+      const x = cx + wx, z = cz + wz;
+      if (this.height(x, z) < 1 || this.urban!.roofUnder(x, z, 6) > 0) continue;
+      const e = this.makeEnt("tank", "enemy", `${spec.name.toUpperCase()} TANK`, spec.theme, new THREE.Vector3(x, this.height(x, z), z), new THREE.Vector3(0, 0, 1), tankHp(this.mission.diff), TANK.speed);
+      e.radius = TANK.radius;
+      e.tank = { city, lx, lz, sgn: this.rand() < 0.5 ? -1 : 1, yaw: 0 };
+      e.fireCd = 3 + this.rand() * TANK.reload;
+      return e;
+    }
+    return null;
+  }
+
+  stepTank(e: Ent, dt: number) {
+    const t = e.tank!;
+    const spec = CAYTRUE_CITIES[t.city];
+    const [cx, cz] = cityCentre(this.urbanFrame!, t.city);
+    const moving = this.status === "play" || this.status === "intro";
+    if (moving) {
+      const nz = t.lz + t.sgn * e.speed * dt;
+      const [wx, wz] = toWorld(spec, t.lx, nz + t.sgn * 8);
+      if (Math.abs(nz) > spec.half * 0.85 || this.height(cx + wx, cz + wz) < 1 || this.urban!.hitAt(cx + wx, 4, cz + wz, 4) >= 0) t.sgn *= -1;
+      else t.lz = nz;
+    }
+    const [wx, wz] = toWorld(spec, t.lx, t.lz);
+    const [dx, dz] = toWorld(spec, 0, t.sgn);
+    e.pos.set(cx + wx, 0, cz + wz);
+    e.pos.y = Math.max(0, this.height(e.pos.x, e.pos.z));
+    e.dir.set(dx, 0, dz).normalize();
+    this.orient(e);
+    // tracks crush the cars and bins in their way
+    if (moving) this.urban!.smashProps(e.pos.x, e.pos.z, 4, this.t);
+    const tgt = this.tankTarget(e);
+    if (tgt) t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+    if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
+    if (this.status !== "play") return;
+    e.fireCd -= dt;
+    // a whole tank column firing at once would be unavoidable: at most two shells chase one target
+    const inFlight = tgt ? this.ents.reduce((n, x) => n + (x.kind === "shell" && x.alive && x.target === tgt ? 1 : 0), 0) : 0;
+    if (e.fireCd <= 0 && tgt && inFlight < 2 && tgt.pos.distanceTo(e.pos) < TANK.range) {
+      e.fireCd = Math.max(3.5, TANK.reload + this.rand() * 4 - this.mission.diff * 0.3);
+      this.fireShell(e, tgt);
+    }
+  }
+
+  /** A tank aims at one of the squadron (or the player when flying alone). */
+  tankTarget(e: Ent): Ent | null {
+    if (!e.target?.alive || e.retarget <= this.t) {
+      e.retarget = this.t + 6 + this.rand() * 5;
+      const wings = this.ents.filter((x) => x.wing && x.alive && x.pos.distanceTo(e.pos) < TANK.range);
+      e.target = wings.length && (this.rand() < 0.65 || this.playerStealth) ? wings[Math.floor(this.rand() * wings.length)]! : this.playerStealth ? null : this.player;
+    }
+    return e.target;
+  }
+
+  fireShell(tank: Ent, tgt: Ent) {
+    const muzzle = tank.pos.clone().add(new THREE.Vector3(Math.sin(tank.tank!.yaw) * 7, 4.6, Math.cos(tank.tank!.yaw) * 7));
+    const tvel = tgt.isPlayer ? this.player.dir : tgt.dir;
+    const tt = muzzle.distanceTo(tgt.pos) / TANK.shellSpeed;
+    const aim = tgt.pos.clone().addScaledVector(tvel, tgt.speed * tt * 0.8).sub(muzzle).normalize();
+    const s = this.makeEnt("shell", "enemy", "TANK SHELL", "shell", muzzle, aim, 1, TANK.shellSpeed);
+    s.objective = false; s.radius = 2; s.target = tgt; s.shellFrom = tank; s.fireCd = TANK.shellLife;
+    for (let i = 0; i < 10; i++) fx.fire.emit(muzzle.x, muzzle.y, muzzle.z, aim.x * 40 + (Math.random() - 0.5) * 20, aim.y * 40 + Math.random() * 10, aim.z * 40 + (Math.random() - 0.5) * 20, 0.25, 4, 3, 1, 0.7, 0.3, 1, 0);
+    for (let i = 0; i < 6; i++) fx.smoke.emit(muzzle.x, muzzle.y, muzzle.z, (Math.random() - 0.5) * 10, 4, (Math.random() - 0.5) * 10, 2.5, 5, 18, 0.7, 0.68, 0.64, 0.6, 0.3);
+    sfx.explosion(muzzle.distanceTo(this.player.pos) * 1.6);
+    if (this.status !== "play") return;
+    if (tgt.isPlayer) this.msg("TANK SHELL INCOMING", "warn");
+    else if (Math.random() < 0.5) this.say(tgt.name as Speaker, "Tank round coming up at me!", 2);
+    if (this.canCatchShell(tgt, s)) this.beginShellCatch(s, tank);
+  }
+
+  stepShell(e: Ent, dt: number) {
+    e.fireCd -= dt;
+    const catching = this.shellCatch?.shell === e;
+    if (e.target?.alive && !catching) {
+      const want = tv.copy(e.target.pos).sub(e.pos).normalize();
+      e.dir.lerp(want, Math.min(1, dt * 0.9)).normalize();
+    }
+    e.pos.addScaledVector(e.dir, (catching ? TANK.catchSlow : e.speed) * dt);
+    this.orient(e);
+    fx.fire.emit(e.pos.x, e.pos.y, e.pos.z, 0, 0, 0, 0.08, 2.5, 1, 1, 0.75, 0.3, 1, 0);
+    if (Math.random() < 0.6) fx.smoke.emit(e.pos.x - e.dir.x * 3, e.pos.y, e.pos.z - e.dir.z * 3, 0, 1, 0, 1.2, 1.4, 5, 0.75, 0.72, 0.7, 0.35, 0);
+    const tgt = e.target;
+    if (tgt?.alive && e.pos.distanceTo(tgt.pos) < tgt.radius + 6) {
+      if (tgt.isPlayer) this.damage(tgt, TANK.shellDmg + this.mission.diff * 2, "enemy");
+      else if (tgt.wing) { this.say(tgt.name as Speaker, "Took a tank round! Still flying!", 2); this.emitDamageSmoke(tgt); }
+      this.killShell(e, true);
+      return;
+    }
+    const gh = Math.max(0, this.height(e.pos.x, e.pos.z));
+    // a shell the Mythic is catching is already clear of the street canyon: only the ground stops it
+    if (e.pos.y < gh || (!catching && this.urban!.hitAt(e.pos.x, e.pos.y, e.pos.z, 1) >= 0)) { this.urbanBlast(e.pos, 16, 260); this.killShell(e, true); return; }
+    if (e.fireCd <= 0) this.killShell(e, true);
+  }
+
+  killShell(e: Ent, boom: boolean) {
+    if (!e.alive) return;
+    e.alive = false; e.hp = 0; e.deadT = 99; e.captured = false;
+    if (boom) { explosion(e.pos.x, e.pos.y, e.pos.z, 0.7); sfx.explosion(e.pos.distanceTo(this.player.pos)); }
+    if (this.shellCatch?.shell === e) this.shellCatch = null;
+    this.version++;
+  }
+
+  canCatchShell(tgt: Ent, s: Ent) {
+    return this.isMythic && this.status === "play" && this.player.alive && !this.shellCatch && !this.mechaGrab && !this.phantom && !this.grauySkill
+      && !this.lockdownActive && this.t >= this.catchReadyAt && (!!tgt.wing || !!tgt.isPlayer) && s.pos.distanceTo(this.player.pos) < 2200;
+  }
+
+  /** A red or purple Mythic sees a shell flying at the squadron: it turns into a mecha and grabs it. */
+  beginShellCatch(s: Ent, tank: Ent) {
+    this.shellCatch = { shell: s, tank, t0: this.t };
+    this.catchReadyAt = this.t + TANK.catchCooldown;
+    this.msg("MYTHIC · INTERCEPTING TANK SHELL", "good");
+    if (!this.mythicMecha && !this.mythicTransforming) {
+      this.mythic.transformReadyAt = Math.min(this.mythic.transformReadyAt, this.t);
+      input.transform = true;
+    }
+  }
+
+  stepShellCatch() {
+    const c = this.shellCatch;
+    if (!c) return;
+    if (!c.shell.alive || !this.player.alive || this.status !== "play") { this.shellCatch = null; return; }
+    if (c.shell.captured) { if (!this.mechaGrab) this.shellCatch = null; return; }
+    if (this.t - c.t0 > TANK.catchWindow) { this.shellCatch = null; return; }
+    if (this.mythicMecha && !this.mythicTransforming && !this.mechaGrab) {
+      if (this.mechaStrike) { this.mechaStrike = null; this.mechaStrikeEnd = this.t; }
+      c.shell.captured = true;
+      this.mechaGrounded = false;
+      this.mechaRun = false;
+      this.mechaGrab = { phase: "reach", t0: this.t, jet: c.shell, target: c.tank.alive ? c.tank : null, vel: new THREE.Vector3() };
+      this.mechaAction = "grab";
+      this.mechaActionUntil = this.t + 99;
+      sfx.flare();
+    }
+  }
+
+  stepWatcher(e: Ent, dt: number) {
+    const to = tv.copy(this.player.pos).sub(e.pos).setY(0);
+    if (to.lengthSq() > 1) e.dir.lerp(to.normalize(), Math.min(1, dt * 2)).normalize();
+    e.pos.y += Math.sin(this.t * 1.3 + e.id) * dt * 2;
+    this.orient(e);
+    if (this.status === "play" && this.t > this.introLen + 4 + e.id % 3) {
+      this.addTeleport(e.pos, "out", 14, "void");
+      e.alive = false; e.deadT = 99; this.version++;
+      if (!this.fired.has("watchersGone")) { this.fired.add("watchersGone"); this.msg("PURPLE MECHAS VANISHED", "warn"); }
+    }
+  }
+
+  /** Explosion against the city: buildings lose health, props in the radius are wrecked. */
+  urbanBlast(pos: THREE.Vector3, radius: number, dmg: number) {
+    this.urban?.blast(pos.x, pos.y, pos.z, radius, dmg, this.t);
+  }
+
+  /** The player cannot pass through buildings; a charging or flying mecha knocks them down. */
+  stepUrbanCollisions(dt: number) {
+    const u = this.urban!;
+    const p = this.player;
+    if (!p.alive || this.finale) return;
+    this.urbanHitCd -= dt;
+    if (this.mythicMecha) {
+      const feet = { x: p.pos.x, y: p.pos.y - MECHA_STAND, z: p.pos.z };
+      const hit = u.pushOut(feet, 7);
+      if (hit >= 0) {
+        p.pos.x = feet.x; p.pos.z = feet.z;
+        const charge = p.speed > 45 || !!this.mechaGrab;
+        if (this.urbanHitCd <= 0 && (charge || this.mechaRun || p.speed > 18)) {
+          this.urbanHitCd = 0.45;
+          u.damageBuilding(hit, charge ? 900 : 320, this.t);
+          explosion(p.pos.x + p.dir.x * 8, p.pos.y, p.pos.z + p.dir.z * 8, 0.6);
+          for (let i = 0; i < 8; i++) fx.smoke.emit(p.pos.x + p.dir.x * 8, p.pos.y, p.pos.z + p.dir.z * 8, (Math.random() - 0.5) * 20, Math.random() * 10, (Math.random() - 0.5) * 20, 3, 8, 26, 0.62, 0.58, 0.52, 0.7, 0.3);
+          sfx.hit();
+          if (charge) p.speed *= 0.5;
+        }
+      }
+      if (feet.y < 12) for (const i of u.smashProps(p.pos.x, p.pos.z, 4, this.t)) void i;
+      return;
+    }
+    if (this.status !== "play" && this.status !== "intro") return;
+    const hit = u.hitAt(p.pos.x, p.pos.y, p.pos.z, 4);
+    if (hit < 0) return;
+    // a jet that flies into a building is wrecked, and so is the building
+    u.damageBuilding(hit, 1500, this.t);
+    explosion(p.pos.x, p.pos.y, p.pos.z, 1.6);
+    if (this.status === "play") this.damage(p, 9999, "crash");
+  }
+
+  /** Effects for buildings that just fell and props that were just wrecked. */
+  drainUrbanEvents() {
+    const u = this.urban!;
+    const tanks = this.ents.filter((e) => e.kind === "tank" && e.alive);
+    for (; this.urbanSeen < u.events.length; this.urbanSeen++) {
+      const ev = u.events[this.urbanSeen]!;
+      if (ev.kind === "building") {
+        const b = u.buildings[ev.index]!;
+        const big = Math.max(b.w, b.d);
+        explosion(b.wx, 8, b.wz, Math.min(3, 0.8 + b.h / 120));
+        for (let i = 0; i < 26; i++) fx.smoke.emit(b.wx + (Math.random() - 0.5) * big, Math.random() * b.h * 0.6, b.wz + (Math.random() - 0.5) * big, (Math.random() - 0.5) * 30, 6 + Math.random() * 12, (Math.random() - 0.5) * 30, 5 + Math.random() * 4, 18, big * 0.9, 0.62, 0.58, 0.52, 0.85, 0.15);
+        sfx.explosion(Math.hypot(b.wx - this.player.pos.x, b.wz - this.player.pos.z) * 0.7);
+        if (this.status === "play" && !this.fired.has(`bldg${Math.floor(this.t / 6)}`)) { this.fired.add(`bldg${Math.floor(this.t / 6)}`); this.msg(b.h > 80 ? "TOWER COLLAPSED" : "BUILDING DOWN", "hud"); }
+        for (const tk of tanks) if (Math.hypot(tk.pos.x - b.wx, tk.pos.z - b.wz) < big * 0.6 + 12) this.damage(tk, tk.maxHp * 2, "missile");
+      } else {
+        const pr = u.props[ev.index]!;
+        const vehicle = pr.kind === "car" || pr.kind === "bus" || pr.kind === "van" || pr.kind === "moto";
+        if (vehicle) explosion(pr.wx, 2, pr.wz, pr.kind === "bus" ? 0.8 : 0.5);
+        else fx.smoke.emit(pr.wx, 2, pr.wz, 0, 4, 0, 1.5, 4, 10, 0.5, 0.48, 0.45, 0.6, 0.2);
+      }
+    }
+    if (this.ents.length > 120 && this.ents.some((e) => e.kind === "shell" && !e.alive)) {
+      this.ents = this.ents.filter((e) => e.kind !== "shell" || e.alive);
+      this.version++;
+    }
+  }
+
+  /** Scripted cameras for the tank-street and storm-arrival intros; the mission 60 finale owns the world. */
+  stepUrbanCine(dt: number): boolean {
+    const c = this.mission.cine;
+    this.cineCam = null;
+    if (this.status === "intro" && c === "tankStreet") {
+      const tank = this.ents.find((e) => e.kind === "tank" && e.alive && e.tank?.city === this.urbanFrame!.focus) ?? this.ents.find((e) => e.kind === "tank" && e.alive);
+      if (tank && this.t < 6.5) {
+        // street level beside the tank, looking up at the squadron
+        const side = tv.set(tank.dir.z, 0, -tank.dir.x);
+        const pos = tank.pos.clone().addScaledVector(side, 16).addScaledVector(tank.dir, -10).add(new THREE.Vector3(0, 3.5, 0));
+        const look = this.t < 2.2 ? tank.pos.clone().add(new THREE.Vector3(0, 4, 0)) : this.player.pos.clone().lerp(tank.pos, 0.15);
+        this.cineCam = { pos, look, fov: this.t < 2.2 ? 55 : 62 };
+        if (!this.fired.has("cineShell") && this.t > 2.6) {
+          this.fired.add("cineShell");
+          const wing = this.ents.find((e) => e.wing && e.alive) ?? this.player;
+          tank.target = wing; tank.retarget = this.t + 8;
+          this.fireShell(tank, wing);
+          this.say("HQ", "Armour in the streets! They're shooting at the squadron!", 3.5);
+        }
+      }
+    } else if (this.status === "intro" && c === "stormArrival") {
+      const p = this.player;
+      if (this.t < 5) {
+        const pos = p.pos.clone().add(new THREE.Vector3(70, 25, -30 + this.t * 8));
+        this.cineCam = { pos, look: p.pos.clone().addScaledVector(p.dir, 40), fov: 58 };
+      } else {
+        // pan over the ruined city where the purple mechas wait
+        const k = (this.t - 5) / Math.max(1, this.introLen - 5);
+        const pos = new THREE.Vector3(-900 + k * 700, 260 - k * 60, -700 + k * 300);
+        const watcher = this.ents.find((e) => e.watcher && e.alive);
+        this.cineCam = { pos, look: watcher ? watcher.pos.clone() : new THREE.Vector3(0, 80, 0), fov: 50 };
+        if (!this.fired.has("cineStorm")) { this.fired.add("cineStorm"); this.say("HQ", "Talon 1, the storm grounds your squadron. You're on your own.", 4); }
+      }
+      // pull out of the dive before control is handed back
+      const pitch = 0.24 * Math.min(1, Math.max(0, (this.introLen - this.t) / 4));
+      p.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
+      p.dir.set(0, 0, 1).applyQuaternion(p.q);
+    }
+    if ((this.status === "outro" || (this.status === "win" && this.finale?.kind === "win")) && this.finale) { this.stepFinale(dt); return true; }
+    return false;
+  }
+
+  /** Mission 60: win = the storm clears, butterfly on the hand, the Mythic flies off; lose = exhausted mecha overrun. */
+  beginFinale(kind: "win" | "lose") {
+    const p = this.player;
+    // victory: the mecha turns to the setting sun (Scene's dusk sun sits at +x / −z)
+    const face = kind === "win" ? new THREE.Vector3(0.5, 0, -0.6).normalize()
+      : tv.set(p.dir.x, 0, p.dir.z).lengthSq() > 1e-4 ? tv.clone().normalize() : new THREE.Vector3(0, 0, 1);
+    // the finale plays on a rooftop near the player, so the camera has open sky around the mecha
+    const anchor = this.finalePerch(p.pos);
+    this.finale = { kind, t0: this.t, anchor, face, butterfly: null, shooters: [], nextShot: 0 };
+    this.status = "outro";
+    this.mechaGrab = null; this.mechaStrike = null; this.shellCatch = null;
+    for (const m of this.missiles) if (m.owner === "enemy") m.alive = false;
+    if (this.isMythic && !this.mythicMecha) { this.mythic.form = "mecha"; this.transformAt = this.t - MYTHIC_TRANSFORM_DURATION - 1; this.transformDir = "toMecha"; p.maxHp = this.pool("mecha").hp; }
+    this.mechaGrounded = true;
+    if (kind === "lose") {
+      const foes = this.ents.filter((e) => e.team === "enemy" && e.alive && !World.inert(e) && (e.kind === "tank" || e.kind === "mecha"));
+      this.finale.shooters = foes.sort((a, b) => a.pos.distanceTo(p.pos) - b.pos.distanceTo(p.pos)).slice(0, 3);
+      this.msg("MECHA SYSTEMS FAILING", "warn");
+    } else {
+      this.say("HQ", "Talon 1... it's over. Look at that sky.", 4);
+    }
+  }
+
+  /** Roof of a mid-height standing tower close to `from` (or `from` itself on the ground). */
+  finalePerch(from: THREE.Vector3) {
+    const u = this.urban;
+    let best: THREE.Vector3 | null = null, score = -Infinity;
+    if (u) u.buildings.forEach((b, i) => {
+      if (u.fallenAt[i]! >= 0 || u.hp[i]! <= 0 || b.h < 35 || b.h > 170 || Math.min(b.w, b.d) < 24) return;
+      const d = Math.hypot(b.wx - from.x, b.wz - from.z);
+      if (d > 900) return;
+      const sc = b.h * 0.6 - d * 0.08;
+      if (sc > score) { score = sc; best = new THREE.Vector3(b.wx, 0, b.wz); }
+    });
+    const a: THREE.Vector3 = best ?? from.clone();
+    a.y = mechaFloor(Math.max(this.height(a.x, a.z), u?.roofUnder(a.x, a.z, 2) ?? 0));
+    return a;
+  }
+
+  stepFinale(dt: number) {
+    const f = this.finale!;
+    const p = this.player;
+    const el = this.t - f.t0;
+    const side = tv2.set(f.face.z, 0, -f.face.x);
+    if (f.kind === "lose") {
+      const L = FINALE.lose;
+      p.pos.lerp(f.anchor, 1 - Math.exp(-3 * dt));
+      this.mechaAction = "hover";
+      // the enemy closes in and opens fire on the exhausted mecha
+      f.shooters.forEach((e, i) => {
+        if (!e.alive) return;
+        const goal = p.pos.clone().addScaledVector(f.face, 120 + i * 30).addScaledVector(side, (i - 1) * 70);
+        if (e.kind === "mecha") { goal.y = p.pos.y + 30; e.pos.lerp(goal, 1 - Math.exp(-0.8 * dt)); e.dir.copy(p.pos).sub(e.pos).normalize(); this.orient(e); }
+        else if (e.tank) e.tank.yaw = Math.atan2(p.pos.x - e.pos.x, p.pos.z - e.pos.z);
+      });
+      if (el > L.fire && this.t > f.nextShot) {
+        f.nextShot = this.t + 0.35;
+        const from = f.shooters.find((e) => e.alive);
+        if (from) this.missiles.push({ pos: from.pos.clone().add(new THREE.Vector3(0, 6, 0)), dir: p.pos.clone().sub(from.pos).normalize(), speed: 200, maxSpeed: 340, turn: 4, target: null, owner: "enemy", life: 3, dmg: 0, model: "misil1", alive: true, trail: 0 });
+        explosion(p.pos.x + (Math.random() - 0.5) * 14, p.pos.y + Math.random() * 10, p.pos.z + (Math.random() - 0.5) * 14, 0.9);
+      }
+      if (Math.random() < 0.5) this.emitDamageSmoke(p);
+      const shot = finaleShot("lose", el);
+      const pos = shot === "loseTired" ? p.pos.clone().addScaledVector(f.face, 30).addScaledVector(side, 14).add(new THREE.Vector3(0, 6, 0))
+        : shot === "loseArrive" ? p.pos.clone().addScaledVector(f.face, -40).addScaledVector(side, 30).add(new THREE.Vector3(0, 14, 0))
+        : p.pos.clone().addScaledVector(side, -70).addScaledVector(f.face, 20).add(new THREE.Vector3(0, 25, 0));
+      this.cineCam = { pos, look: shot === "loseArrive" ? p.pos.clone().addScaledVector(f.face, 100) : p.pos.clone().add(new THREE.Vector3(0, 4, 0)), fov: 52 };
+      this.stepMissiles(dt);
+      if (el > L.end) { this.finale = null; this.status = "play"; this.player.hp = 0; this.player.alive = false; this.fail("Mecha overrun"); }
+      return;
+    }
+    const W = FINALE.win;
+    this.skyClear = skyClearAt(el);
+    if (el < W.engines) {
+      p.pos.lerp(f.anchor, 1 - Math.exp(-3 * dt));
+      this.faceToward(f.face, dt, 3);
+    }
+    const hand = this.mechaRigReady ? this.mechaHandR.clone() : p.pos.clone().addScaledVector(f.face, 5).add(new THREE.Vector3(0, 6, 0));
+    this.mechaAction = el > W.wide && el < W.leave + 1 ? "hold" : "hover";
+    this.mechaActionUntil = this.t + 1;
+    if (el > W.wide - 1.5 && el < W.leave + 3) {
+      // a butterfly flutters onto the raised hand, then flies away
+      if (!f.butterfly) f.butterfly = hand.clone().add(new THREE.Vector3(18, 12, 6));
+      const target = el < W.leave ? hand.clone().add(new THREE.Vector3(0, 1.2, 0)) : hand.clone().add(new THREE.Vector3(30 * (el - W.leave), 14 * (el - W.leave), -10 * (el - W.leave)));
+      f.butterfly.lerp(target, 1 - Math.exp(-(el < W.leave ? 1.6 : 0.8) * dt));
+      f.butterfly.y += Math.sin(this.t * 9) * 0.04;
+    } else f.butterfly = null;
+    if (el > W.engines) {
+      // engines on, the Mythic takes off over the city
+      const k = el - W.engines;
+      p.pos.y += (12 + k * 14) * dt;
+      p.pos.addScaledVector(f.face, Math.min(160, k * 30) * dt);
+      for (let i = 0; i < 3; i++) fx.fire.emit(p.pos.x - f.face.x * 4, p.pos.y - 6, p.pos.z - f.face.z * 4, 0, -50, 0, 0.25, 3, 2, 1, 0.5, 0.2, 0.9, 0);
+    }
+    const shot = finaleShot("win", el);
+    const a = f.anchor;
+    let pos: THREE.Vector3, look: THREE.Vector3, fov = 45;
+    switch (shot) {
+      case "winWide": pos = a.clone().addScaledVector(f.face, -170).addScaledVector(side, 60).add(new THREE.Vector3(0, 45, 0)); look = p.pos.clone().addScaledVector(f.face, 60).add(new THREE.Vector3(0, 10, 0)); fov = 42; break;
+      case "winHand": pos = hand.clone().addScaledVector(side, 7).addScaledVector(f.face, 4).add(new THREE.Vector3(0, 1.5, 0)); look = hand.clone(); fov = 38; break;
+      case "winLook": pos = p.pos.clone().addScaledVector(f.face, 14).addScaledVector(side, -6).add(new THREE.Vector3(0, 9, 0)); look = hand.clone().lerp(p.pos.clone().add(new THREE.Vector3(0, 9, 0)), 0.5); fov = 42; break;
+      case "winLeave": pos = hand.clone().addScaledVector(side, -10).add(new THREE.Vector3(0, -2, 0)); look = f.butterfly ? f.butterfly.clone() : hand.clone(); fov = 44; break;
+      case "winEngines": pos = p.pos.clone().addScaledVector(f.face, -14).add(new THREE.Vector3(0, -4, 0)); look = p.pos.clone(); fov = 55; break;
+      case "winFlyLow": pos = a.clone().addScaledVector(side, 60).add(new THREE.Vector3(0, 5, 0)); look = p.pos.clone(); fov = 50; break;
+      default: pos = p.pos.clone().addScaledVector(f.face, 140).add(new THREE.Vector3(0, 60, 0)); look = p.pos.clone(); fov = 48;
+    }
+    this.cineCam = { pos, look, fov };
+    // the flight shot keeps running behind the debrief countdown
+    if (el > W.end && this.status === "outro") this.win();
+  }
+
   win() {
     if (this.status !== "play" && this.status !== "outro") return;
+    if (this.mission.cine === "finale" && !this.finale) { this.beginFinale("win"); return; }
     this.status = "win";
     this.endT = this.t;
     this.trigger("win");
