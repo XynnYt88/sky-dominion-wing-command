@@ -63,6 +63,7 @@ import type { GraphicsConfig } from "./graphics/types";
 import { GpuParticles } from "./fx/GpuParticles";
 import { gpuFx } from "./fx/gpu-pool";
 import { Ecosystem } from "./Ecosystem";
+import { Terrain, terrainSplatMaterial } from "./TerrainLod";
 
 const tv = new THREE.Vector3();
 const tv2 = new THREE.Vector3();
@@ -122,104 +123,8 @@ function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }
   );
 }
 
-// ------------------------------------------------------------------ terrain
-function Terrain({ world, seg }: { world: World; seg: number }) {
-  const map = sceneMapFor(world);
-  const geo = useMemo(() => {
-    const worldSize = sceneWorldSize(world);
-    const g = new THREE.PlaneGeometry(worldSize, worldSize, seg, seg);
-    g.rotateX(-Math.PI / 2);
-    const pos = g.getAttribute("position");
-    for (let i = 0; i < pos.count; i++) pos.setY(i, world.height(pos.getX(i), pos.getZ(i)));
-    g.computeVertexNormals();
-    const nrm = g.getAttribute("normal");
-    const cols = new Float32Array(pos.count * 3);
-    const cLow = new THREE.Color(map.low), cMid = new THREE.Color(map.mid), cHigh = new THREE.Color(map.high), cPeak = new THREE.Color(map.peak), cSea = new THREE.Color(map.low).multiplyScalar(0.6);
-    const c = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), h = pos.getY(i), z = pos.getZ(i);
-      const slope = 1 - nrm.getY(i);
-      if (h < -2) c.copy(cSea);
-      else if (h < 10) c.copy(cLow);
-      else c.copy(cMid).lerp(cLow, Math.max(0, 1 - (h - 10) / 30));
-      if (slope > 0.18) c.lerp(cHigh, Math.min(1, (slope - 0.18) * 4));
-      if (h > map.snowLine) c.lerp(cPeak, Math.min(1, (h - map.snowLine) / 120) * (slope < 0.45 ? 1 : 0.4));
-      const v = 0.82 + fbm(x / 60, z / 60, 3, 3) * 0.36;
-      cols[i * 3] = c.r * v; cols[i * 3 + 1] = c.g * v; cols[i * 3 + 2] = c.b * v;
-    }
-    g.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-    return g;
-  }, [world, seg, map]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- map is derived from world
-  const mat = useMemo(() => terrainSplatMaterial(map), [world]);
-  return <mesh geometry={geo} material={mat} receiveShadow />;
-}
-
-// Texture splatting: grass, sand, layered rock and snow blended per pixel from world height,
-// slope and procedural noise, with the baked vertex colours kept as macro variation.
-const SPLAT_GLSL = /* glsl */ `
-varying vec3 vSplatPos; varying vec3 vSplatNrm;
-uniform vec3 uGrass; uniform vec3 uGrassAlt; uniform vec3 uSand; uniform vec3 uRock; uniform vec3 uSnow; uniform float uSnowLine;
-float sHash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
-float sNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
-  return mix(mix(sHash(i), sHash(i+vec2(1,0)), u.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), u.x), u.y); }
-float sFbm(vec2 p){ float t=0.0, a=0.5; for(int i=0;i<4;i++){ t+=sNoise(p)*a; p*=2.07; a*=0.5; } return t/0.9375; }
-`;
-export function terrainSplatMaterial(map: { mid: string; low: string; high: string; peak: string; snowLine: number }) {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
-  const grass = new THREE.Color(map.mid), sand = new THREE.Color(map.low);
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms["uGrass"] = { value: grass };
-    sh.uniforms["uGrassAlt"] = { value: grass.clone().lerp(sand, 0.35).offsetHSL(0.02, 0.05, 0.04) };
-    sh.uniforms["uSand"] = { value: sand };
-    sh.uniforms["uRock"] = { value: new THREE.Color(map.high) };
-    sh.uniforms["uSnow"] = { value: new THREE.Color(map.peak) };
-    sh.uniforms["uSnowLine"] = { value: map.snowLine };
-    sh.vertexShader = "varying vec3 vSplatPos; varying vec3 vSplatNrm;\n" + sh.vertexShader.replace(
-      "#include <fog_vertex>",
-      "#include <fog_vertex>\n vSplatPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSplatNrm = normalize(mat3(modelMatrix) * objectNormal);",
-    );
-    sh.fragmentShader = SPLAT_GLSL + sh.fragmentShader.replace(
-      "#include <color_fragment>",
-      `#include <color_fragment>
-      {
-        vec2 xz = vSplatPos.xz; float h = vSplatPos.y;
-        float slope = 1.0 - clamp(normalize(vSplatNrm).y, 0.0, 1.0);
-        float dist = length(cameraPosition - vSplatPos);
-        float fine = mix(1.0, 0.0, smoothstep(600.0, 2500.0, dist));
-        float big = sFbm(xz * 0.0022), mid = sFbm(xz * 0.018), small = sNoise(xz * 0.16);
-        vec3 grass = mix(uGrass * vec3(0.62, 0.7, 0.6), uGrass, smoothstep(0.3, 0.62, big));
-        grass = mix(grass, uGrassAlt, smoothstep(0.62, 0.85, big) * 0.8);
-        grass *= 0.72 + 0.5 * mid;
-        float dirt = smoothstep(0.66, 0.8, sFbm(xz * 0.009 + 17.0)) * (1.0 - smoothstep(0.25, 0.4, slope));
-        grass = mix(grass, mix(uSand, uRock, 0.55) * 0.85, dirt * 0.7);
-        grass *= 1.0 - smoothstep(0.08, 0.25, slope) * 0.18;
-        grass *= 1.0 + (small - 0.5) * 0.25 * fine;
-        // living ground: warm/cool hue patches, grass tufts and tiny flower speckles near the camera
-        float hue = sFbm(xz * 0.004 + 31.0);
-        grass *= mix(vec3(1.06, 1.02, 0.88), vec3(0.9, 1.04, 1.02), hue);
-        float tuft = sNoise(xz * 0.55) * sNoise(xz * 1.3 + 7.0);
-        grass *= 1.0 + (tuft - 0.25) * 0.35 * fine;
-        float bloom = step(0.93, sNoise(xz * 0.9 + 3.0)) * step(0.55, mid) * fine * (1.0 - slope * 3.0);
-        grass = mix(grass, vec3(0.95, 0.9, 0.55), clamp(bloom, 0.0, 1.0) * 0.35);
-        float strata = 0.5 + 0.5 * sin(h * 0.11 + mid * 7.0);
-        vec3 rock = uRock * (0.7 + 0.35 * strata) * (0.85 + 0.3 * sNoise(xz * 0.05 + h * 0.02));
-        rock *= 1.0 + (small - 0.5) * 0.3 * fine;
-        vec3 col = grass;
-        float sandW = 1.0 - smoothstep(6.0, 18.0 + big * 14.0, h);
-        col = mix(col, uSand * (0.9 + 0.2 * mid), sandW);
-        float rockW = smoothstep(0.2, 0.42, slope + (mid - 0.5) * 0.18);
-        col = mix(col, rock, rockW);
-        float snowW = smoothstep(uSnowLine - 80.0, uSnowLine + 60.0, h + (big - 0.5) * 220.0) * (1.0 - smoothstep(0.42, 0.68, slope));
-        col = mix(col, uSnow * (0.94 + 0.08 * mid), snowW);
-        if (h < -2.0) col = mix(uSand * 0.55, col * 0.6, 0.35);
-        vec3 macro = diffuseColor.rgb / max(0.001, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)));
-        diffuseColor.rgb = col * mix(vec3(1.0), macro, 0.15);
-      }`,
-    );
-  };
-  return m;
-}
+// ------------------------------------------------------------------ terrain (TerrainLod.tsx)
+export { terrainSplatMaterial };
 
 function Water({ world, segments = 48, reflections = "low" }: { world: World; segments?: number; reflections?: "off" | "low" | "high" }) {
   const map = sceneMapFor(world);
@@ -1303,7 +1208,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
   const shadowsOn = shadowSize > 0;
   const baseSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
   // corridor maps are 26 km long: a few more segments keep the mountain walls crisp
-  const terrainSeg = world.c2 ? Math.min(320, Math.round(baseSeg * 1.4)) : world.urbanFrame ? Math.min(384, Math.round(baseSeg * 1.5)) : baseSeg;
+  const terrainSeg = world.huolie ? Math.max(128, Math.min(384, Math.round(baseSeg * 1.6))) : world.c2 ? Math.min(320, Math.round(baseSeg * 1.4)) : world.urbanFrame ? Math.min(384, Math.round(baseSeg * 1.5)) : baseSeg;
   const waterSeg = graphics ? WATER_SEGMENTS[graphics.waterQuality] : 48;
   const cloudCount = graphics ? CLOUD_COUNT_BY_QUALITY[graphics.cloudQuality] : q.clouds;
   const propCount = graphics ? PROP_COUNT_BY_DETAIL[graphics.objectDetail] : PROP_BUDGET[effectiveQuality];
@@ -1328,9 +1233,9 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {graphics && <PerformanceDriver config={graphics} />}
       <Stepper world={world} />
       <Lights world={world} shadows={shadowsOn} shadowSize={shadowSize} post={usePost} reflections={reflections} />
-      <Terrain world={world} seg={terrainSeg} />
+      <Terrain world={world} seg={terrainSeg} quality={effectiveQuality} detail={world.mission.type !== "apex"} />
       <Water world={world} segments={waterSeg} reflections={reflections} />
-      <Vegetation world={world} count={propCount} />
+      {!world.huolie && <Vegetation world={world} count={propCount} />}
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
