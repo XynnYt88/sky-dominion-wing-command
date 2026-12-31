@@ -29,12 +29,16 @@ describe("Mission 40 · GRAUY-36 boss", () => {
 });
 
 describe("Urban campaign (Missions 40–80)", () => {
-  it("40–45 Caytrue, 46–60 Nihara, 61–80 Idasy, each with four cities", () => {
+  it("40–45 Caytrue, 46–49 Nihara, 50–60 Huolie (火烈國), 61–80 Idasy", () => {
     for (const m of MISSIONS.filter((x) => x.id >= 40 && x.id <= 80)) {
-      const want = m.id <= 45 ? "caytrue" : m.id <= 60 ? "nihara" : "idasy";
+      const want = m.id <= 45 ? "caytrue" : m.id <= 49 ? "nihara" : m.id <= 60 ? "huolie" : "idasy";
       expect(m.map).toBe(want);
-      expect(isUrban(m.map)).toBe(true);
-      expect(m.city ? CAYTRUE_CITIES[m.city].region : want).toBe(want);
+      if (want === "huolie") {
+        expect(m.cine).toBe("bambooDive");
+      } else {
+        expect(isUrban(m.map)).toBe(true);
+        expect(m.city ? CAYTRUE_CITIES[m.city].region : want).toBe(want);
+      }
     }
     expect(MISSIONS.filter((m) => m.id >= 41 && m.id <= 80)).toHaveLength(40);
     for (const r of URBAN_IDS) expect(URBAN_REGIONS[r].cities).toHaveLength(4);
@@ -45,9 +49,9 @@ describe("Urban campaign (Missions 40–80)", () => {
     const m46 = MISSIONS.find((m) => m.id === 46)!;
     expect(m46.solo && m46.cine).toBe("stormArrival");
     expect(m46.watchers).toBe(3);
-    const m60 = MISSIONS.find((m) => m.id === 60)!;
-    expect(m60.cine).toBe("finale");
-    expect(m60.solo).toBe(true);
+    const m49 = MISSIONS.find((m) => m.id === 49)!;
+    expect(m49.cine).toBe("finale");
+    expect(m49.solo).toBe(true);
   });
   it("each city has a dense, deterministic grid with houses", () => {
     for (const id of CITY_IDS) {

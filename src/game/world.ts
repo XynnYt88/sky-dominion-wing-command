@@ -24,6 +24,7 @@ import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, ro
 import { CAYTRUE_CITIES, PITCH_X, URBAN_REGIONS, cityCentre, isUrban, roofAt, toWorld, urbanFrame, urbanWorldSize, type CityId, type UrbanFrame } from "./caytrue-rules";
 import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
+import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, type HuolieSpec } from "./huolie-rules";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha" | "tank" | "shell";
@@ -244,6 +245,7 @@ export class World {
   // ---- urban war (missions 40–80): destructible cities, tanks, shell catching, cinematics
   urbanFrame: UrbanFrame | null = null;
   urban: UrbanState | null = null;
+  huolie: HuolieSpec | null = null;
   private urbanSeen = 0;
   private urbanHitCd = 0;
   shellCatch: { shell: Ent; tank: Ent; t0: number } | null = null;
@@ -393,8 +395,9 @@ export class World {
     this.mission = mission;
     const map = MAPS[this.mission.map];
     this.c2 = c2Spec(missionId);
+    this.huolie = huolieSpec(missionId);
     if (isUrban(map.id)) { this.urbanFrame = urbanFrame(map.id, this.mission.city); this.urban = new UrbanState(this.urbanFrame); }
-    this.height = this.c2 ? makeC2Height(this.c2) : missionId === 23 ? bastionHeight : this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed, this.mission.city);
+    this.height = this.huolie ? makeHuolieHeight(this.huolie) : this.c2 ? makeC2Height(this.c2) : missionId === 23 ? bastionHeight : this.mission.type === "apex" ? () => APEX.seaFloor : this.mission.type === "strike" ? strikeHeight : makeHeight(map.id, map.seed, this.mission.city);
     this.lo = lo;
     this.ac = AIRCRAFT.find((a) => a.id === lo.aircraft) ?? AIRCRAFT[0];
     const up = lo.upgrades;
@@ -402,7 +405,7 @@ export class World {
     this.gunAmmo = this.ac.gunAmmo;
     this.stdMsl = this.ac.missiles;
     this.spcMsl = WEAPONS[lo.special].count;
-    this.timeLeft = this.mission.timeLimit ?? 0;
+    this.timeLeft = this.mission.timeLimit ?? (this.mission.type === "defend" || this.mission.type === "survival" ? 240 : 0);
     if (this.mission.type === "apex") { this.pre = APEX.introPrelude; this.introLen = APEX.introLength; }
 
     this.player = this.makeEnt("air", "friend", "TALON 1", lo.aircraft, new THREE.Vector3(0, 300, START_Z), new THREE.Vector3(0, 0, 1), hp, 140);
@@ -441,6 +444,14 @@ export class World {
       this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
       this.player.speed = 175;
     } else if (this.mission.cine === "tankStreet") this.introLen = 9;
+    else if (this.mission.cine === "bambooDive" && this.huolie) {
+      this.introLen = HUOLIE_INTRO_LEN;
+      const p0 = bambooDivePose(this.huolie, 0, 0);
+      this.player.pos.set(p0.x, p0.y, p0.z);
+      this.player.q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), p0.pitch);
+      this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+      this.player.speed = p0.speed;
+    }
     Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
 
     if (missionId === 23) { this.player.pos.set(0, 650, BASTION.startZ); this.player.speed = 160; this.wingOrder = "cover"; }
@@ -589,6 +600,18 @@ export class World {
         t.radius = 18;
         this.escort = t;
       }
+      if (this.huolie && w === 1) {
+        for (const base of this.huolie.airbases) {
+          const tower = this.makeEnt("tower", "enemy", `${base.name} HQ`, "tower", new THREE.Vector3(base.x, base.y, base.z), new THREE.Vector3(0, 0, 1), 220 + diff * 18, 0);
+          tower.radius = 28;
+          for (let s = 0; s < base.samCount; s++) {
+            const ang = (s / Math.max(1, base.samCount)) * Math.PI * 2 + 0.5;
+            const sx = base.x + Math.cos(ang) * 145;
+            const sz = base.z + Math.sin(ang) * 145;
+            this.makeEnt("sam", "enemy", `${base.name} SAM`, "sam", new THREE.Vector3(sx, this.height(sx, sz), sz), new THREE.Vector3(0, 0, 1), 90 + diff * 10, 0);
+          }
+        }
+      }
       if (m.type === "defend") {
         if (m.map === "arctic") {
           this.defend = this.carrier!;
@@ -621,7 +644,7 @@ export class World {
   /** Which Mythic the duel boss is: always the one the player is not flying. */
   get duelBoss(): DuelMythic { return duelBossFor(this.ac.id); }
   /** Square play area for the mission (urban regions are much larger than the classic 8 km maps). */
-  get areaSize() { return this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : this.urbanFrame ? urbanWorldSize(this.urbanFrame) : WORLD; }
+  get areaSize() { return this.huolie ? HUOLIE_WORLD_SIZE : this.c2 ? C2.worldSize : this.mission.id === 23 ? BASTION.worldSize : this.mission.type === "strike" ? DEEP_STRIKE.worldSize : this.urbanFrame ? urbanWorldSize(this.urbanFrame) : WORLD; }
   spawnRedMecha() {
     const at = new THREE.Vector3(0, 0, START_Z + 1500);
     at.y = Math.max(this.height(at.x, at.z), 0) + 260;
@@ -910,6 +933,7 @@ export class World {
     }
     if (this.urban && this.stepUrbanCine(dt)) { fx.fire.step(dt); fx.smoke.step(dt); return; }
     this.stepPlayer(dt);
+    if (this.huolie && this.mission.cine === "bambooDive") this.stepHuolieCine(dt);
     if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
     for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
     if (this.urban) this.drainUrbanEvents();
@@ -2824,7 +2848,19 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if (this.status === "intro" && this.takeoff) {
+      if (this.huolie && this.status === "intro" && this.mission.cine === "bambooDive") {
+        // Driven smoothly by stepHuolieCine during the bamboo-forest dive intro
+        return;
+      } else if (this.status === "play" && e.evade > 0) {
+        // Targeted by ground fire/tank: break hard, climb higher, deploy flares, stay in jet mode
+        e.evade -= dt;
+        e.flares = Math.max(0, e.flares - dt);
+        desired.copy(e.evadeDir);
+        e.speed += (e.baseSpeed * 1.28 - e.speed) * dt;
+        if (e.flares > 0 && Math.random() < 0.55) {
+          fx.fire.emit(e.pos.x - e.dir.x * 7, e.pos.y - 2, e.pos.z - e.dir.z * 7, (Math.random() - 0.5) * 18, -14 - Math.random() * 10, (Math.random() - 0.5) * 18, 0.9, 3.2, 1.5, 1, 0.85, 0.35, 1, 0);
+        }
+      } else if (this.status === "intro" && this.takeoff) {
         desired.set(e.formation!.x * 3, 260, 0).sub(e.pos).setY(0).normalize();
         desired.set(0, 0, 1);
       } else if (this.wingOrder === "cover" || this.status !== "play") {
@@ -3868,12 +3904,17 @@ export class World {
     }
   }
 
-  /** A tank aims at one of the squadron (or the player when flying alone). */
+  /** Each tank picks one individual target, spreading locks across the squadron rather than targeting everyone at once. */
   tankTarget(e: Ent): Ent | null {
-    if (!e.target?.alive || e.retarget <= this.t) {
+    if (!e.target?.alive || e.retarget <= this.t || e.target.pos.distanceTo(e.pos) > TANK.range) {
       e.retarget = this.t + 6 + this.rand() * 5;
       const wings = this.ents.filter((x) => x.wing && x.alive && x.pos.distanceTo(e.pos) < TANK.range);
-      e.target = wings.length && (this.rand() < 0.65 || this.playerStealth) ? wings[Math.floor(this.rand() * wings.length)]! : this.playerStealth ? null : this.player;
+      const taken = new Set<number>();
+      for (const other of this.ents) {
+        if (other !== e && other.kind === "tank" && other.alive && other.target?.alive) taken.add(other.target.id);
+      }
+      const playerAvail = !this.playerStealth && this.player.alive && this.player.pos.distanceTo(e.pos) < TANK.range ? this.player : null;
+      e.target = pickSingleTankTarget(wings, taken, playerAvail, this.rand());
     }
     return e.target;
   }
@@ -3890,8 +3931,18 @@ export class World {
     sfx.explosion(muzzle.distanceTo(this.player.pos) * 1.6);
     if (this.status !== "play") return;
     if (tgt.isPlayer) this.msg("TANK SHELL INCOMING", "warn");
-    else if (Math.random() < 0.5) this.say(tgt.name as Speaker, "Tank round coming up at me!", 2);
-    if (this.canCatchShell(tgt, s)) this.beginShellCatch(s, tank);
+    else if (tgt.wing) {
+      // Targeted jet performs evasive maneuvers, climbs higher, and deploys flares (stays in jet mode)
+      const side = Math.random() < 0.5 ? -1 : 1;
+      tgt.evade = 3.4;
+      tgt.flares = 2.6;
+      tgt.evadeDir.set(tgt.dir.z * side * 0.72, 0.72, -tgt.dir.x * side * 0.72).normalize();
+      for (let i = 0; i < 6; i++) {
+        fx.fire.emit(tgt.pos.x - tgt.dir.x * 8, tgt.pos.y - 2, tgt.pos.z - tgt.dir.z * 8, (Math.random() - 0.5) * 24, -12 - Math.random() * 14, (Math.random() - 0.5) * 24, 1.0, 3.6, 1.6, 1, 0.88, 0.35, 1, 0);
+      }
+      sfx.flare();
+      if (Math.random() < 0.5) this.say(tgt.name as Speaker, "Tank lock! Breaking high, popping flares!", 2.2);
+    }
   }
 
   stepShell(e: Ent, dt: number) {
@@ -3914,7 +3965,7 @@ export class World {
     }
     const gh = Math.max(0, this.height(e.pos.x, e.pos.z));
     // a shell the Mythic is catching is already clear of the street canyon: only the ground stops it
-    if (e.pos.y < gh || (!catching && this.urban!.hitAt(e.pos.x, e.pos.y, e.pos.z, 1) >= 0)) { this.urbanBlast(e.pos, 16, 260); this.killShell(e, true); return; }
+    if (e.pos.y < gh || (!catching && this.urban && this.urban.hitAt(e.pos.x, e.pos.y, e.pos.z, 1) >= 0)) { if (this.urban) this.urbanBlast(e.pos, 16, 260); this.killShell(e, true); return; }
     if (e.fireCd <= 0) this.killShell(e, true);
   }
 
@@ -3936,9 +3987,10 @@ export class World {
     this.shellCatch = { shell: s, tank, t0: this.t };
     this.catchReadyAt = this.t + TANK.catchCooldown;
     this.msg("MYTHIC · INTERCEPTING TANK SHELL", "good");
-    if (!this.mythicMecha && !this.mythicTransforming) {
-      this.mythic.transformReadyAt = Math.min(this.mythic.transformReadyAt, this.t);
-      input.transform = true;
+    // Never force-transform the player jet into Mecha mode; only catch if already in Mecha form.
+    if (!this.mythicMecha) {
+      this.shellCatch = null;
+      return;
     }
   }
 
@@ -4037,7 +4089,42 @@ export class World {
     }
   }
 
-  /** Scripted cameras for the tank-street and storm-arrival intros; the mission 60 finale owns the world. */
+  /** Bamboo-forest dive opening cinematic for Huolie (火烈國) Missions 50–60. */
+  stepHuolieCine(dt: number) {
+    const spec = this.huolie;
+    if (!spec || this.status !== "intro") return;
+    const lead = bambooDivePose(spec, this.t, 0);
+    this.player.pos.set(lead.x, lead.y, lead.z);
+    const pq = new THREE.Quaternion().setFromEuler(new THREE.Euler(lead.pitch, 0, lead.bank, "YXZ"));
+    this.player.q.copy(pq);
+    this.player.dir.set(0, 0, 1).applyQuaternion(pq);
+    this.player.speed = lead.speed;
+
+    const wings = this.ents.filter((e) => e.wing && e.alive);
+    wings.forEach((w, idx) => {
+      const pose = bambooDivePose(spec, this.t, idx + 1);
+      w.pos.set(pose.x, pose.y, pose.z);
+      w.q.setFromEuler(new THREE.Euler(pose.pitch, 0, pose.bank, "YXZ"));
+      w.dir.set(0, 0, 1).applyQuaternion(w.q);
+      w.speed = pose.speed;
+      if (Math.random() < 0.35) fx.smoke.emit(w.pos.x - w.dir.x * 8, w.pos.y, w.pos.z - w.dir.z * 8, 0, 0, 0, 1.1, 1.4, 3.6, 0.9, 0.9, 0.95, 0.2, 0);
+    });
+
+    const groundY = Math.max(12, this.height(spec.cineGrove.x, spec.cineGrove.z));
+    const cam = bambooDiveCamera(spec, groundY, this.t, lead);
+    if (cam) {
+      this.cineCam = {
+        pos: new THREE.Vector3(cam.pos[0], cam.pos[1], cam.pos[2]),
+        look: new THREE.Vector3(cam.look[0], cam.look[1], cam.look[2]),
+        fov: cam.fov,
+      };
+    } else {
+      this.cineCam = null;
+    }
+    void dt;
+  }
+
+  /** Scripted cameras for the tank-street and storm-arrival intros; the Nihara finale (M49) owns the world. */
   stepUrbanCine(dt: number): boolean {
     const c = this.mission.cine;
     this.cineCam = null;
