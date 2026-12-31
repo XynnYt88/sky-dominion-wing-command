@@ -23,15 +23,28 @@ import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockM
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
 
-const QCFG: Record<Quality, { tex: number; hi: number; far: number; capHi: number; capLo: number; density: number; shadow: boolean; static: number }> = {
-  low: { tex: 256, hi: 150, far: 1700, capHi: 260, capLo: 4500, density: 0.45, shadow: false, static: 500 },
-  medium: { tex: 256, hi: 260, far: 2500, capHi: 520, capLo: 9000, density: 0.65, shadow: false, static: 750 },
-  high: { tex: 512, hi: 420, far: 3300, capHi: 1100, capLo: 18000, density: 0.85, shadow: true, static: 1000 },
-  ultra: { tex: 512, hi: 620, far: 4200, capHi: 1900, capLo: 30000, density: 1, shadow: true, static: 1300 },
+/**
+ * Per-quality budgets. Bamboo has three LODs: the full clump (4–7k triangles: node rings, twigs) only right
+ * around the camera (`bambooHi`), a mid clump with the same culms and sprays (~0.5–0.9k) out to `bambooMid`,
+ * and the cheap stand beyond. Before the mid LOD existed every bamboo inside `hi` used the full clump, which
+ * alone pushed ~0.8M triangles per frame on Low and was the main cause of single-digit FPS on phones.
+ * `wind` is the range inside which foliage sways; distant LODs use static materials.
+ */
+const QCFG: Record<Quality, { tex: number; hi: number; far: number; capHi: number; capLo: number; density: number; shadow: boolean; static: number; bambooHi: number; bambooMid: number; capBambooHi: number; capBambooMid: number; shrubFar: number }> = {
+  low: { tex: 256, hi: 150, far: 1700, capHi: 260, capLo: 4500, density: 0.45, shadow: false, static: 500, bambooHi: 45, bambooMid: 240, capBambooHi: 14, capBambooMid: 260, shrubFar: 380 },
+  medium: { tex: 256, hi: 260, far: 2500, capHi: 520, capLo: 9000, density: 0.65, shadow: false, static: 750, bambooHi: 65, bambooMid: 320, capBambooHi: 20, capBambooMid: 380, shrubFar: 520 },
+  high: { tex: 512, hi: 420, far: 3300, capHi: 1100, capLo: 18000, density: 0.85, shadow: true, static: 1000, bambooHi: 140, bambooMid: 650, capBambooHi: 140, capBambooMid: 1600, shrubFar: 800 },
+  ultra: { tex: 512, hi: 620, far: 4200, capHi: 1900, capLo: 30000, density: 1, shadow: true, static: 1300, bambooHi: 220, bambooMid: 900, capBambooHi: 300, capBambooMid: 2600, shrubFar: 900 },
+};
+
+/** Stable 0..1 per-instance value from its position, used to stagger LOD switch distances so no hard ring pops. */
+const jitter = (x: number, z: number) => {
+  const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return v - Math.floor(v);
 };
 
 // ------------------------------------------------------------------ materials
-type Mats = Record<Slot, THREE.Material> & { bambooLeaf: THREE.Material; shrubLeaf: THREE.Material; asphalt: THREE.Material; dirt: THREE.Material; runway: THREE.Material; plinth: THREE.Material; apron: THREE.Material };
+type Mats = Record<Slot, THREE.Material> & { bambooLeaf: THREE.Material; shrubLeaf: THREE.Material; leafStatic: THREE.Material; barkStatic: THREE.Material; bambooStatic: THREE.Material; asphalt: THREE.Material; dirt: THREE.Material; runway: THREE.Material; plinth: THREE.Material; apron: THREE.Material };
 
 /** Wind sway for instanced foliage: bends with height², flutters leaves along their normals. */
 function withWind(m: THREE.MeshStandardMaterial, time: { value: number }, amp: number, refH: number, flutter: number, translucent = 0) {
@@ -63,6 +76,19 @@ function withWind(m: THREE.MeshStandardMaterial, time: { value: number }, amp: n
     );
   };
   m.customProgramCacheKey = () => `huolie-wind-${amp}-${refH}-${flutter}-${translucent}`;
+  return m;
+}
+
+/** Distant foliage: same look (translucent undersides) without the per-vertex wind work. */
+function withTranslucency(m: THREE.MeshStandardMaterial, translucent: number) {
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      "#include <emissivemap_fragment>",
+      `#include <emissivemap_fragment>
+      totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * ${translucent.toFixed(2)};`,
+    );
+  };
+  m.customProgramCacheKey = () => `huolie-static-leaf-${translucent}`;
   return m;
 }
 
@@ -111,6 +137,10 @@ function makeMaterials(res: number, time: { value: number }) {
     leaf: leaf(0.45, 18, 0.06),
     bambooLeaf: leaf(1.4, 20, 0.08),
     shrubLeaf: leaf(0.08, 2, 0.04),
+    // far-LOD twins of the swaying materials: identical shading, no vertex wind
+    leafStatic: withTranslucency(new THREE.MeshStandardMaterial({ map: atlas.map, alphaMap: atlas.alpha, alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 0 }), 0.4),
+    barkStatic: new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normalMap, vertexColors: true, roughness: 0.95 }),
+    bambooStatic: new THREE.MeshStandardMaterial({ map: bambooTex, vertexColors: true, roughness: 0.48, metalness: 0.02 }),
     canopy: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }),
     bamboo: withWind(new THREE.MeshStandardMaterial({ map: bambooTex, vertexColors: true, roughness: 0.48, metalness: 0.02 }), time, 1.4, 20, 0),
     rock: new THREE.MeshStandardMaterial({ map: rock.map, normalMap: rock.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true, roughness: 0.9 }),
@@ -135,22 +165,26 @@ function makeMaterials(res: number, time: { value: number }) {
 /**
  * One InstancedMesh per (model variant, lod, material slot); meshes of the same variant/lod share their
  * instance matrix and colour buffers, so each instance is written once.
+ * LOD indices: 0 = hi, 1 = lo, 2 = mid (only for models that define `mid`). `slotMat` receives the LOD so far
+ * instances can use cheaper (wind-free) materials.
  */
+const LOD_HI = 0, LOD_LO = 1, LOD_MID = 2;
 class LodGroup {
   readonly group = new THREE.Group();
   private sets: { attr: THREE.InstancedBufferAttribute; col: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[]; cap: number; n: number }[][] = [];
-  constructor(models: Model[], slotMat: (slot: Slot) => THREE.Material, capHi: number, capLo: number, shadow: boolean) {
+  constructor(models: Model[], slotMat: (slot: Slot, lod: number) => THREE.Material, capHi: number, capLo: number, shadow: boolean, capMid = 0) {
     models.forEach((md) => {
       const per: (typeof this.sets)[number] = [];
-      ([md.hi, md.lo] as const).forEach((parts, lod) => {
-        const cap = Math.max(1, lod === 0 ? capHi : capLo);
+      const levels = md.mid && capMid > 0 ? [md.hi, md.lo, md.mid] : [md.hi, md.lo];
+      levels.forEach((parts, lod) => {
+        const cap = Math.max(1, lod === LOD_HI ? capHi : lod === LOD_MID ? capMid : capLo);
         const attr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16);
         attr.setUsage(THREE.DynamicDrawUsage);
         const col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
         col.setUsage(THREE.DynamicDrawUsage);
         const meshes: THREE.InstancedMesh[] = [];
         for (const [slot, geo] of Object.entries(parts) as [Slot, THREE.BufferGeometry][]) {
-          const im = new THREE.InstancedMesh(geo, slotMat(slot), cap);
+          const im = new THREE.InstancedMesh(geo, slotMat(slot, lod), cap);
           im.instanceMatrix = attr;
           im.instanceColor = col;
           im.count = 0;
@@ -248,17 +282,23 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base };
   }, []);
   useEffect(() => () => {
-    Object.values(models).forEach((list) => list.forEach((md) => [md.hi, md.lo].forEach((p) => Object.values(p).forEach((g) => g?.dispose()))));
+    Object.values(models).forEach((list) => list.forEach((md) => [md.hi, md.lo, md.mid].forEach((p) => p && Object.values(p).forEach((g) => g?.dispose()))));
   }, [models]);
 
   // ---- LOD groups
   const groups = useMemo(() => {
-    const leafFor = (kind: "tree" | "bamboo" | "shrub") => (slot: Slot) =>
-      slot === "leaf" ? (kind === "bamboo" ? mats.bambooLeaf : kind === "shrub" ? mats.shrubLeaf : mats.leaf) : mats[slot];
+    // wind only on hi/mid LODs; the far LOD uses static twins of the same materials
+    const leafFor = (kind: "tree" | "bamboo" | "shrub") => (slot: Slot, lod: number) => {
+      const far = lod === LOD_LO;
+      if (slot === "leaf") return far ? mats.leafStatic : kind === "bamboo" ? mats.bambooLeaf : kind === "shrub" ? mats.shrubLeaf : mats.leaf;
+      if (far && slot === "bark") return mats.barkStatic;
+      if (far && slot === "bamboo") return mats.bambooStatic;
+      return mats[slot];
+    };
     const perV = (cap: number, n: number) => Math.ceil((cap / n) * 2);
     const g = {
       trees: new LodGroup(models.trees, leafFor("tree"), perV(cfg.capHi, 6), perV(cfg.capLo, 6), cfg.shadow),
-      bamboo: new LodGroup(models.bamboo, leafFor("bamboo"), perV(cfg.capHi * 0.6, 3), perV(cfg.capLo * 0.4, 3), cfg.shadow),
+      bamboo: new LodGroup(models.bamboo, leafFor("bamboo"), perV(cfg.capBambooHi, 3), perV(cfg.capLo * 0.4, 3), cfg.shadow, perV(cfg.capBambooMid, 3)),
       shrubs: new LodGroup(models.shrubs, leafFor("shrub"), perV(cfg.capHi, 3), perV(cfg.capLo * 0.25, 3), false),
       rocks: new LodGroup(models.rocks, (s) => mats[s], perV(cfg.capHi, 5), perV(cfg.capLo * 0.3, 5), cfg.shadow),
       houses: new LodGroup(models.houses, (s) => mats[s], 400, 400, cfg.shadow),
@@ -336,6 +376,9 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
   const pm = useMemo(() => new THREE.Matrix4(), []);
   const box = useMemo(() => new THREE.Box3(), []);
   const dir = useMemo(() => new THREE.Vector3(), []);
+  const sphere = useMemo(() => new THREE.Sphere(), []);
+  // reused every refresh so streaming does not churn the garbage collector
+  const visible = useMemo(() => ({ list: [] as { c: ChunkScatter; d: number }[] }), []);
 
   useFrame((_, dt) => {
     time.value += Math.min(dt, 0.1);
@@ -394,12 +437,20 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     const { trees, bamboo, shrubs, rocks } = groups;
     trees.begin(); bamboo.begin(); shrubs.begin(); rocks.begin();
     // nearest chunks first so the high-detail caps go to the closest instances
-    const list = [...st.cache.values()]
-      .map((c) => ({ c, d: Math.hypot((c.cx + 0.5) * CHUNK - cam.x, (c.cz + 0.5) * CHUNK - cam.z) }))
-      .filter((e) => e.d < reach)
-      .sort((a, b) => a.d - b.d);
-    let hiTrees = 0, hiBamboo = 0, hiShrubs = 0, hiRocks = 0;
-    const emit = (g: LodGroup, data: Float32Array, hiD2: number, farD: number, thin: number, hiCount: number, hiCap: number, minLoScale = 0) => {
+    const list = visible.list;
+    let nList = 0;
+    for (const c of st.cache.values()) {
+      const d = Math.hypot((c.cx + 0.5) * CHUNK - cam.x, (c.cz + 0.5) * CHUNK - cam.z);
+      if (d >= reach) continue;
+      const e = list[nList] ?? (list[nList] = { c, d });
+      e.c = c;
+      e.d = d;
+      nList++;
+    }
+    list.length = nList;
+    list.sort((a, b) => a.d - b.d);
+    let hiTrees = 0, hiBamboo = 0, hiShrubs = 0, hiRocks = 0, midBamboo = 0;
+    const emit = (g: LodGroup, data: Float32Array, hiD2: number, farD: number, thin: number, hiCount: number, hiCap: number, minLoScale = 0, midD2 = 0, midCap = 0) => {
       const farD2 = farD * farD;
       for (let o = 0; o < data.length; o += STRIDE) {
         const x = data[o]!, y = data[o + 1]!, z = data[o + 2]!;
@@ -407,9 +458,14 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > farD2) continue;
         const s = data[o + 4]!, v = data[o + 5]!, tint = data[o + 6]!;
-        if (d2 < hiD2 && hiCount < hiCap) {
-          if (g.push(v, 0, x, y, z, data[o + 3]!, s, tint)) hiCount++;
+        // ±15 % per-instance stagger on the switch distances: LOD changes spread over a band instead of a ring
+        const j = 0.85 + jitter(x, z) * 0.3, j2 = j * j;
+        if (d2 < hiD2 * j2 && hiCount < hiCap) {
+          if (g.push(v, LOD_HI, x, y, z, data[o + 3]!, s, tint)) hiCount++;
           continue;
+        }
+        if (d2 < midD2 * j2 && midBamboo < midCap) {
+          if (g.push(v, LOD_MID, x, y, z, data[o + 3]!, s, tint)) { midBamboo++; continue; }
         }
         if (s < minLoScale) continue;
         // distance thinning: keep a decreasing random share, slightly enlarged to hold coverage
@@ -417,7 +473,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
         const keep = d < farD * 0.45 ? 1 : 1 - (1 - thin) * Math.min(1, (d - farD * 0.45) / (farD * 0.55));
         const h = (tint - 0.85) / 0.3;
         if (h > keep) continue;
-        g.push(v, 1, x, y, z, data[o + 3]!, s * (keep < 1 ? Math.min(1.3, 1 / Math.sqrt(keep)) : 1), tint);
+        g.push(v, LOD_LO, x, y, z, data[o + 3]!, s * (keep < 1 ? Math.min(1.3, 1 / Math.sqrt(keep)) : 1), tint);
       }
       return hiCount;
     };
@@ -426,15 +482,14 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       box.max.set((c.cx + 1) * CHUNK + 30, c.maxY + 30, (c.cz + 1) * CHUNK + 30);
       if (!frustum.intersectsBox(box)) continue;
       hiTrees = emit(trees, c.trees, hi2, far, 0.38, hiTrees, cfg.capHi);
-      hiBamboo = emit(bamboo, c.bamboo, hi2 * 0.7, far * 0.8, 0.4, hiBamboo, cfg.capHi * 0.6);
-      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, Math.min(900, far * 0.35), 0.5, hiShrubs, cfg.capHi);
+      hiBamboo = emit(bamboo, c.bamboo, cfg.bambooHi * cfg.bambooHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, cfg.bambooMid * cfg.bambooMid, cfg.capBambooMid);
+      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, cfg.shrubFar, 0.5, hiShrubs, cfg.capHi);
       hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4);
     }
     trees.end(); bamboo.end(); shrubs.end(); rocks.end();
 
     // static sets (few hundred): distance LOD + frustum culling per instance
     const sHi2 = cfg.static * cfg.static;
-    const sphere = new THREE.Sphere();
     const vis = (x: number, y: number, z: number, r: number) => {
       sphere.center.set(x, y, z);
       sphere.radius = r;

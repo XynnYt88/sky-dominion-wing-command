@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { perfMonitor } from "./graphics/perfMonitor";
+import { bottleneckHint, perfMonitor } from "./graphics/perfMonitor";
 import type { GraphicsConfig, PerfSnapshot } from "./graphics/types";
 
 export function PerfOverlay({ config }: { config: GraphicsConfig }) {
@@ -50,6 +50,10 @@ export function PerfOverlay({ config }: { config: GraphicsConfig }) {
             <span className="perf-label">TRIS</span>
             <span className="perf-val">{(snap.triangles / 1000).toFixed(1)}k</span>
           </div>
+          <div className="perf-row">
+            <span className="perf-label">LIMIT</span>
+            <span className="perf-val">{bottleneckHint(snap, config.fpsTarget)}</span>
+          </div>
           {snap.memoryMb !== null && (
             <div className="perf-row">
               <span className="perf-label">HEAP</span>
@@ -61,3 +65,4 @@ export function PerfOverlay({ config }: { config: GraphicsConfig }) {
     </div>
   );
 }
+

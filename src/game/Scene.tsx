@@ -1,4 +1,5 @@
 import { Environment, Lightformer, Sky, Stars } from "@react-three/drei";
+import { currentPixelRatio } from "./graphics/pixelBudget";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SafeBoundary } from "./SafeBoundary";
@@ -1158,6 +1159,7 @@ function StrikeCity() {
 function PerformanceDriver({ config }: { config: GraphicsConfig }) {
   const { gl, camera, scene } = useThree();
   const lastDpr = useRef(0);
+  const isMobileDevice = useMemo(() => detectDeviceCapabilities().isMobile, []);
   const anisoApplied = useRef(0);
 
   useEffect(() => {
@@ -1175,8 +1177,7 @@ function PerformanceDriver({ config }: { config: GraphicsConfig }) {
       geometries: gl.info.memory.geometries,
       textures: gl.info.memory.textures,
     });
-    const baseDpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2.5);
-    const targetDpr = Math.max(0.5, Number((baseDpr * perfMonitor.effectiveScale).toFixed(2)));
+    const targetDpr = currentPixelRatio(config, perfMonitor.effectiveScale, isMobileDevice);
     if (Math.abs(targetDpr - lastDpr.current) >= 0.04) {
       lastDpr.current = targetDpr;
       gl.setPixelRatio(targetDpr);
