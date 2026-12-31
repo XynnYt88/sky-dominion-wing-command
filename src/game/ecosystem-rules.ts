@@ -6,10 +6,12 @@ import { C2, c2Pads, c2Spec, isC2 } from "./campaign2-rules";
 import type { MapKind, MissionType, Quality, Weather } from "./data";
 import { fbm, riverDist, rng, START_Z, WORLD } from "./terrain";
 import { BASTION, BASTION_SITES } from "./bastion-rules";
+import { HUOLIE_WORLD_SIZE, huolieRoadIndex, huolieSpec } from "./huolie-rules";
+import { newHit } from "./huolie/roads";
 import { DEEP_STRIKE, STRIKE_BASES, STRIKE_PORT } from "./deep-strike-rules";
 import { cityRects, isUrban, urbanFrame, urbanWorldSize, type CityId } from "./caytrue-rules";
 
-export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura" | "kesawan" | "bukit" | "danau" | "padang";
+export type Biome = "tropical" | "desert" | "mountain" | "island" | "sakura" | "kesawan" | "bukit" | "danau" | "padang" | "huolie";
 export type Layer = "tree" | "bush" | "grass" | "rock" | "building" | "fog" | "foam";
 export type SpeciesId =
   | "palm"
@@ -77,6 +79,8 @@ export interface RectZone {
   z1: number;
 }
 export interface Exclusions {
+  /** optional extra test (Huolie roads) */
+  test?: (x: number, z: number) => boolean;
   circles: Zone[];
   rects: RectZone[];
   bound: number;
@@ -102,6 +106,8 @@ const MAP_BIOME: Partial<Record<MapKind, Biome>> = {
   padang: "padang",
   sakuraGrove: "sakura",
   sakuraPeak: "sakura",
+  // Huolie: trees, bamboo and large rocks are drawn by HuolieWorld; the ecosystem adds the ground cover
+  huolie: "huolie",
 };
 const VEG_BIOME: Record<string, Biome> = {
   palm: "island",
@@ -357,6 +363,7 @@ const BIOME_SPECIES: Record<Biome, SpeciesId[]> = {
   bukit: ["tropicalTree", "pine", "villageHouse", "bush", "grass", "rock", "reeds", "valleyFog"],
   danau: ["tropicalTree", "palm", "villageHouse", "reeds", "bush", "grass", "rock", "valleyFog"],
   padang: ["grass", "dryGrass", "bush", "tropicalTree", "villageHouse", "rock"],
+  huolie: ["grass", "dryGrass", "reeds", "valleyFog"],
 };
 
 /** Per-biome adjustments to the shared species table. */
@@ -428,6 +435,13 @@ function tune(biome: Biome, s: Species, mapId: MapKind): Species {
     if (s.id === "bush") { t.perChunk = 16; t.cluster = 0.45; }
     if (s.id === "villageHouse") { t.perChunk = 4; t.cluster = 0.62; }
     if (s.id === "rock") t.perChunk = 5;
+  }
+  if (biome === "huolie") {
+    if (s.id === "grass") { t.perChunk = 150; t.cluster = 0.14; t.maxSlope = 0.6; }
+    if (s.id === "dryGrass") { t.perChunk = 40; t.cluster = 0.4; t.minH = 30; }
+    if (s.id === "bush") { t.perChunk = 48; t.cluster = 0.32; t.maxSlope = 0.7; }
+    if (s.id === "rock") { t.perChunk = 20; t.cluster = 0.35; t.maxSlope = 3; }
+    if (s.id === "reeds") { t.near = "shore"; t.minH = 0.2; t.maxH = 9; t.perChunk = 60; }
   }
   if (biome === "island" && s.id === "palm") {
     t.perChunk = 44;
@@ -581,12 +595,23 @@ export function exclusionsFor(
       rects.push({ x0: -650, x1: 650, z0: -650, z1: 650 }); // hangars / apron
     }
     if (mission.map === "volcano") circles.push({ x: 0, z: 0, r: 280 }); // crater and lava
+    const hs = mission.map === "huolie" ? huolieSpec(mission.id) : null;
+    if (hs) {
+      size = HUOLIE_WORLD_SIZE;
+      hs.airbases.forEach((b) => circles.push({ x: b.x, z: b.z, r: b.runwayLen * 0.62 + 70 }));
+      hs.villages.forEach((v) => circles.push({ x: v.x, z: v.z, r: v.radius + 30 }));
+      hs.ruins.forEach((u) => circles.push({ x: u.x, z: u.z, r: u.radius + 30 }));
+      const idx = huolieRoadIndex(hs);
+      const hit = newHit();
+      return { circles, rects, bound: size / 2 - 60, test: (x, z) => { const h = idx.nearest(x, z, hit); return !!h && h.edge < 4; } };
+    }
   }
   return { circles, rects, bound: size / 2 - 60 };
 }
 
 export function isExcluded(x: number, z: number, ex: Exclusions) {
   if (Math.abs(x) > ex.bound || Math.abs(z) > ex.bound) return true;
+  if (ex.test?.(x, z)) return true;
   for (const r of ex.rects) if (x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) return true;
   for (const c of ex.circles) {
     const dx = x - c.x,

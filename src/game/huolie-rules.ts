@@ -4,6 +4,8 @@
  * timeline, and squadron tank-evasion rules so simulation and Vitest tests share the same logic.
  */
 
+import { RoadIndex, carveRoad, joinNetwork, layRoad, makeRouteGrid, newHit, roadGraph, type RoadNode, type RoadPath } from "./huolie/roads";
+
 export const HUOLIE_WORLD_SIZE = 18000;
 export const HUOLIE_INTRO_LEN = 12;
 
@@ -94,6 +96,8 @@ export interface HuolieSpec {
   bambooGroves: HuolieBambooGrove[];
   forests: HuolieForest[];
   roads: HuolieRoad[];
+  /** Terrain-following road network (spline samples with smoothed deck heights and bridge spans). */
+  roadPaths: RoadPath[];
   /** Focal bamboo grove positioned for the opening dive cinematic. */
   cineGrove: { x: number; z: number };
 }
@@ -377,19 +381,33 @@ export function huolieSpec(missionId: number): HuolieSpec | null {
     });
   }
 
-  // Narrow roads & pathways linking airbases, villages, and ruined towns
-  const roads: HuolieRoad[] = [];
-  const nodes: { x: number; z: number }[] = [
-    ...airbases.map((b) => ({ x: b.x, z: b.z })),
-    ...villages.slice(0, 4).map((v) => ({ x: v.x, z: v.z })),
-    ...ruins.slice(0, 3).map((d) => ({ x: d.x, z: d.z })),
+  // Connected road network: airbase access roads, village streets and ruined-town links (MST + short loops)
+  const padOf = (b: HuolieAirbase) => ({ x: b.x, z: b.z, r: b.runwayLen * 0.62 + 40 });
+  const nodes: RoadNode[] = [
+    ...airbases.map((b) => {
+      const a = airbaseAccess(b);
+      return { x: a.x, z: a.z, kind: "base" as const, avoid: padOf(b) };
+    }),
+    ...villages.map((v) => ({ x: v.x, z: v.z, kind: "village" as const })),
+    ...ruins.map((d) => ({ x: d.x, z: d.z, kind: "ruin" as const })),
   ];
-  for (let i = 0; i < nodes.length - 1; i++) {
-    const a = nodes[i]!;
-    const b = nodes[i + 1]!;
-    if (Math.hypot(b.x - a.x, b.z - a.z) < 9500) {
-      roads.push({ x0: a.x, z0: a.z, x1: b.x, z1: b.z, width: 16 + (i % 2) * 6 });
-    }
+  const padGround = makeBaseHeight({ seed: cfg.seed, ridgeAngle, mountainAmp: cfg.mountainAmp, riverAmp, riverFreq, riverOffset, karstPeaks, airbases, villages, ruins });
+  const grid = makeRouteGrid(padGround, HUOLIE_WORLD_SIZE * 0.9, 60, airbases.map(padOf));
+  const roads: HuolieRoad[] = [];
+  const roadPaths: RoadPath[] = [];
+  roadGraph(nodes, 1 + Math.floor(cfg.villages / 4)).forEach(([ia, ib], k) => {
+    const a = nodes[ia]!, b = nodes[ib]!;
+    const major = a.kind === "base" || b.kind === "base";
+    const minor = k >= nodes.length - 1; // loop links are narrow gravel roads
+    const width = minor ? 7 : major ? 13 : 10;
+    roads.push({ x0: a.x, z0: a.z, x1: b.x, z1: b.z, width });
+    roadPaths.push(...joinNetwork(roadPaths, layRoad(a, b, padGround, grid, width, minor ? 1 : 0)));
+  });
+  // straight taxiway spur from each access point to the hangar line
+  for (const b of airbases) {
+    const a = airbaseAccess(b);
+    const e = airbaseLocal(b, b.runwayW * 0.5 + (b.runwayW * 0.4 + 19) * 0.5, -b.runwayLen * 0.3);
+    roadPaths.push(...joinNetwork(roadPaths, layRoad({ x: a.x, z: a.z, kind: "base" }, { x: e.x, z: e.z, kind: "base" }, padGround, null, 12, 0)));
   }
 
   const spec: HuolieSpec = {
@@ -410,14 +428,28 @@ export function huolieSpec(missionId: number): HuolieSpec | null {
     bambooGroves,
     forests,
     roads,
+    roadPaths,
     cineGrove,
   };
   SPEC_CACHE.set(missionId, spec);
   return spec;
 }
 
-/** Deterministic terrain heightfield for a Huolie mission with flattened pads for bases/villages/ruins. */
-export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => number {
+type HeightSpec = Pick<HuolieSpec, "seed" | "ridgeAngle" | "mountainAmp" | "riverAmp" | "riverFreq" | "riverOffset" | "karstPeaks" | "airbases" | "villages" | "ruins">;
+
+/** World position of a point given in an airbase's local frame (x across the runway, z along it). */
+export function airbaseLocal(b: HuolieAirbase, lx: number, lz: number) {
+  const cy = Math.cos(b.yaw), sy = Math.sin(b.yaw);
+  return { x: b.x + lx * cy + lz * sy, z: b.z - lx * sy + lz * cy };
+}
+
+/** Where the access road meets an airbase: just past the runway end on the hangar side. */
+export function airbaseAccess(b: HuolieAirbase) {
+  return airbaseLocal(b, b.runwayW * 0.5 + (b.runwayW * 0.4 + 19) * 0.5, -(b.runwayLen * 0.62 + 70));
+}
+
+/** Terrain with flattened pads for bases/villages/ruins, before the roads are carved in. */
+export function makeBaseHeight(spec: HeightSpec): (x: number, z: number) => number {
   return (x: number, z: number) => {
     let h = rawTerrain(
       x,
@@ -438,8 +470,10 @@ export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => nu
       const dz = z - b.z;
       const d = Math.hypot(dx, dz);
       const rPad = b.runwayLen * 0.62;
-      if (d < rPad + 220) {
-        const w = 1 - smooth((d - rPad) / 220);
+      // the shoulder widens with the height difference so pads blend into the hills instead of sitting in pits
+      const bw = Math.max(220, Math.min(900, Math.abs(h - b.y) * 3.2));
+      if (d < rPad + bw) {
+        const w = 1 - smooth((d - rPad) / bw);
         h = h * (1 - w) + b.y * w;
       }
     }
@@ -448,8 +482,9 @@ export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => nu
     for (let i = 0; i < spec.villages.length; i++) {
       const v = spec.villages[i]!;
       const d = Math.hypot(x - v.x, z - v.z);
-      if (d < v.radius + 140) {
-        const w = 1 - smooth((d - v.radius) / 140);
+      const bw = Math.max(140, Math.min(700, Math.abs(h - v.y) * 3));
+      if (d < v.radius + bw) {
+        const w = 1 - smooth((d - v.radius) / bw);
         h = h * (1 - w * 0.92) + v.y * (w * 0.92);
       }
     }
@@ -458,14 +493,31 @@ export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => nu
     for (let i = 0; i < spec.ruins.length; i++) {
       const u = spec.ruins[i]!;
       const d = Math.hypot(x - u.x, z - u.z);
-      if (d < u.radius + 160) {
-        const w = 1 - smooth((d - u.radius) / 160);
+      const bw = Math.max(160, Math.min(700, Math.abs(h - u.y) * 3));
+      if (d < u.radius + bw) {
+        const w = 1 - smooth((d - u.radius) / bw);
         h = h * (1 - w * 0.92) + u.y * (w * 0.92);
       }
     }
 
     return h;
   };
+}
+
+const ROAD_INDEX = new WeakMap<HuolieSpec, RoadIndex>();
+/** Spatial index over a mission's road network (built once, shared by the height field and props). */
+export function huolieRoadIndex(spec: HuolieSpec): RoadIndex {
+  let idx = ROAD_INDEX.get(spec);
+  if (!idx) ROAD_INDEX.set(spec, (idx = new RoadIndex(spec.roadPaths ?? [])));
+  return idx;
+}
+
+/** Deterministic terrain heightfield for a Huolie mission: flattened pads plus the carved road beds. */
+export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => number {
+  const base = makeBaseHeight(spec);
+  const idx = huolieRoadIndex(spec);
+  const hit = newHit();
+  return (x: number, z: number) => carveRoad(base(x, z), idx.nearest(x, z, hit));
 }
 
 /** True when (x, z) is inside any airbase, village, or ruined district footprint (keeps stray trees out). */

@@ -1,603 +1,510 @@
-import { useEffect, useMemo } from "react";
+/**
+ * Huolie (Missions 50–60) environment renderer.
+ *
+ * - Forests, bamboo stands, shrubs and rocks stream in 400 m chunks around the camera (deterministic scatter,
+ *   time-sliced generation), drawn as GPU-instanced detailed models near the camera and cheap LOD models
+ *   further out, with per-chunk frustum culling and distance thinning; distant forest is carried by the
+ *   terrain's canopy tint.
+ * - Villages (cottages, two-storey houses, courtyard houses, barns, huts, abandoned houses, pagodas) and ruined
+ *   towns are fitted to the ground with stone plinths so nothing floats; airbases keep their original layout.
+ * - Roads are terrain-following ribbons with shoulders and bridges built from the road network.
+ */
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { World } from "./world";
 import type { Quality } from "./data";
-import type { HuolieSpec } from "./huolie-rules";
+import { huolieRoadIndex, type HuolieSpec } from "./huolie-rules";
+import {
+  barkTextures, bambooTexture, concreteTextures, foliageAtlas, metalTextures, plasterTextures, rockTextures,
+  roadTextures, roofTextures, runwayTextures, timberTextures,
+} from "./huolie/textures";
+import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockModel, rubbleModel, ruinModel, shrub, tankModel, type Model, type Slot } from "./huolie/models";
+import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
+import { buildRoadTiles } from "./huolie/road-mesh";
 
-function rand(seed: number) {
-  let s = Math.max(1, seed % 2147483647);
-  return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
-}
+const QCFG: Record<Quality, { tex: number; hi: number; far: number; capHi: number; capLo: number; density: number; shadow: boolean; static: number }> = {
+  low: { tex: 256, hi: 150, far: 1700, capHi: 260, capLo: 4500, density: 0.45, shadow: false, static: 500 },
+  medium: { tex: 256, hi: 260, far: 2500, capHi: 520, capLo: 9000, density: 0.65, shadow: false, static: 750 },
+  high: { tex: 512, hi: 420, far: 3300, capHi: 1100, capLo: 18000, density: 0.85, shadow: true, static: 1000 },
+  ultra: { tex: 512, hi: 620, far: 4200, capHi: 1900, capLo: 30000, density: 1, shadow: true, static: 1300 },
+};
 
-function makeCanvas(res: number) {
-  const c = document.createElement("canvas");
-  c.width = c.height = res;
-  return c;
-}
+// ------------------------------------------------------------------ materials
+type Mats = Record<Slot, THREE.Material> & { bambooLeaf: THREE.Material; shrubLeaf: THREE.Material; asphalt: THREE.Material; dirt: THREE.Material; runway: THREE.Material; plinth: THREE.Material; apron: THREE.Material };
 
-/** Procedural canvas texture for traditional Chinese village plaster/brick walls & wooden shutters. */
-function villageWallTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5101);
-  g.fillStyle = "#d9cfbe";
-  g.fillRect(0, 0, res, res);
-  for (let i = 0; i < res * 12; i++) {
-    g.fillStyle = r() < 0.5 ? "rgba(90,72,54,0.06)" : "rgba(255,250,240,0.08)";
-    g.fillRect(r() * res, r() * res, 3, 3);
-  }
-  // dark timber framing
-  g.fillStyle = "#4d2f22";
-  g.fillRect(0, 0, res, res * 0.08);
-  g.fillRect(0, res * 0.92, res, res * 0.08);
-  for (let x = 0; x < res; x += res / 4) g.fillRect(x, 0, res * 0.04, res);
-  // lattice windows
-  for (let i = 0; i < 4; i++) {
-    const wx = i * (res / 4) + res * 0.08;
-    const wy = res * 0.34;
-    const ww = res * 0.13;
-    const wh = res * 0.28;
-    g.fillStyle = "#3b2319";
-    g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
-    g.fillStyle = r() < 0.45 ? "#e9b86c" : "#262830";
-    g.fillRect(wx, wy, ww, wh);
-    g.strokeStyle = "#4a2c1e";
-    g.lineWidth = 2;
-    g.strokeRect(wx + ww * 0.25, wy, ww * 0.5, wh);
-    g.beginPath();
-    g.moveTo(wx, wy + wh * 0.5);
-    g.lineTo(wx + ww, wy + wh * 0.5);
-    g.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for damaged/ruined urban concrete buildings with scorch marks & broken windows. */
-function ruinConcreteTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5209);
-  g.fillStyle = "#6e6a63";
-  g.fillRect(0, 0, res, res);
-  for (let i = 0; i < res * 18; i++) {
-    const v = 70 + Math.floor(r() * 65);
-    g.fillStyle = `rgba(${v},${v - 2},${v - 6},${0.22})`;
-    g.fillRect(r() * res, r() * res, 4, 4);
-  }
-  // Vertical soot & blast streaks
-  for (let i = 0; i < 14; i++) {
-    const sx = r() * res;
-    const grad = g.createLinearGradient(sx, 0, sx, res);
-    grad.addColorStop(0, "rgba(25,22,20,0.48)");
-    grad.addColorStop(1, "rgba(25,22,20,0)");
-    g.fillStyle = grad;
-    g.fillRect(sx, 0, 10 + r() * 20, res * (0.4 + r() * 0.5));
-  }
-  // Shattered window grid
-  const rows = 5;
-  const cols = 4;
-  for (let f = 0; f < rows; f++) {
-    for (let b = 0; b < cols; b++) {
-      const x = (b + 0.2) * (res / cols);
-      const y = (f + 0.2) * (res / rows);
-      const w = (res / cols) * 0.6;
-      const h = (res / rows) * 0.55;
-      g.fillStyle = r() < 0.72 ? "#1e1d1c" : "#38414a";
-      g.fillRect(x, y, w, h);
-      if (r() < 0.35) {
-        // exposed rebar lines
-        g.strokeStyle = "#4d3527";
-        g.lineWidth = 2;
-        g.beginPath();
-        g.moveTo(x + w * 0.2, y);
-        g.lineTo(x + w * 0.35, y + h);
-        g.stroke();
-      }
-    }
-  }
-  // Horizontal floor slab cracks
-  g.strokeStyle = "rgba(35,32,28,0.65)";
-  g.lineWidth = 2;
-  for (let i = 0; i < 9; i++) {
-    g.beginPath();
-    let cx = r() * res;
-    let cy = r() * res;
-    g.moveTo(cx, cy);
-    for (let s = 0; s < 4; s++) {
-      cx += (r() - 0.5) * 40;
-      cy += (r() - 0.5) * 28;
-      g.lineTo(cx, cy);
-    }
-    g.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for narrow Chinese roads & pathways (weathered asphalt + ochre dust shoulders). */
-function roadTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5303);
-  g.fillStyle = "#5c5342"; // dusty shoulder
-  g.fillRect(0, 0, res, res);
-  g.fillStyle = "#3f4144";
-  g.fillRect(res * 0.14, 0, res * 0.72, res);
-  for (let i = 0; i < res * 22; i++) {
-    const shade = 52 + Math.floor(r() * 44);
-    g.fillStyle = `rgba(${shade},${shade},${shade},0.35)`;
-    g.fillRect(r() * res, r() * res, 2, 2);
-  }
-  // faded yellow center dashes
-  g.fillStyle = "rgba(214,179,92,0.72)";
-  for (let y = 0; y < res; y += res / 4) {
-    g.fillRect(res * 0.485, y + 6, res * 0.03, res * 0.14);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for segmented tall bamboo stalks (nodes + subtle vertical fibers). */
-function bambooTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5407);
-  const grad = g.createLinearGradient(0, 0, res, 0);
-  grad.addColorStop(0, "#3b5f2a");
-  grad.addColorStop(0.5, "#689844");
-  grad.addColorStop(1, "#355524");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, res, res);
-  // vertical fibers
-  for (let i = 0; i < 60; i++) {
-    g.fillStyle = r() < 0.5 ? "rgba(180,220,120,0.14)" : "rgba(25,45,15,0.16)";
-    g.fillRect(r() * res, 0, 2, res);
-  }
-  // horizontal bamboo nodes/rings
-  for (let y = 0; y < res; y += res / 6) {
-    g.fillStyle = "#c9d48d";
-    g.fillRect(0, y, res, 4);
-    g.fillStyle = "#2b421c";
-    g.fillRect(0, y + 4, res, 3);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for karst rock / mountain cliff strata & moss. */
-function rockStrataTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5507);
-  g.fillStyle = "#6c6960";
-  g.fillRect(0, 0, res, res);
-  for (let y = 0; y < res; y += 6) {
-    const shade = 82 + Math.floor(Math.sin(y * 0.08) * 18 + (r() - 0.5) * 18);
-    g.fillStyle = `rgb(${shade},${shade - 2},${shade - 8})`;
-    g.fillRect(0, y, res, 6);
-  }
-  // subtle moss patches
-  for (let i = 0; i < 36; i++) {
-    g.fillStyle = `rgba(${68 + Math.floor(r() * 25)},${100 + Math.floor(r() * 28)},${52 + Math.floor(r() * 18)},0.35)`;
-    g.beginPath();
-    g.ellipse(r() * res, r() * res, 10 + r() * 24, 5 + r() * 10, 0, 0, Math.PI * 2);
-    g.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for military runways & concrete aprons. */
-function runwayTexture(res = 512) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5623);
-  g.fillStyle = "#3c4044";
-  g.fillRect(0, 0, res, res);
-  for (let i = 0; i < res * 26; i++) {
-    const v = 50 + Math.floor(r() * 32);
-    g.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    g.fillRect(r() * res, r() * res, 2, 2);
-  }
-  // edge stripes
-  g.fillStyle = "#d8d4c8";
-  g.fillRect(res * 0.06, 0, res * 0.025, res);
-  g.fillRect(res * 0.915, 0, res * 0.025, res);
-  // center dashed line
-  for (let y = 16; y < res; y += res / 8) {
-    g.fillRect(res * 0.488, y, res * 0.024, res * 0.075);
-  }
-  // threshold piano keys
-  for (let i = 0; i < 6; i++) {
-    const x = res * (0.14 + i * 0.125);
-    g.fillRect(x, res * 0.03, res * 0.06, res * 0.08);
-    g.fillRect(x, res * 0.89, res * 0.06, res * 0.08);
-  }
-  // tire skid marks
-  g.fillStyle = "rgba(18,18,20,0.28)";
-  g.fillRect(res * 0.36, res * 0.12, res * 0.08, res * 0.76);
-  g.fillRect(res * 0.56, res * 0.12, res * 0.08, res * 0.76);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** Procedural canvas texture for military hangar corrugated steel with subtle weathering. */
-function hangarTexture(res = 256) {
-  const c = makeCanvas(res);
-  const g = c.getContext("2d")!;
-  const r = rand(5711);
-  g.fillStyle = "#5c645c";
-  g.fillRect(0, 0, res, res);
-  for (let x = 0; x < res; x += 6) {
-    g.fillStyle = x % 12 === 0 ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.12)";
-    g.fillRect(x, 0, 3, res);
-  }
-  // red-ochre base band marking
-  g.fillStyle = "#8a2f26";
-  g.fillRect(0, res * 0.72, res, res * 0.09);
-  for (let i = 0; i < 40; i++) {
-    g.fillStyle = "rgba(28,30,26,0.18)";
-    g.fillRect(r() * res, r() * res, 8 + r() * 20, 4 + r() * 14);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function buildMatrices(spec: HuolieSpec, height: (x: number, z: number) => number, densityScale: number) {
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const pos = new THREE.Vector3();
-  const scl = new THREE.Vector3();
-  const euler = new THREE.Euler();
-
-  const villageWalls: THREE.Matrix4[] = [];
-  const villageRoofs: THREE.Matrix4[] = [];
-  const pagodas: THREE.Matrix4[] = [];
-  const ruinBlocks: THREE.Matrix4[] = [];
-  const rubble: THREE.Matrix4[] = [];
-  const bambooStalks: THREE.Matrix4[] = [];
-  const bambooCrowns: THREE.Matrix4[] = [];
-  const treeTrunks: THREE.Matrix4[] = [];
-  const treeCrowns: THREE.Matrix4[] = [];
-  const karstRocks: THREE.Matrix4[] = [];
-  const hangars: THREE.Matrix4[] = [];
-  const depots: THREE.Matrix4[] = [];
-  const roadSegs: THREE.Matrix4[] = [];
-
-  // Villages
-  for (const v of spec.villages) {
-    const r = rand(v.seed);
-    for (let i = 0; i < v.houses; i++) {
-      const a = r() * Math.PI * 2;
-      const dist = 24 + r() * v.radius * 0.85;
-      const x = v.x + Math.cos(a) * dist;
-      const z = v.z + Math.sin(a) * dist;
-      const y = height(x, z);
-      const w = 14 + r() * 14;
-      const h = 8 + r() * 9;
-      const d = 12 + r() * 12;
-      euler.set(0, r() * Math.PI, 0);
-      q.setFromEuler(euler);
-      pos.set(x, y + h * 0.5 - 0.5, z);
-      scl.set(w, h, d);
-      villageWalls.push(m.clone().compose(pos, q, scl));
-
-      pos.set(x, y + h + 2.4, z);
-      scl.set(w * 0.85, 5.5 + r() * 2.5, d * 0.85);
-      villageRoofs.push(m.clone().compose(pos, q, scl));
-    }
-    if (v.hasPagoda) {
-      const y = height(v.x, v.z);
-      for (let tier = 0; tier < 4; tier++) {
-        const s = 1 - tier * 0.2;
-        euler.set(0, Math.PI / 4, 0);
-        q.setFromEuler(euler);
-        pos.set(v.x, y + 6 + tier * 9, v.z);
-        scl.set(20 * s, 9, 20 * s);
-        pagodas.push(m.clone().compose(pos, q, scl));
-      }
-    }
-  }
-
-  // Destroyed urban districts
-  for (const u of spec.ruins) {
-    const r = rand(u.seed);
-    for (let i = 0; i < u.blocks; i++) {
-      const a = r() * Math.PI * 2;
-      const dist = 16 + r() * u.radius * 0.9;
-      const x = u.x + Math.cos(a) * dist;
-      const z = u.z + Math.sin(a) * dist;
-      const y = height(x, z);
-      const w = 16 + r() * 22;
-      const h = 14 + r() * 44;
-      const d = 16 + r() * 22;
-      euler.set((r() - 0.5) * 0.14, r() * Math.PI, (r() - 0.5) * 0.14);
-      q.setFromEuler(euler);
-      pos.set(x, y + h * 0.5 - 2, z);
-      scl.set(w, h, d);
-      ruinBlocks.push(m.clone().compose(pos, q, scl));
-
-      // surrounding rubble mound
-      euler.set(r() * 0.5, r() * Math.PI, r() * 0.5);
-      q.setFromEuler(euler);
-      pos.set(x + (r() - 0.5) * 20, y + 1.5, z + (r() - 0.5) * 20);
-      scl.set(10 + r() * 14, 3 + r() * 5, 10 + r() * 14);
-      rubble.push(m.clone().compose(pos, q, scl));
-    }
-  }
-
-  // Bamboo groves (stalks + leafy canopy crowns; grove 0 is ultra-dense for the intro shot)
-  for (const g of spec.bambooGroves) {
-    const r = rand(g.seed);
-    const count = g.id === 0 ? Math.max(95, Math.round(g.density * densityScale)) : Math.max(24, Math.round(g.density * densityScale));
-    for (let i = 0; i < count; i++) {
-      const a = r() * Math.PI * 2;
-      const dist = g.id === 0 ? 10 + Math.sqrt(r()) * g.radius : Math.sqrt(r()) * g.radius;
-      const x = g.x + Math.cos(a) * dist;
-      const z = g.z + Math.sin(a) * dist;
-      const y = height(x, z);
-      const h = 28 + r() * 26;
-      const rad = 0.65 + r() * 0.55;
-      euler.set((r() - 0.5) * 0.09, r() * Math.PI, (r() - 0.5) * 0.09);
-      q.setFromEuler(euler);
-      pos.set(x, y + h * 0.5 - 1, z);
-      scl.set(rad, h, rad);
-      bambooStalks.push(m.clone().compose(pos, q, scl));
-
-      pos.set(x, y + h - 3, z);
-      const cRad = 5.5 + r() * 4.5;
-      scl.set(cRad, 4.2 + r() * 2.8, cRad);
-      bambooCrowns.push(m.clone().compose(pos, q, scl));
-    }
-  }
-
-  // Dense mountain forests
-  for (const f of spec.forests) {
-    const r = rand(f.seed);
-    const count = Math.max(18, Math.round(f.density * densityScale));
-    for (let i = 0; i < count; i++) {
-      const a = r() * Math.PI * 2;
-      const dist = Math.sqrt(r()) * f.radius;
-      const x = f.x + Math.cos(a) * dist;
-      const z = f.z + Math.sin(a) * dist;
-      const y = height(x, z);
-      if (y < 6) continue;
-      const h = 16 + r() * 20;
-      euler.set(0, r() * Math.PI, 0);
-      q.setFromEuler(euler);
-      pos.set(x, y + h * 0.32, z);
-      scl.set(1.4, h * 0.65, 1.4);
-      treeTrunks.push(m.clone().compose(pos, q, scl));
-
-      pos.set(x, y + h * 0.8, z);
-      const cw = 8 + r() * 7;
-      scl.set(cw, h * 0.75, cw);
-      treeCrowns.push(m.clone().compose(pos, q, scl));
-    }
-  }
-
-  // Karst boulders / rocky outcrops framing peaks
-  for (let i = 0; i < spec.karstPeaks.length; i++) {
-    const k = spec.karstPeaks[i]!;
-    const y = height(k.x, k.z);
-    euler.set(0, i * 1.1, 0);
-    q.setFromEuler(euler);
-    pos.set(k.x, y - 8, k.z);
-    scl.set(k.r * 0.42, k.h * 0.35, k.r * 0.38);
-    karstRocks.push(m.clone().compose(pos, q, scl));
-  }
-
-  // Military airbase hangars & fuel depots
-  for (const b of spec.airbases) {
-    const cy = Math.cos(b.yaw);
-    const sy = Math.sin(b.yaw);
-    euler.set(0, b.yaw, 0);
-    q.setFromEuler(euler);
-    for (let i = 0; i < b.hangars; i++) {
-      const lx = b.runwayW * 0.9 + 36;
-      const lz = (i - (b.hangars - 1) * 0.5) * 62;
-      const wx = b.x + lx * cy + lz * sy;
-      const wz = b.z - lx * sy + lz * cy;
-      pos.set(wx, b.y + 8, wz);
-      scl.set(34, 16, 44);
-      hangars.push(m.clone().compose(pos, q, scl));
-    }
-    for (let i = 0; i < 3; i++) {
-      const lx = -(b.runwayW * 0.9 + 32);
-      const lz = -70 + i * 54;
-      const wx = b.x + lx * cy + lz * sy;
-      const wz = b.z - lx * sy + lz * cy;
-      pos.set(wx, b.y + 6, wz);
-      scl.set(16, 12, 16);
-      depots.push(m.clone().compose(pos, q, scl));
-    }
-  }
-
-  // Narrow roads & pathways sampled along terrain height
-  for (const rd of spec.roads) {
-    const dx = rd.x1 - rd.x0;
-    const dz = rd.z1 - rd.z0;
-    const len = Math.hypot(dx, dz);
-    const steps = Math.max(4, Math.min(28, Math.round(len / 140)));
-    const yaw = Math.atan2(dx, dz);
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps;
-      const t1 = (i + 1) / steps;
-      const mx = rd.x0 + dx * ((t0 + t1) * 0.5);
-      const mz = rd.z0 + dz * ((t0 + t1) * 0.5);
-      const y0 = height(rd.x0 + dx * t0, rd.z0 + dz * t0);
-      const y1 = height(rd.x0 + dx * t1, rd.z0 + dz * t1);
-      const segLen = len / steps;
-      const pitch = -Math.atan2(y1 - y0, segLen);
-      euler.set(pitch, yaw, 0, "YXZ");
-      q.setFromEuler(euler);
-      pos.set(mx, (y0 + y1) * 0.5 + 1.2, mz);
-      scl.set(rd.width, 0.8, segLen + 8);
-      roadSegs.push(m.clone().compose(pos, q, scl));
-    }
-  }
-
-  return {
-    villageWalls,
-    villageRoofs,
-    pagodas,
-    ruinBlocks,
-    rubble,
-    bambooStalks,
-    bambooCrowns,
-    treeTrunks,
-    treeCrowns,
-    karstRocks,
-    hangars,
-    depots,
-    roadSegs,
+/** Wind sway for instanced foliage: bends with height², flutters leaves along their normals. */
+function withWind(m: THREE.MeshStandardMaterial, time: { value: number }, amp: number, refH: number, flutter: number, translucent = 0) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms["uWindT"] = time;
+    // thin leaves let light through: lift the shaded undersides instead of rendering them black
+    if (translucent > 0)
+      sh.fragmentShader = sh.fragmentShader.replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * vec3(0.9, 1.0, 0.55) * ${translucent.toFixed(2)};`,
+      );
+    sh.vertexShader = "uniform float uWindT;\n" + sh.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      {
+        #ifdef USE_INSTANCING
+          vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #else
+          vec3 ip = vec3(0.0);
+        #endif
+        float hh = clamp(position.y / ${refH.toFixed(1)}, 0.0, 1.5);
+        float ph = uWindT * 1.1 + ip.x * 0.043 + ip.z * 0.037;
+        float gust = 0.6 + 0.4 * sin(uWindT * 0.31 + ip.x * 0.002);
+        transformed.x += sin(ph) * hh * hh * ${amp.toFixed(2)} * gust;
+        transformed.z += cos(ph * 0.83) * hh * hh * ${(amp * 0.7).toFixed(2)} * gust;
+        transformed += objectNormal * sin(uWindT * 4.3 + position.x * 1.7 + position.z * 1.3) * ${flutter.toFixed(3)} * hh;
+      }`,
+    );
   };
+  m.customProgramCacheKey = () => `huolie-wind-${amp}-${refH}-${flutter}-${translucent}`;
+  return m;
 }
 
-function Instanced({
-  geometry,
-  material,
-  matrices,
-  castShadow = false,
-  receiveShadow = true,
-}: {
-  geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-  matrices: THREE.Matrix4[];
-  castShadow?: boolean;
-  receiveShadow?: boolean;
-}) {
-  const mesh = useMemo(() => {
-    const im = new THREE.InstancedMesh(geometry, material, Math.max(1, matrices.length));
-    im.castShadow = castShadow;
-    im.receiveShadow = receiveShadow;
-    for (let i = 0; i < matrices.length; i++) im.setMatrixAt(i, matrices[i]!);
-    im.count = matrices.length;
-    im.instanceMatrix.needsUpdate = true;
-    im.frustumCulled = false;
-    return im;
-  }, [geometry, material, matrices, castShadow, receiveShadow]);
-
-  useEffect(() => () => {
-    mesh.dispose();
-  }, [mesh]);
-
-  if (!matrices.length) return null;
-  return <primitive object={mesh} />;
+/**
+ * Surface decals (roads, runway, apron) sit a few decimetres above carved ground, but the coarse distant terrain
+ * mesh interpolates between 40–50 m vertices and can bulge over them. Scaling the view-space position toward
+ * the camera keeps the decal at the same pixel while winning the depth test by a margin that grows with range.
+ */
+function withDepthPull<T extends THREE.Material>(m: T): T {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace(
+      "#include <project_vertex>",
+      `#include <project_vertex>
+      {
+        float dl = max(length(mvPosition.xyz), 1.0);
+        mvPosition.xyz *= 1.0 - min(0.2, (0.25 + dl * 0.004) / dl);
+        gl_Position = projectionMatrix * mvPosition;
+      }`,
+    );
+  };
+  m.customProgramCacheKey = () => "huolie-depth-pull";
+  return m;
 }
 
+function makeMaterials(res: number, time: { value: number }) {
+  const bark = barkTextures(res);
+  bark.map.repeat.set(1, 1);
+  const atlas = foliageAtlas(res * 2);
+  const rock = rockTextures(res);
+  const plaster = plasterTextures(res);
+  const roof = roofTextures(res);
+  const timber = timberTextures(res);
+  const concrete = concreteTextures(res);
+  const metal = metalTextures(res);
+  const road = roadTextures(res);
+  const runway = runwayTextures(res * 2);
+  runway.map.wrapS = runway.normalMap.wrapS = THREE.ClampToEdgeWrapping;
+  const bambooTex = bambooTexture(res);
+  const textures = [bark.map, bark.normalMap, atlas.map, atlas.alpha, rock.map, rock.normalMap, plaster.map, plaster.normalMap, roof.map, roof.normalMap, timber.map, timber.normalMap, concrete.map, concrete.normalMap, metal.map, metal.normalMap, road.asphalt.map, road.asphalt.normalMap, road.dirt.map, road.dirt.normalMap, runway.map, runway.normalMap, bambooTex];
+  const leaf = (amp: number, h: number, fl: number) =>
+    withWind(new THREE.MeshStandardMaterial({ map: atlas.map, alphaMap: atlas.alpha, alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 0 }), time, amp, h, fl, 0.4);
+  const roadMat = (s: { map: THREE.Texture; normalMap: THREE.Texture }, rough: number) =>
+    withDepthPull(new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), roughness: rough, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  const mats: Mats = {
+    bark: withWind(new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normalMap, vertexColors: true, roughness: 0.95 }), time, 0.25, 22, 0),
+    leaf: leaf(0.45, 18, 0.06),
+    bambooLeaf: leaf(1.4, 20, 0.08),
+    shrubLeaf: leaf(0.08, 2, 0.04),
+    canopy: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }),
+    bamboo: withWind(new THREE.MeshStandardMaterial({ map: bambooTex, vertexColors: true, roughness: 0.48, metalness: 0.02 }), time, 1.4, 20, 0),
+    rock: new THREE.MeshStandardMaterial({ map: rock.map, normalMap: rock.normalMap, normalScale: new THREE.Vector2(1.2, 1.2), vertexColors: true, roughness: 0.9 }),
+    plaster: new THREE.MeshStandardMaterial({ map: plaster.map, normalMap: plaster.normalMap, vertexColors: true, roughness: 0.9 }),
+    timber: new THREE.MeshStandardMaterial({ map: timber.map, normalMap: timber.normalMap, vertexColors: true, roughness: 0.82 }),
+    roof: new THREE.MeshStandardMaterial({ map: roof.map, normalMap: roof.normalMap, normalScale: new THREE.Vector2(1.3, 1.3), vertexColors: true, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide }),
+    glass: new THREE.MeshStandardMaterial({ color: "#1d2126", vertexColors: true, roughness: 0.2, metalness: 0.3 }),
+    stone: new THREE.MeshStandardMaterial({ map: rock.map, normalMap: rock.normalMap, color: "#b8b2a6", vertexColors: true, roughness: 0.92 }),
+    concrete: new THREE.MeshStandardMaterial({ map: concrete.map, normalMap: concrete.normalMap, vertexColors: true, roughness: 0.94, side: THREE.DoubleSide }),
+    metal: new THREE.MeshStandardMaterial({ map: metal.map, normalMap: metal.normalMap, vertexColors: true, roughness: 0.55, metalness: 0.45, side: THREE.DoubleSide }),
+    red: new THREE.MeshStandardMaterial({ color: "#8e2d24", vertexColors: true, roughness: 0.55, metalness: 0.05 }),
+    asphalt: roadMat(road.asphalt, 0.9),
+    dirt: roadMat(road.dirt, 0.97),
+    runway: withDepthPull(new THREE.MeshStandardMaterial({ map: runway.map, normalMap: runway.normalMap, roughness: 0.86, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })),
+    apron: withDepthPull(new THREE.MeshStandardMaterial({ map: concrete.map, normalMap: concrete.normalMap, color: "#9a978f", roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })),
+    plinth: new THREE.MeshStandardMaterial({ map: rock.map, normalMap: rock.normalMap, color: "#a8a196", roughness: 0.93 }),
+  };
+  return { mats, textures };
+}
+
+// ------------------------------------------------------------------ instanced LOD groups
+/**
+ * One InstancedMesh per (model variant, lod, material slot); meshes of the same variant/lod share their
+ * instance matrix and colour buffers, so each instance is written once.
+ */
+class LodGroup {
+  readonly group = new THREE.Group();
+  private sets: { attr: THREE.InstancedBufferAttribute; col: THREE.InstancedBufferAttribute; meshes: THREE.InstancedMesh[]; cap: number; n: number }[][] = [];
+  constructor(models: Model[], slotMat: (slot: Slot) => THREE.Material, capHi: number, capLo: number, shadow: boolean) {
+    models.forEach((md) => {
+      const per: (typeof this.sets)[number] = [];
+      ([md.hi, md.lo] as const).forEach((parts, lod) => {
+        const cap = Math.max(1, lod === 0 ? capHi : capLo);
+        const attr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 16), 16);
+        attr.setUsage(THREE.DynamicDrawUsage);
+        const col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
+        col.setUsage(THREE.DynamicDrawUsage);
+        const meshes: THREE.InstancedMesh[] = [];
+        for (const [slot, geo] of Object.entries(parts) as [Slot, THREE.BufferGeometry][]) {
+          const im = new THREE.InstancedMesh(geo, slotMat(slot), cap);
+          im.instanceMatrix = attr;
+          im.instanceColor = col;
+          im.count = 0;
+          im.frustumCulled = false; // culled per chunk on the CPU
+          im.castShadow = shadow && lod === 0;
+          im.receiveShadow = true;
+          meshes.push(im);
+          this.group.add(im);
+        }
+        per.push({ attr, col, meshes, cap, n: 0 });
+      });
+      this.sets.push(per);
+    });
+  }
+  begin() {
+    for (const per of this.sets) for (const s of per) s.n = 0;
+  }
+  /** yaw-rotated, uniformly scaled instance; returns false when the bucket is full */
+  push(variant: number, lod: number, x: number, y: number, z: number, yaw: number, s: number, tint: number) {
+    const b = this.sets[variant]?.[lod];
+    if (!b || b.n >= b.cap) return false;
+    const a = b.attr.array as Float32Array, o = b.n * 16;
+    const c = Math.cos(yaw) * s, sn = Math.sin(yaw) * s;
+    a[o] = c; a[o + 1] = 0; a[o + 2] = -sn; a[o + 3] = 0;
+    a[o + 4] = 0; a[o + 5] = s; a[o + 6] = 0; a[o + 7] = 0;
+    a[o + 8] = sn; a[o + 9] = 0; a[o + 10] = c; a[o + 11] = 0;
+    a[o + 12] = x; a[o + 13] = y; a[o + 14] = z; a[o + 15] = 1;
+    const cc = b.col.array as Float32Array;
+    cc[b.n * 3] = tint; cc[b.n * 3 + 1] = tint; cc[b.n * 3 + 2] = tint * 0.97;
+    b.n++;
+    return true;
+  }
+  pushMatrix(variant: number, lod: number, m: THREE.Matrix4) {
+    const b = this.sets[variant]?.[lod];
+    if (!b || b.n >= b.cap) return false;
+    m.toArray(b.attr.array as Float32Array, b.n * 16);
+    b.n++;
+    return true;
+  }
+  end() {
+    for (const per of this.sets)
+      for (const s of per) {
+        for (const m of s.meshes) m.count = s.n;
+        if (s.n) {
+          s.attr.clearUpdateRanges();
+          s.attr.addUpdateRange(0, s.n * 16);
+          s.attr.needsUpdate = true;
+          s.col.clearUpdateRanges();
+          s.col.addUpdateRange(0, s.n * 3);
+          s.col.needsUpdate = true;
+        }
+      }
+  }
+  dispose() {
+    for (const per of this.sets) for (const s of per) for (const m of s.meshes) m.dispose();
+  }
+}
+
+// ------------------------------------------------------------------ the world
 export function HuolieWorld({ world, quality }: { world: World; quality: Quality }) {
   const spec = world.huolie;
-  const densityScale = quality === "ultra" ? 1 : quality === "high" ? 0.85 : quality === "medium" ? 0.6 : 0.4;
-  const texRes = quality === "low" ? 128 : 256;
+  if (!spec) return null;
+  return <HuolieEnvironment world={world} spec={spec} quality={quality} />;
+}
 
-  const assets = useMemo(() => {
-    const villageTex = villageWallTexture(texRes);
-    const ruinTex = ruinConcreteTexture(texRes);
-    const roadTex = roadTexture(texRes);
-    const bambooTex = bambooTexture(texRes);
-    const rockTex = rockStrataTexture(texRes);
-    const runwayTex = runwayTexture(texRes * 2);
-    const hangarTex = hangarTexture(texRes);
-
-    return {
-      textures: [villageTex, ruinTex, roadTex, bambooTex, rockTex, runwayTex, hangarTex],
-      geoms: {
-        box: new THREE.BoxGeometry(1, 1, 1),
-        cone4: new THREE.ConeGeometry(0.95, 1, 4),
-        cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 6),
-        pine: new THREE.ConeGeometry(0.6, 1, 6),
-        sphere: new THREE.DodecahedronGeometry(0.55, 0),
-        runway: new THREE.PlaneGeometry(1, 1),
-      },
-      mats: {
-        villageWall: new THREE.MeshStandardMaterial({ map: villageTex, roughness: 0.88, metalness: 0.04 }),
-        villageRoof: new THREE.MeshStandardMaterial({ color: "#3d332f", roughness: 0.78, metalness: 0.12 }),
-        pagoda: new THREE.MeshStandardMaterial({ color: "#8e2d24", roughness: 0.68, metalness: 0.1 }),
-        ruin: new THREE.MeshStandardMaterial({ map: ruinTex, roughness: 0.94, metalness: 0.05 }),
-        rubble: new THREE.MeshStandardMaterial({ map: rockTex, color: "#6a645a", roughness: 0.98 }),
-        bamboo: new THREE.MeshStandardMaterial({ map: bambooTex, roughness: 0.52, metalness: 0.05 }),
-        bambooCrown: new THREE.MeshStandardMaterial({ color: "#3e6f2c", roughness: 0.85, flatShading: true }),
-        trunk: new THREE.MeshStandardMaterial({ color: "#4a3829", roughness: 0.96 }),
-        crown: new THREE.MeshStandardMaterial({ color: "#2d4c24", roughness: 0.9, flatShading: true }),
-        rock: new THREE.MeshStandardMaterial({ map: rockTex, roughness: 0.95, flatShading: true }),
-        runway: new THREE.MeshStandardMaterial({ map: runwayTex, roughness: 0.85, metalness: 0.08 }),
-        hangar: new THREE.MeshStandardMaterial({ map: hangarTex, roughness: 0.72, metalness: 0.28 }),
-        depot: new THREE.MeshStandardMaterial({ color: "#7c776c", roughness: 0.65, metalness: 0.35 }),
-        road: new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.92, metalness: 0.04 }),
-      },
-    };
-  }, [texRes]);
-
+function HuolieEnvironment({ world, spec, quality }: { world: World; spec: HuolieSpec; quality: Quality }) {
+  const cfg = QCFG[quality];
+  const camera = useThree((s) => s.camera);
+  const time = useMemo(() => ({ value: 0 }), []);
+  const { mats, textures } = useMemo(() => makeMaterials(cfg.tex, time), [cfg.tex, time]);
   useEffect(() => () => {
-    assets.textures.forEach((t) => t.dispose());
-    Object.values(assets.geoms).forEach((g) => g.dispose());
-    Object.values(assets.mats).forEach((m) => m.dispose());
-  }, [assets]);
+    textures.forEach((t) => t.dispose());
+    Object.values(mats).forEach((m) => m.dispose());
+  }, [mats, textures]);
 
-  const matrices = useMemo(() => {
-    if (!spec) return null;
-    return buildMatrices(spec, world.height, densityScale);
-  }, [spec, world.height, densityScale]);
+  const roads = useMemo(() => huolieRoadIndex(spec), [spec]);
 
-  if (!spec || !matrices) return null;
-  const shadow = quality === "high" || quality === "ultra";
+  // ---- models (built once per quality)
+  const models = useMemo(() => {
+    const trees = [
+      broadleafTree(101, { height: 17, spread: 1.05 }),
+      broadleafTree(202, { height: 21, spread: 0.95, hue: 0.25 }),
+      broadleafTree(303, { height: 14, spread: 1.15, dark: true, hue: 0.3 }),
+      broadleafTree(404, { height: 24, spread: 0.85, hue: 0.22 }),
+      coniferTree(505, { height: 24 }),
+      coniferTree(606, { height: 30 }),
+    ];
+    const bamboo = [bambooClump(707, { height: 19, culms: 9 }), bambooClump(808, { height: 23, culms: 11 }), bambooClump(909, { height: 16, culms: 7 })];
+    const shrubs = [shrub(1001, { size: 2.2 }), shrub(1002, { size: 3.2 }), shrub(1003, { size: 1.6, flowers: true })];
+    const rocks = [rockModel(11, "boulder"), rockModel(12, "boulder"), rockModel(13, "slab"), rockModel(14, "shard"), rockModel(15, "pebble")];
+    const houses = HOUSE_KINDS.map((k, i) => houseModel(k, 3000 + i * 17));
+    const ruins = [ruinModel(41, 4, 18, 13), ruinModel(42, 6, 22, 16), ruinModel(43, 3, 14, 11), ruinModel(44, 7, 24, 18)];
+    const rubble = [rubbleModel(51)];
+    const base = [hangarModel(), tankModel()];
+    return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base };
+  }, []);
+  useEffect(() => () => {
+    Object.values(models).forEach((list) => list.forEach((md) => [md.hi, md.lo].forEach((p) => Object.values(p).forEach((g) => g?.dispose()))));
+  }, [models]);
 
+  // ---- LOD groups
+  const groups = useMemo(() => {
+    const leafFor = (kind: "tree" | "bamboo" | "shrub") => (slot: Slot) =>
+      slot === "leaf" ? (kind === "bamboo" ? mats.bambooLeaf : kind === "shrub" ? mats.shrubLeaf : mats.leaf) : mats[slot];
+    const perV = (cap: number, n: number) => Math.ceil((cap / n) * 2);
+    const g = {
+      trees: new LodGroup(models.trees, leafFor("tree"), perV(cfg.capHi, 6), perV(cfg.capLo, 6), cfg.shadow),
+      bamboo: new LodGroup(models.bamboo, leafFor("bamboo"), perV(cfg.capHi * 0.6, 3), perV(cfg.capLo * 0.4, 3), cfg.shadow),
+      shrubs: new LodGroup(models.shrubs, leafFor("shrub"), perV(cfg.capHi, 3), perV(cfg.capLo * 0.25, 3), false),
+      rocks: new LodGroup(models.rocks, (s) => mats[s], perV(cfg.capHi, 5), perV(cfg.capLo * 0.3, 5), cfg.shadow),
+      houses: new LodGroup(models.houses, (s) => mats[s], 400, 400, cfg.shadow),
+      ruins: new LodGroup(models.ruins, (s) => mats[s], 300, 300, cfg.shadow),
+      rubble: new LodGroup(models.rubble, (s) => mats[s], 600, 600, false),
+      base: new LodGroup(models.base, (s) => mats[s], 120, 120, cfg.shadow),
+      cliffs: new LodGroup([models.rocks[3]!, models.rocks[0]!, models.rocks[1]!], (s) => mats[s], 900, 900, false),
+    };
+    return g;
+  }, [models, mats, cfg]);
+  useEffect(() => () => Object.values(groups).forEach((g) => g.dispose()), [groups]);
+
+  // ---- static placements
+  const statics = useMemo(() => {
+    const h = world.height;
+    const houses = placeVillageHouses(spec, h, roads);
+    const ruins = placeRuins(spec, h, roads);
+    const karst = karstFormations(spec, h);
+    const base: { v: number; x: number; y: number; z: number; yaw: number }[] = [];
+    for (const b of spec.airbases) {
+      const cy = Math.cos(b.yaw), sy = Math.sin(b.yaw);
+      for (let i = 0; i < b.hangars; i++) {
+        const lx = b.runwayW * 0.9 + 36, lz = (i - (b.hangars - 1) * 0.5) * 62;
+        base.push({ v: 0, x: b.x + lx * cy + lz * sy, y: b.y, z: b.z - lx * sy + lz * cy, yaw: b.yaw });
+      }
+      for (let i = 0; i < 3; i++) {
+        const lx = -(b.runwayW * 0.9 + 32), lz = -70 + i * 54;
+        base.push({ v: 1, x: b.x + lx * cy + lz * sy, y: b.y, z: b.z - lx * sy + lz * cy, yaw: b.yaw });
+      }
+    }
+    return { houses, ruins, karst, base };
+  }, [spec, world.height, roads]);
+
+  // house plinths: stone foundation from below the lowest corner up to the floor
+  const plinths = useMemo(() => {
+    const all = [...statics.houses.map((p) => ({ p, pad: 0.5 })), ...statics.ruins.blocks.map((p) => ({ p, pad: 0.8 }))];
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    geo.translate(0, -0.5, 0);
+    const im = new THREE.InstancedMesh(geo, mats.plinth, Math.max(1, all.length));
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion();
+    all.forEach(({ p, pad }, i) => {
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
+      m.compose(new THREE.Vector3(p.x, p.floor, p.z), q, new THREE.Vector3(p.hx * 2 + pad, p.depth, p.hz * 2 + pad));
+      im.setMatrixAt(i, m);
+    });
+    im.count = all.length;
+    im.receiveShadow = true;
+    im.castShadow = cfg.shadow;
+    im.computeBoundingSphere();
+    return im;
+  }, [statics, mats.plinth, cfg.shadow]);
+  useEffect(() => () => { plinths.geometry.dispose(); plinths.dispose(); }, [plinths]);
+
+  // ---- roads
+  const roadTiles = useMemo(() => buildRoadTiles(spec.roadPaths, world.height), [spec, world.height]);
+  useEffect(() => () => roadTiles.forEach((t) => Object.values(t).forEach((g) => g?.dispose())), [roadTiles]);
+
+  // ---- streaming scatter
+  const stream = useRef({
+    cache: new Map<number, ChunkScatter>(),
+    lastPos: new THREE.Vector3(1e9, 0, 0),
+    lastDir: new THREE.Vector3(),
+    dirty: true,
+    tRefresh: 0,
+    warm: false,
+  });
+  const ctx: ScatterCtx = useMemo(() => ({ spec, height: world.height, roads, density: cfg.density }), [spec, world.height, roads, cfg.density]);
+  useEffect(() => {
+    stream.current.cache.clear();
+    stream.current.dirty = true;
+    stream.current.warm = false;
+  }, [ctx]);
+
+  const frustum = useMemo(() => new THREE.Frustum(), []);
+  const pm = useMemo(() => new THREE.Matrix4(), []);
+  const box = useMemo(() => new THREE.Box3(), []);
+  const dir = useMemo(() => new THREE.Vector3(), []);
+
+  useFrame((_, dt) => {
+    time.value += Math.min(dt, 0.1);
+    const st = stream.current;
+    const cam = camera.position;
+    const reach = cfg.far + CHUNK;
+    const key = (cx: number, cz: number) => (cx + 512) * 1024 + (cz + 512);
+    // generate missing chunks nearest-first within the time budget
+    const budget = st.warm ? 3.5 : 60;
+    const t0 = performance.now();
+    const ccx = Math.floor(cam.x / CHUNK), ccz = Math.floor(cam.z / CHUNK);
+    const R = Math.ceil(reach / CHUNK);
+    let generated = 0;
+    outer: for (let ring = 0; ring <= R; ring++) {
+      for (let dz = -ring; dz <= ring; dz++)
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+          const cx = ccx + dx, cz = ccz + dz;
+          const k = key(cx, cz);
+          if (st.cache.has(k)) continue;
+          const mx = (cx + 0.5) * CHUNK - cam.x, mz = (cz + 0.5) * CHUNK - cam.z;
+          if (Math.hypot(mx, mz) > reach) continue;
+          if (Math.abs((cx + 0.5) * CHUNK) > 9000 + CHUNK || Math.abs((cz + 0.5) * CHUNK) > 9000 + CHUNK) continue;
+          st.cache.set(k, scatterChunk(ctx, cx, cz));
+          generated++;
+          if (performance.now() - t0 > budget) break outer;
+        }
+      if (!st.warm && ring >= Math.ceil(cfg.hi / CHUNK) + 1) {
+        if (performance.now() - t0 > budget) break;
+      }
+    }
+    if (!st.warm) st.warm = true;
+    if (generated) st.dirty = true;
+    // evict far chunks
+    if (st.cache.size > (R * 2 + 3) * (R * 2 + 3)) {
+      for (const [k, c] of st.cache) {
+        const mx = (c.cx + 0.5) * CHUNK - cam.x, mz = (c.cz + 0.5) * CHUNK - cam.z;
+        if (Math.hypot(mx, mz) > reach + CHUNK * 2) st.cache.delete(k);
+      }
+    }
+
+    camera.getWorldDirection(dir);
+    st.tRefresh += dt;
+    const moved = st.lastPos.distanceToSquared(cam) > 22 * 22;
+    const turned = dir.dot(st.lastDir) < 0.996;
+    if (!(st.dirty || moved || turned || st.tRefresh > 1.5)) return;
+    st.dirty = false;
+    st.tRefresh = 0;
+    st.lastPos.copy(cam);
+    st.lastDir.copy(dir);
+
+    pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(pm);
+    const hi2 = cfg.hi * cfg.hi;
+    const far = cfg.far;
+    const { trees, bamboo, shrubs, rocks } = groups;
+    trees.begin(); bamboo.begin(); shrubs.begin(); rocks.begin();
+    // nearest chunks first so the high-detail caps go to the closest instances
+    const list = [...st.cache.values()]
+      .map((c) => ({ c, d: Math.hypot((c.cx + 0.5) * CHUNK - cam.x, (c.cz + 0.5) * CHUNK - cam.z) }))
+      .filter((e) => e.d < reach)
+      .sort((a, b) => a.d - b.d);
+    let hiTrees = 0, hiBamboo = 0, hiShrubs = 0, hiRocks = 0;
+    const emit = (g: LodGroup, data: Float32Array, hiD2: number, farD: number, thin: number, hiCount: number, hiCap: number, minLoScale = 0) => {
+      const farD2 = farD * farD;
+      for (let o = 0; o < data.length; o += STRIDE) {
+        const x = data[o]!, y = data[o + 1]!, z = data[o + 2]!;
+        const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > farD2) continue;
+        const s = data[o + 4]!, v = data[o + 5]!, tint = data[o + 6]!;
+        if (d2 < hiD2 && hiCount < hiCap) {
+          if (g.push(v, 0, x, y, z, data[o + 3]!, s, tint)) hiCount++;
+          continue;
+        }
+        if (s < minLoScale) continue;
+        // distance thinning: keep a decreasing random share, slightly enlarged to hold coverage
+        const d = Math.sqrt(d2);
+        const keep = d < farD * 0.45 ? 1 : 1 - (1 - thin) * Math.min(1, (d - farD * 0.45) / (farD * 0.55));
+        const h = (tint - 0.85) / 0.3;
+        if (h > keep) continue;
+        g.push(v, 1, x, y, z, data[o + 3]!, s * (keep < 1 ? Math.min(1.3, 1 / Math.sqrt(keep)) : 1), tint);
+      }
+      return hiCount;
+    };
+    for (const { c } of list) {
+      box.min.set(c.cx * CHUNK - 30, c.minY - 10, c.cz * CHUNK - 30);
+      box.max.set((c.cx + 1) * CHUNK + 30, c.maxY + 30, (c.cz + 1) * CHUNK + 30);
+      if (!frustum.intersectsBox(box)) continue;
+      hiTrees = emit(trees, c.trees, hi2, far, 0.38, hiTrees, cfg.capHi);
+      hiBamboo = emit(bamboo, c.bamboo, hi2 * 0.7, far * 0.8, 0.4, hiBamboo, cfg.capHi * 0.6);
+      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, Math.min(900, far * 0.35), 0.5, hiShrubs, cfg.capHi);
+      hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4);
+    }
+    trees.end(); bamboo.end(); shrubs.end(); rocks.end();
+
+    // static sets (few hundred): distance LOD + frustum culling per instance
+    const sHi2 = cfg.static * cfg.static;
+    const sphere = new THREE.Sphere();
+    const vis = (x: number, y: number, z: number, r: number) => {
+      sphere.center.set(x, y, z);
+      sphere.radius = r;
+      return frustum.intersectsSphere(sphere);
+    };
+    const { houses, ruins, rubble, base, cliffs } = groups;
+    houses.begin(); ruins.begin(); rubble.begin(); base.begin(); cliffs.begin();
+    for (const p of statics.houses) {
+      if (!vis(p.x, p.floor, p.z, 30)) continue;
+      const d2 = (p.x - cam.x) ** 2 + (p.floor - cam.y) ** 2 + (p.z - cam.z) ** 2;
+      if (d2 > 7000 * 7000) continue;
+      houses.push(p.kind, d2 < sHi2 ? 0 : 1, p.x, p.floor, p.z, p.yaw, 1, 1);
+    }
+    for (const p of statics.ruins.blocks) {
+      if (!vis(p.x, p.floor, p.z, 40)) continue;
+      const d2 = (p.x - cam.x) ** 2 + (p.floor - cam.y) ** 2 + (p.z - cam.z) ** 2;
+      if (d2 > 7000 * 7000) continue;
+      ruins.push(p.kind, d2 < sHi2 ? 0 : 1, p.x, p.floor, p.z, p.yaw, 1, 1);
+    }
+    const rb = statics.ruins.rubble;
+    for (let o = 0; o < rb.length; o += STRIDE) {
+      const x = rb[o]!, y = rb[o + 1]!, z = rb[o + 2]!;
+      if (!vis(x, y, z, 10)) continue;
+      const d2 = (x - cam.x) ** 2 + (y - cam.y) ** 2 + (z - cam.z) ** 2;
+      if (d2 > 3000 * 3000) continue;
+      rubble.push(0, d2 < sHi2 ? 0 : 1, x, y, z, rb[o + 3]!, rb[o + 4]!, 1);
+    }
+    for (const b of statics.base) {
+      if (!vis(b.x, b.y, b.z, 40)) continue;
+      const d2 = (b.x - cam.x) ** 2 + (b.y - cam.y) ** 2 + (b.z - cam.z) ** 2;
+      base.push(b.v, d2 < sHi2 * 1.5 ? 0 : 1, b.x, b.y, b.z, b.yaw, 1, 1);
+    }
+    const ks = statics.karst;
+    for (let o = 0; o < ks.length; o += STRIDE) {
+      const x = ks[o]!, y = ks[o + 1]!, z = ks[o + 2]!, s = ks[o + 4]!;
+      if (!vis(x, y, z, s * 2)) continue;
+      const d2 = (x - cam.x) ** 2 + (y - cam.y) ** 2 + (z - cam.z) ** 2;
+      if (d2 > 9000 * 9000) continue;
+      const v = ks[o + 5] === 3 ? 0 : ks[o + 5] === 0 ? 1 : 2;
+      cliffs.push(v, d2 < sHi2 * 2 ? 0 : 1, x, y, z, ks[o + 3]!, s, ks[o + 6]!);
+    }
+    houses.end(); ruins.end(); rubble.end(); base.end(); cliffs.end();
+  });
+
+  const shadow = cfg.shadow;
   return (
     <group name="huolie-world">
-      {/* Enemy Airbase Runways */}
       {spec.airbases.map((b) => (
-        <mesh
-          key={`rwy-${b.id}`}
-          geometry={assets.geoms.runway}
-          material={assets.mats.runway}
-          position={[b.x, b.y + 0.9, b.z]}
-          rotation={[-Math.PI / 2, 0, b.yaw]}
-          scale={[b.runwayW, b.runwayLen, 1]}
-          receiveShadow
-        />
+        <group key={`rwy-${b.id}`} position={[b.x, b.y, b.z]} rotation={[0, b.yaw, 0]}>
+          <mesh material={mats.runway} position={[0, 0.35, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[b.runwayW, b.runwayLen, 1]} receiveShadow>
+            <planeGeometry args={[1, 1]} />
+          </mesh>
+          {/* apron in front of the hangar line */}
+          <mesh material={mats.apron} position={[b.runwayW * 0.5 + (b.runwayW * 0.4 + 19) * 0.5, 0.3, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[b.runwayW * 0.4 + 19, b.runwayLen * 0.75, 1]} receiveShadow>
+            <planeGeometry args={[1, 1]} />
+          </mesh>
+        </group>
       ))}
-      <Instanced geometry={assets.geoms.box} material={assets.mats.hangar} matrices={matrices.hangars} castShadow={shadow} />
-      <Instanced geometry={assets.geoms.cyl} material={assets.mats.depot} matrices={matrices.depots} castShadow={shadow} />
-
-      {/* Traditional Villages & Pagodas */}
-      <Instanced geometry={assets.geoms.box} material={assets.mats.villageWall} matrices={matrices.villageWalls} castShadow={shadow} />
-      <Instanced geometry={assets.geoms.cone4} material={assets.mats.villageRoof} matrices={matrices.villageRoofs} castShadow={shadow} />
-      <Instanced geometry={assets.geoms.cone4} material={assets.mats.pagoda} matrices={matrices.pagodas} castShadow={shadow} />
-
-      {/* Destroyed Urban Ruins & Rubble */}
-      <Instanced geometry={assets.geoms.box} material={assets.mats.ruin} matrices={matrices.ruinBlocks} castShadow={shadow} />
-      <Instanced geometry={assets.geoms.sphere} material={assets.mats.rubble} matrices={matrices.rubble} />
-
-      {/* Narrow Roads & Pathways */}
-      <Instanced geometry={assets.geoms.box} material={assets.mats.road} matrices={matrices.roadSegs} />
-
-      {/* Tall Bamboo Groves (including intro cinematic grove) */}
-      <Instanced geometry={assets.geoms.cyl} material={assets.mats.bamboo} matrices={matrices.bambooStalks} castShadow={shadow} />
-      <Instanced geometry={assets.geoms.sphere} material={assets.mats.bambooCrown} matrices={matrices.bambooCrowns} />
-
-      {/* Dense Mountain Forests */}
-      <Instanced geometry={assets.geoms.cyl} material={assets.mats.trunk} matrices={matrices.treeTrunks} />
-      <Instanced geometry={assets.geoms.pine} material={assets.mats.crown} matrices={matrices.treeCrowns} castShadow={shadow} />
-
-      {/* Karst Limestone Outcrops */}
-      <Instanced geometry={assets.geoms.sphere} material={assets.mats.rock} matrices={matrices.karstRocks} />
+      {roadTiles.map((t, i) => (
+        <group key={i}>
+          {t.asphalt && <mesh geometry={t.asphalt} material={mats.asphalt} receiveShadow />}
+          {t.dirt && <mesh geometry={t.dirt} material={mats.dirt} receiveShadow />}
+          {t.concrete && <mesh geometry={t.concrete} material={mats.concrete} receiveShadow castShadow={shadow} />}
+          {t.metal && <mesh geometry={t.metal} material={mats.metal} />}
+        </group>
+      ))}
+      <primitive object={plinths} />
+      {Object.entries(groups).map(([k, g]) => (
+        <primitive key={k} object={g.group} />
+      ))}
     </group>
   );
 }

@@ -37,7 +37,7 @@ describe("dynamic ecosystem", () => {
     expect(biomeForMap(MAPS.islands)).toBe("island");
     expect(biomeForMap(MAPS.sakura)).toBe("sakura");
     for (const map of Object.values(MAPS))
-      expect(["tropical", "desert", "mountain", "island", "sakura", "kesawan", "bukit", "danau", "padang"]).toContain(biomeForMap(map));
+      expect(["tropical", "desert", "mountain", "island", "sakura", "kesawan", "bukit", "danau", "padang", "huolie"]).toContain(biomeForMap(map));
   });
 
   it("gives each biome its own species", () => {

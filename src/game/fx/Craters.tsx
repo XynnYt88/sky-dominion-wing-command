@@ -4,6 +4,7 @@
  * for real parallax while its depth is written at the surface, so the terrain never hides it.
  * Purely visual; it also feeds the falling-tree system through the impact bus.
  */
+import { renderedHeight } from "../terrain-patch";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
@@ -207,7 +208,7 @@ export function Craters({
         const px = x + disc.dir[v * 2]! * disc.r[v]! * R,
           pz = z + disc.dir[v * 2 + 1]! * disc.r[v]! * R;
         arr[v * 3] = px;
-        arr[v * 3 + 1] = meshHeight(world.height, terrainSize, terrainSeg, px, pz) + 0.25;
+        arr[v * 3 + 1] = renderedHeight(world.height, terrainSize, terrainSeg, px, pz) + 0.25;
         arr[v * 3 + 2] = pz;
       }
       pos.needsUpdate = true;
