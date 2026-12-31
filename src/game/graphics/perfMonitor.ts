@@ -155,3 +155,17 @@ export function computeAdaptiveScale(
   if (avgFps > targetFps * 0.97 && safeCurrent < safeBase) return Math.min(safeBase, Number((safeCurrent + 0.05).toFixed(2)));
   return safeCurrent;
 }
+
+/**
+ * Rough bottleneck guess from the live counters, so players and testers can tell what is holding FPS back:
+ * geometry (too many triangles), draw calls (CPU submit), fill rate (resolution already at its floor) or
+ * script/CPU time (simulation, streaming, garbage collection).
+ */
+export function bottleneckHint(s: PerfSnapshot, fpsTarget: number): string {
+  const target = fpsTarget > 0 ? fpsTarget : 60;
+  if ((s.avgFps || s.fps) >= target * 0.9) return "OK";
+  if (s.triangles > 600_000) return "GEOMETRY";
+  if (s.drawCalls > 450) return "DRAW CALLS";
+  if (s.effectiveScale <= 0.55) return "GPU FILL";
+  return "CPU / SCRIPT";
+}

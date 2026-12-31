@@ -132,3 +132,37 @@ describe("adaptive resolution scaling", () => {
     expect(computeAdaptiveScale(0.85, 0.85, 60, 60)).toBe(0.85);
   });
 });
+
+import { pixelRatioFor, MOBILE_PIXEL_BUDGET_MP } from "../game/graphics/pixelBudget";
+import { bottleneckHint } from "../game/graphics/perfMonitor";
+import { bambooClump } from "../game/huolie/models";
+
+describe("mobile performance budget", () => {
+  it("caps the drawing buffer to the preset's megapixel budget on phones", () => {
+    const r = pixelRatioFor({ dpr: 2.625, scale: 0.7, baseScale: 0.7, cssW: 915, cssH: 412, budgetMp: MOBILE_PIXEL_BUDGET_MP.low });
+    expect(915 * r * 412 * r).toBeLessThanOrEqual(0.71e6);
+    // desktop: unchanged dpr x scale behaviour
+    expect(pixelRatioFor({ dpr: 2, scale: 0.85, cssW: 1440, cssH: 900, budgetMp: null })).toBeCloseTo(1.7);
+  });
+  it("keeps lowering resolution under the cap when adaptive scaling drops", () => {
+    const full = pixelRatioFor({ dpr: 3, scale: 0.85, baseScale: 0.85, cssW: 900, cssH: 400, budgetMp: 1 });
+    const dropped = pixelRatioFor({ dpr: 3, scale: 0.6, baseScale: 0.85, cssW: 900, cssH: 400, budgetMp: 1 });
+    expect(dropped).toBeLessThan(full);
+  });
+  it("names the likely bottleneck", () => {
+    const base = { fps: 12, avgFps: 12, frameTimeMs: 80, minFps: 10, maxFps: 14, drawCalls: 80, triangles: 900_000, geometries: 0, textures: 0, effectiveScale: 0.8, dynamicFxScale: 1, memoryMb: null };
+    expect(bottleneckHint(base, 30)).toBe("GEOMETRY");
+    expect(bottleneckHint({ ...base, avgFps: 30 }, 30)).toBe("OK");
+  });
+});
+
+describe("bamboo LOD", () => {
+  it("has a mid LOD far cheaper than the close-up clump", () => {
+    const m = bambooClump(707, { height: 19, culms: 9 });
+    const tris = (p?: Record<string, { index: { count: number } | null; attributes: { position: { count: number } } } | undefined>) =>
+      Object.values(p ?? {}).reduce((a, g) => a + (g ? (g.index ? g.index.count : g.attributes.position.count) / 3 : 0), 0);
+    expect(m.mid).toBeDefined();
+    expect(tris(m.mid as never)).toBeLessThan(tris(m.hi as never) / 4);
+    expect(tris(m.lo as never)).toBeLessThan(tris(m.mid as never));
+  });
+});

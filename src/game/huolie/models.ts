@@ -16,6 +16,8 @@ export type ModelParts = Partial<Record<Slot, THREE.BufferGeometry>>;
 export interface Model {
   hi: ModelParts;
   lo: ModelParts;
+  /** optional medium-distance variant between `hi` and `lo` (keeps the silhouette, drops small detail) */
+  mid?: ModelParts;
   /** bounding radius at scale 1 (for culling margins) */
   radius: number;
   height: number;
@@ -204,9 +206,12 @@ export function coniferTree(seed: number, opts: { height: number }): Model {
  * side branches with lanceolate leaf sprays in the upper half.
  */
 export function bambooClump(seed: number, opts: { height: number; culms: number }): Model {
-  const r = rand(seed);
   const H = opts.height;
-  const make = (lo: boolean) => {
+  // level 0 = hi (node rings, twigs), 1 = mid (same culms and sprays, no node rings/twigs), 2 = lo (impostor-like)
+  const make = (level: 0 | 1 | 2) => {
+    // every level replays the same random sequence so the mid/lo culms sit exactly where the hi ones do
+    const r = rand(seed);
+    const lo = level === 2, mid = level === 1;
     const b = new MeshBuilder();
     const n = lo ? 3 : opts.culms;
     const ax = V(), ay = V(), nn = V();
@@ -218,13 +223,13 @@ export function bambooClump(seed: number, opts: { height: number; culms: number 
       const la = a + (r() - 0.5) * 0.8;
       const R = 0.11 + r() * 0.07 + H * 0.003;
       const pts: THREE.Vector3[] = [], rad: number[] = [];
-      const internodes = lo ? 2 : Math.round(h / 1.4);
+      const internodes = lo ? 2 : mid ? Math.max(3, Math.round(h / 4)) : Math.round(h / 1.4);
       for (let i = 0; i <= internodes; i++) {
         const t = i / internodes;
         const bend = lean * t * t * h;
         const p = base.clone().add(V(Math.cos(la) * bend, t * h, Math.sin(la) * bend));
         const rr = R * (1 - t * 0.55);
-        if (!lo && i > 0 && i < internodes) {
+        if (level === 0 && i > 0 && i < internodes) {
           // node ring: short bulge either side of the node
           const q = p.clone().add(V(0, -0.06, 0));
           pts.push(q);
@@ -239,7 +244,7 @@ export function bambooClump(seed: number, opts: { height: number; culms: number 
         }
       }
       const tone: RGB = r() < 0.15 ? [1.05, 1.0, 0.7] : [0.95 + r() * 0.1, 1, 0.92];
-      b.tube("bamboo", pts, rad, lo ? 3 : 6, tone, 3);
+      b.tube("bamboo", pts, rad, lo ? 3 : mid ? 4 : 6, tone, 3);
       // leaf sprays on side twigs from 45 % height upward
       const sprays = lo ? 2 : 7 + Math.floor(r() * 5);
       for (let s = 0; s < sprays; s++) {
@@ -250,25 +255,33 @@ export function bambooClump(seed: number, opts: { height: number; culms: number 
         const out = V(Math.cos(ta), 0.25 + r() * 0.3, Math.sin(ta)).normalize();
         const tw = 1.2 + r() * 1.6;
         const tip = at.clone().addScaledVector(out, tw);
-        if (!lo) b.tube("bamboo", [at, tip], [R * 0.22, R * 0.08], 3, [0.9, 0.9, 0.7], 3);
+        if (level === 0) b.tube("bamboo", [at, tip], [R * 0.22, R * 0.08], 3, [0.9, 0.9, 0.7], 3);
         const size = (lo ? 3.2 : 1.6) * (0.8 + r() * 0.4);
-        for (let k = 0; k < (lo ? 2 : 3); k++) {
+        // mid keeps every spray but merges its 3 leaf cards into one larger card (same coverage at range)
+        const cards = lo ? 2 : mid ? 1 : 3;
+        const cs = mid ? size * 1.55 : size;
+        for (let k = 0; k < 3; k++) {
           const yaw = ta + (r() - 0.5) * 1.5;
-          ax.set(Math.cos(yaw + Math.PI / 2), 0, Math.sin(yaw + Math.PI / 2));
-          ay.set(Math.cos(yaw) * 0.6, -0.55 - r() * 0.3, Math.sin(yaw) * 0.6).normalize(); // leaves droop
-          nn.copy(out).add(V(0, 0.8, 0)).normalize();
+          const droop = 0.55 + r() * 0.3;
           const col = hsl(0.24 + (r() - 0.5) * 0.04, 0.42 + r() * 0.14, 0.4 + r() * 0.12);
-          b.card("leaf", tip.clone().addScaledVector(ay, size * 0.4), ax, ay, size, size, 3, nn, col);
+          if (k >= cards) continue;
+          ax.set(Math.cos(yaw + Math.PI / 2), 0, Math.sin(yaw + Math.PI / 2));
+          ay.set(Math.cos(yaw) * 0.6, -droop, Math.sin(yaw) * 0.6).normalize(); // leaves droop
+          nn.copy(out).add(V(0, 0.8, 0)).normalize();
+          b.card("leaf", tip.clone().addScaledVector(ay, cs * 0.4), ax, ay, cs, cs, 3, nn, col);
         }
       }
       // crown tuft at the tip
       const tipP = pts[pts.length - 1]!;
-      for (let k = 0; k < (lo ? 1 : 4); k++) {
+      const tufts = lo ? 1 : mid ? 2 : 4;
+      for (let k = 0; k < 4; k++) {
         const yaw = r() * Math.PI;
+        if (k >= tufts) continue;
         ax.set(Math.cos(yaw), 0, Math.sin(yaw));
         ay.set(0, 1, 0);
         nn.set(0, 1, 0);
-        b.card("leaf", tipP.clone().add(V(0, -1, 0)), ax, ay, 1.8, 1.8, 3, nn, hsl(0.25, 0.45, 0.42));
+        const ts = mid ? 2.2 : 1.8;
+        b.card("leaf", tipP.clone().add(V(0, -1, 0)), ax, ay, ts, ts, 3, nn, hsl(0.25, 0.45, 0.42));
       }
     }
     if (lo) {
@@ -286,7 +299,7 @@ export function bambooClump(seed: number, opts: { height: number; culms: number 
     }
     return b.build() as ModelParts;
   };
-  return { hi: make(false), lo: make(true), radius: H * 0.3 + 3, height: H };
+  return { hi: make(0), mid: make(1), lo: make(2), radius: H * 0.3 + 3, height: H };
 }
 
 /** Shrub / wild plant: low dome of leaf cards over a few stems. */

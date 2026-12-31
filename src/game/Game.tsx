@@ -1,4 +1,5 @@
 import { Canvas } from "@react-three/fiber";
+import { currentPixelRatio } from "./graphics/pixelBudget";
 import { FrameLimiter } from "./FrameLimiter";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { MISSIONS, PAINTS, QUALITY, WINGMEN } from "./data";
@@ -97,8 +98,7 @@ function GameView() {
   const gfx = g.settings.graphics;
   const caps = useMemo(() => detectDeviceCapabilities(), []);
   useEffect(() => { perfMonitor.reset(gfx.renderScale); }, [gfx.renderScale, g.runKey]);
-  const baseDpr = Math.min(window.devicePixelRatio || 1, 2.5);
-  const targetDpr = Math.max(0.5, Number((baseDpr * gfx.renderScale).toFixed(2)));
+  const targetDpr = currentPixelRatio(gfx, gfx.renderScale, caps.isMobile);
   const useMsaa = gfx.antiAliasing === "msaa" && caps.support.msaa;
   const farDist = VIEW_DISTANCE_FAR[gfx.viewDistance];
   const paint = (PAINTS.find((p) => p.id === (g.save.paint[g.save.selected] ?? "factory")) ?? PAINTS[0]).color;
