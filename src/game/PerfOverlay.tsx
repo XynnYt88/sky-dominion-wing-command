@@ -43,6 +43,16 @@ export function PerfOverlay({ config }: { config: GraphicsConfig }) {
             <span className="perf-val">{Math.round(snap.effectiveScale * 100)}%</span>
           </div>
           <div className="perf-row">
+            <span className="perf-label">DETAIL</span>
+            <span className="perf-val">{Math.round((snap.detailScale ?? 1) * 100)}%</span>
+          </div>
+          {(snap.fpsCap ?? 0) > 0 && (
+            <div className="perf-row">
+              <span className="perf-label">CAP</span>
+              <span className="perf-val">{snap.fpsCap} FPS</span>
+            </div>
+          )}
+          <div className="perf-row">
             <span className="perf-label">DRAWS</span>
             <span className="perf-val">{snap.drawCalls}</span>
           </div>
@@ -52,7 +62,7 @@ export function PerfOverlay({ config }: { config: GraphicsConfig }) {
           </div>
           <div className="perf-row">
             <span className="perf-label">LIMIT</span>
-            <span className="perf-val">{bottleneckHint(snap, config.fpsTarget)}</span>
+            <span className="perf-val">{bottleneckHint(snap, snap.fpsCap || config.fpsTarget)}</span>
           </div>
           {snap.memoryMb !== null && (
             <div className="perf-row">

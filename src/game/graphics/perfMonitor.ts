@@ -1,3 +1,4 @@
+import { initialGovernor, stepGovernor, type GovernorState } from "./governor";
 import type { GraphicsConfig, PerfSnapshot } from "./types";
 
 const SAMPLE_COUNT = 60;
@@ -17,6 +18,11 @@ class PerfMonitor {
 
   effectiveScale = 1;
   dynamicFxScale = 1;
+  /** Scenery detail distance multiplier (0.6 .. 1) read by the vegetation/LOD streamers. */
+  detailScale = 1;
+  /** Frame cap the governor currently runs at (0 = unlimited); the FrameLimiter follows it in missions. */
+  fpsCap = 0;
+  private gov: GovernorState | null = null;
 
   snapshot: PerfSnapshot = {
     fps: 0,
@@ -33,13 +39,34 @@ class PerfMonitor {
     memoryMb: null,
   };
 
-  reset(baseScale = 1) {
+  reset(arg: number | GraphicsConfig = 1) {
     this.index = 0;
     this.filled = 0;
     this.adaptAccum = 0;
     this.adaptFrames = 0;
-    this.effectiveScale = Math.max(0.5, Math.min(1, baseScale));
-    this.dynamicFxScale = 1;
+    if (typeof arg === "number") {
+      this.gov = null;
+      this.effectiveScale = Math.max(0.5, Math.min(1, arg));
+      this.dynamicFxScale = 1;
+      this.detailScale = 1;
+      this.fpsCap = 0;
+      return;
+    }
+    this.gov = initialGovernor(arg);
+    this.applyGov(this.gov);
+  }
+
+  private applyGov(g: GovernorState) {
+    this.effectiveScale = g.scale;
+    this.dynamicFxScale = g.fx;
+    this.detailScale = g.detail;
+    this.fpsCap = g.cap;
+  }
+
+  /** Cap for the frame limiter: the governor's when it is active, otherwise the configured target. */
+  activeCap(configured: number): number {
+    if (!(configured > 0)) return configured;
+    return this.gov && this.fpsCap > 0 ? Math.min(configured, this.fpsCap) : configured;
   }
 
   /** FPS limiter check. Returns true if a frame should be rendered now. */
@@ -62,46 +89,24 @@ class PerfMonitor {
     this.index = (this.index + 1) % SAMPLE_COUNT;
     if (this.filled < SAMPLE_COUNT) this.filled++;
 
-    // Adaptive resolution & dynamic FX scaling (hysteresis over 1.2s window)
+    // Adaptive governor (resolution -> detail distance -> FX -> frame cap), evaluated per ~1.2 s window
     if (cfg.adaptiveResolution || cfg.dynamicScaling) {
+      if (!this.gov) this.gov = initialGovernor(cfg);
       this.adaptAccum += ms;
       this.adaptFrames++;
       if (this.adaptAccum >= 1200 && this.adaptFrames >= 10) {
-        const avgMs = this.adaptAccum / this.adaptFrames;
-        const avgFps = 1000 / avgMs;
-        const targetFps = cfg.fpsTarget > 0 ? cfg.fpsTarget : 60;
-        const lowMark = targetFps * 0.82;
-        const highMark = targetFps * 0.97;
-        const baseScale = Math.max(0.5, Math.min(1, cfg.renderScale));
-
-        if (cfg.adaptiveResolution) {
-          if (avgFps < lowMark) {
-            this.effectiveScale = Math.max(0.5, +(this.effectiveScale - 0.05).toFixed(2));
-          } else if (avgFps > highMark && this.effectiveScale < baseScale) {
-            this.effectiveScale = Math.min(baseScale, +(this.effectiveScale + 0.05).toFixed(2));
-          } else if (this.effectiveScale > baseScale) {
-            this.effectiveScale = baseScale;
-          }
-        } else {
-          this.effectiveScale = baseScale;
-        }
-
-        if (cfg.dynamicScaling) {
-          if (avgFps < lowMark) {
-            this.dynamicFxScale = Math.max(0.45, +(this.dynamicFxScale - 0.1).toFixed(2));
-          } else if (avgFps > highMark && this.dynamicFxScale < 1) {
-            this.dynamicFxScale = Math.min(1, +(this.dynamicFxScale + 0.05).toFixed(2));
-          }
-        } else {
-          this.dynamicFxScale = 1;
-        }
-
+        const avgFps = 1000 / (this.adaptAccum / this.adaptFrames);
+        this.gov = stepGovernor(this.gov, cfg, avgFps, this.adaptAccum / 1000);
+        this.applyGov(this.gov);
         this.adaptAccum = 0;
         this.adaptFrames = 0;
       }
     } else {
+      this.gov = null;
       this.effectiveScale = Math.max(0.5, Math.min(1, cfg.renderScale));
       this.dynamicFxScale = 1;
+      this.detailScale = 1;
+      this.fpsCap = cfg.fpsTarget;
     }
 
     const now = typeof performance !== "undefined" ? performance.now() : 0;
@@ -134,6 +139,8 @@ class PerfMonitor {
       textures: info?.textures ?? this.snapshot.textures,
       effectiveScale: this.effectiveScale,
       dynamicFxScale: this.dynamicFxScale,
+      detailScale: this.detailScale,
+      fpsCap: this.fpsCap,
       memoryMb: perfMem ? Math.round(perfMem.usedJSHeapSize / (1024 * 1024)) : null,
     };
     return true;

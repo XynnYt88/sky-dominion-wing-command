@@ -22,6 +22,8 @@ import {
 import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockModel, rubbleModel, ruinModel, shrub, tankModel, type Model, type Slot } from "./huolie/models";
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
+import { perfMonitor } from "./graphics/perfMonitor";
+import { TerrainOcclusion } from "./graphics/occlusion";
 
 /**
  * Per-quality budgets. Bamboo has three LODs: the full clump (4–7k triangles: node rings, twigs) only right
@@ -364,7 +366,10 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     dirty: true,
     tRefresh: 0,
     warm: false,
+    detail: 1,
   });
+  // hills and valley walls hide whole chunks of forest when flying low; visual only
+  const occlusion = useMemo(() => new TerrainOcclusion(world.height), [world.height]);
   const ctx: ScatterCtx = useMemo(() => ({ spec, height: world.height, roads, density: cfg.density }), [spec, world.height, roads, cfg.density]);
   useEffect(() => {
     stream.current.cache.clear();
@@ -418,12 +423,16 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
         const mx = (c.cx + 0.5) * CHUNK - cam.x, mz = (c.cz + 0.5) * CHUNK - cam.z;
         if (Math.hypot(mx, mz) > reach + CHUNK * 2) st.cache.delete(k);
       }
+      occlusion.prune((k) => st.cache.has(k));
     }
 
     camera.getWorldDirection(dir);
     st.tRefresh += dt;
     const moved = st.lastPos.distanceToSquared(cam) > 22 * 22;
     const turned = dir.dot(st.lastDir) < 0.996;
+    // the adaptive governor shortens scenery detail distances when the device cannot hold its frame cap
+    const ds = perfMonitor.detailScale;
+    if (ds !== st.detail) { st.detail = ds; st.dirty = true; }
     if (!(st.dirty || moved || turned || st.tRefresh > 1.5)) return;
     st.dirty = false;
     st.tRefresh = 0;
@@ -432,8 +441,12 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
 
     pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(pm);
-    const hi2 = cfg.hi * cfg.hi;
-    const far = cfg.far;
+    const hi = cfg.hi * ds;
+    const hi2 = hi * hi;
+    const far = cfg.far * ds;
+    const bHi = cfg.bambooHi * ds, bMid = cfg.bambooMid * ds, shrubFar = cfg.shrubFar * ds;
+    const nowSec = performance.now() / 1000;
+    occlusion.beginFrame();
     const { trees, bamboo, shrubs, rocks } = groups;
     trees.begin(); bamboo.begin(); shrubs.begin(); rocks.begin();
     // nearest chunks first so the high-detail caps go to the closest instances
@@ -477,13 +490,15 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       }
       return hiCount;
     };
-    for (const { c } of list) {
+    for (const { c, d } of list) {
       box.min.set(c.cx * CHUNK - 30, c.minY - 10, c.cz * CHUNK - 30);
       box.max.set((c.cx + 1) * CHUNK + 30, c.maxY + 30, (c.cz + 1) * CHUNK + 30);
       if (!frustum.intersectsBox(box)) continue;
+      // terrain occlusion: skip chunks fully hidden behind a ridge (maxY already includes the canopy)
+      if (occlusion.isOccluded(key(c.cx, c.cz), cam, d, nowSec, c.cx * CHUNK - 30, c.cz * CHUNK - 30, (c.cx + 1) * CHUNK + 30, (c.cz + 1) * CHUNK + 30, c.maxY + 10)) continue;
       hiTrees = emit(trees, c.trees, hi2, far, 0.38, hiTrees, cfg.capHi);
-      hiBamboo = emit(bamboo, c.bamboo, cfg.bambooHi * cfg.bambooHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, cfg.bambooMid * cfg.bambooMid, cfg.capBambooMid);
-      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, cfg.shrubFar, 0.5, hiShrubs, cfg.capHi);
+      hiBamboo = emit(bamboo, c.bamboo, bHi * bHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, bMid * bMid, cfg.capBambooMid);
+      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, shrubFar, 0.5, hiShrubs, cfg.capHi);
       hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4);
     }
     trees.end(); bamboo.end(); shrubs.end(); rocks.end();

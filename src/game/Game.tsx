@@ -97,7 +97,9 @@ function GameView() {
   const q = QUALITY[g.settings.quality];
   const gfx = g.settings.graphics;
   const caps = useMemo(() => detectDeviceCapabilities(), []);
-  useEffect(() => { perfMonitor.reset(gfx.renderScale); }, [gfx.renderScale, g.runKey]);
+  // the adaptive governor restarts from the preset whenever the player changes what it is allowed to tune
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { perfMonitor.reset(gfx); }, [gfx.preset, gfx.renderScale, gfx.fpsTarget, gfx.adaptiveResolution, gfx.dynamicScaling, g.runKey]);
   const targetDpr = currentPixelRatio(gfx, gfx.renderScale, caps.isMobile);
   const useMsaa = gfx.antiAliasing === "msaa" && caps.support.msaa;
   const farDist = VIEW_DISTANCE_FAR[gfx.viewDistance];
@@ -127,7 +129,7 @@ function GameView() {
           // Mobile GPUs can drop the WebGL context under memory pressure; allow the browser to restore it.
           gl.domElement.addEventListener("webglcontextlost", (e) => { e.preventDefault(); update((s) => (s.paused = true)); }, false);
         }}>
-          <FrameLimiter fps={gfx.fpsTarget} />
+          <FrameLimiter fps={gfx.fpsTarget} adaptive={gfx.dynamicScaling} />
           <GameScene world={world} quality={g.settings.quality} paint={paint} graphics={gfx} />
         </Canvas>
       </div>

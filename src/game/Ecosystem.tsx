@@ -28,6 +28,8 @@ import { canvasAtlas } from "./ecosystem/canvas-atlas";
 const PAINTED = new Set<Species["id"]>(["sakuraTree", "villageHouse", "shophouse"]);
 import { blastFor, fallMatrix, fallState, type GroundBlast } from "./impact-rules";
 import { impacts } from "./fx/impact-bus";
+import { perfMonitor } from "./graphics/perfMonitor";
+import { TerrainOcclusion } from "./graphics/occlusion";
 
 const SNOW = new THREE.Color("#eef3f8");
 const CHAR = new THREE.Color("#241c15");
@@ -54,6 +56,8 @@ type Layer = {
   nextAt: number;
   /** plants currently toppling after a nearby ground blast, re-posed every frame */
   anim: Anim[];
+  /** terrain occlusion cache for this layer's chunks (created on first refresh) */
+  occ?: TerrainOcclusion;
 };
 type Anim = {
   lo: boolean;
@@ -201,8 +205,13 @@ function refresh(
   const rad = Math.ceil(dist.far / sp.chunk) + 1;
   const camY = cam.position.y;
   const half = sp.chunk * 0.71;
-  const far2 = dist.far * dist.far,
-    hi2 = dist.hi * dist.hi;
+  // the adaptive governor pulls plant detail in when the device cannot hold its frame cap
+  const ds = perfMonitor.detailScale;
+  const far2 = dist.far * ds * dist.far * ds,
+    hi2 = dist.hi * ds * dist.hi * ds;
+  const occ = (layer.occ ??= new TerrainOcclusion(ctx.height));
+  occ.beginFrame();
+  const nowSec = performance.now() / 1000;
   // time-boxed lazy generation adapts to the device: a few ms per refresh, more on the very first one
   const genDeadline = performance.now() + (layer.cache.size === 0 ? 30 : 2.5);
   const list: [number, number, number][] = [];
@@ -239,6 +248,9 @@ function refresh(
       _sphere.center.set((cx + 0.5) * sp.chunk, (data.minY + data.maxY) / 2, (cz + 0.5) * sp.chunk);
       _sphere.radius = half + (data.maxY - data.minY) / 2 + 80;
       if (!_frustum.intersectsSphere(_sphere)) continue;
+      // terrain occlusion: plants entirely behind a ridge are skipped (canopy margin above the highest root)
+      const x0 = cx * sp.chunk, z0 = cz * sp.chunk;
+      if (occ.isOccluded(k, cam.position, Math.sqrt(d2), nowSec, x0, z0, x0 + sp.chunk, z0 + sp.chunk, data.maxY + 45)) continue;
     }
     const b = layer.baked.get(k) ?? bake(layer, data);
     for (let i = 0; i < data.count; i++) {
@@ -322,6 +334,7 @@ function refresh(
         layer.baked.delete(k);
       }
     }
+    occ.prune((k) => layer.cache.has(k));
   }
 }
 
