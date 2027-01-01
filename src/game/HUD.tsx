@@ -414,6 +414,13 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
     <div className="hud-root">
       {(cinematic || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
       {world.lightning > 0.6 && <div className="flash" style={{ opacity: Math.min(1, (world.lightning - 0.6) * 2.5) }} />}
+      {intro && world.jadeIntro && !world.jadeIntro.ready && world.t < JADE_INTRO.skyCut && (
+        <div className="intro-title" role="status" aria-live="polite">
+          <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
+          <div className="intro-name">LOADING JADE VALLEY…</div>
+          <div className="intro-kicker">PREPARING THE TEA FARMER</div>
+        </div>
+      )}
       {intro && world.jadeIntro && world.t < JADE_INTRO.skipTo && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipJadeIntro()}>SKIP ›</Button>
       )}
