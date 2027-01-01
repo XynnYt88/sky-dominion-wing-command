@@ -114,11 +114,25 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
         grass *= 1.0 + (tuft - 0.25) * 0.35 * fine;
         float bloom = step(0.93, sNoise(xz * 0.9 + 3.0)) * step(0.55, mid) * fine * (1.0 - slope * 3.0);
         grass = mix(grass, vec3(0.95, 0.9, 0.55), clamp(bloom, 0.0, 1.0) * 0.35);
-        float strata = 0.5 + 0.5 * sin(h * 0.11 + mid * 7.0);
-        vec3 rock = uRock * (0.7 + 0.35 * strata) * (0.85 + 0.3 * sNoise(xz * 0.05 + h * 0.02));
-        rock *= 1.0 + (small - 0.5) * 0.3 * fine;
-        // moss and lichen in rock crevices
-        rock = mix(rock, uGrass * 0.7, smoothstep(0.6, 0.85, sNoise(xz * 0.07 + h * 0.05)) * (1.0 - smoothstep(0.45, 0.7, slope)) * 0.5);
+        // rock is sampled in wall space (horizontal axis along the face × height), so steep faces get real
+        // strata and cracks instead of the vertical smears a top-down xz projection produces on cliffs
+        vec3 sn = normalize(vSplatNrm);
+        float wallU = abs(sn.x) > abs(sn.z) ? xz.y : xz.x;
+        vec2 wq = mix(xz, vec2(wallU, h), smoothstep(0.35, 0.6, slope));
+        float bedN = sFbm(vec2(wallU * 0.004, 0.0) + xz * 0.002);
+        float strata = 0.5 + 0.5 * sin(h * 0.16 + bedN * 9.0 + mid * 3.0);
+        float beds = smoothstep(0.15, 0.0, abs(fract(h / (9.0 + 5.0 * bedN)) - 0.5) - 0.42); // thin dark bedding planes
+        float crackV = smoothstep(0.93, 1.0, sNoise(vec2(wallU * 0.35, h * 0.04)) ) * (1.0 - beds);
+        float grain = sFbm(wq * 0.09) * 0.6 + sNoise(wq * 0.6) * 0.4;
+        vec3 rockA = uRock * vec3(1.02, 0.98, 0.92), rockB = uRock * vec3(0.8, 0.8, 0.82);
+        vec3 rock = mix(rockB, rockA, strata) * (0.78 + 0.38 * grain);
+        rock *= 1.0 - beds * 0.28 - crackV * 0.35 * fine;
+        // iron/water staining streaks running down the face
+        rock *= mix(vec3(1.0), vec3(0.86, 0.8, 0.72), smoothstep(0.55, 0.9, sNoise(vec2(wallU * 0.05, h * 0.006))) * smoothstep(0.4, 0.7, slope) * 0.6);
+        rock *= 1.0 + (small - 0.5) * 0.2 * fine;
+        // moss and grass on ledges (less steep parts of the rock) and in damp crevices
+        float ledge = smoothstep(0.62, 0.42, slope) * smoothstep(0.45, 0.75, sNoise(wq * 0.12 + 5.0));
+        rock = mix(rock, uGrass * vec3(0.62, 0.78, 0.5), clamp(ledge * 0.85 + beds * 0.18 * smoothstep(0.55, 0.8, mid), 0.0, 1.0));
         vec3 col = grass;
         float sandW = 1.0 - smoothstep(6.0, 18.0 + big * 14.0, h);
         col = mix(col, uSand * (0.9 + 0.2 * mid), sandW);
@@ -146,7 +160,9 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
           // soil clods + grass clumps + pebbles on flat ground, layered strata and cracks on rock
           float bg = sNoise(q * 0.9) * 0.55 + sNoise(q * 2.3 + 5.0) * 0.3 + sNoise(q * 6.1 + 9.0) * 0.15;
           float pebble = smoothstep(0.72, 0.95, sNoise(q * 3.7 + 13.0)) * splatDirtW;
-          float strataB = sin(vSplatPos.y * 1.7 + sNoise(q * 0.35) * 4.0) * 0.5 + sNoise(q * 1.4 + vSplatPos.y * 0.3) * 0.6;
+          vec3 sn2 = normalize(vSplatNrm);
+          vec2 wq2 = vec2(abs(sn2.x) > abs(sn2.z) ? q.y : q.x, vSplatPos.y);
+          float strataB = sin(vSplatPos.y * 1.7 + sNoise(wq2 * 0.35) * 4.0) * 0.5 + sNoise(wq2 * 1.4) * 0.45 + sNoise(wq2 * 4.2) * 0.2;
           float b = mix(bg * (0.35 + 0.65 * splatDirtW) + pebble * 0.8, strataB, splatRockW) * (1.0 - splatSnowW * 0.8);
           b *= uRelief * splatFine * (0.35 + 0.65 * splatRockW + 0.3 * splatDirtW);
           vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition);
@@ -158,7 +174,7 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
         }`,
       );
   };
-  m.customProgramCacheKey = () => "terrain-splat-v2";
+  m.customProgramCacheKey = () => "terrain-splat-v3";
   return m;
 }
 

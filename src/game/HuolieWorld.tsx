@@ -23,7 +23,7 @@ import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockM
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
 import { jadeAtlas } from "./huolie/textures";
-import { mangroveTree, sakuraTree, teaHedge } from "./jade/models";
+import { cliffOutcrop, mangroveTree, sakuraTree, teaHedge } from "./jade/models";
 import { jadeCliffFormations, scatterJadeChunk } from "./jade/scatter";
 import { perfMonitor } from "./graphics/perfMonitor";
 import { TerrainOcclusion } from "./graphics/occlusion";
@@ -292,10 +292,11 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     const base = [hangarModel(), tankModel()];
     const jade = !!spec.jade;
     // variant order matches jade/scatter: sakura 0-1 pink, 2 white; mangrove 0 tall, 1 low; tea 0-1
-    const sakura = jade ? [sakuraTree(1101, { height: 9, spread: 1.15 }), sakuraTree(1202, { height: 11.5, spread: 1 }), sakuraTree(1303, { height: 8.5, spread: 1.1, white: true })] : [];
+    const sakura = jade ? [sakuraTree(1101, { height: 18, spread: 1.05 }), sakuraTree(1202, { height: 22, spread: 0.95 }), sakuraTree(1303, { height: 16, spread: 1.05, white: true })] : [];
     const mangrove = jade ? [mangroveTree(1401, { height: 10 }), mangroveTree(1502, { height: 7 })] : [];
     const tea = jade ? [teaHedge(1601), teaHedge(1702)] : [];
-    return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base, sakura, mangrove, tea };
+    const outcrops = jade ? [cliffOutcrop(2101), cliffOutcrop(2202), cliffOutcrop(2303)] : [];
+    return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base, sakura, mangrove, tea, outcrops };
   }, [spec.jade]);
   useEffect(() => () => {
     Object.values(models).forEach((list) => list.forEach((md) => [md.hi, md.lo, md.mid].forEach((p) => p && Object.values(p).forEach((g) => g?.dispose()))));
@@ -327,7 +328,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       ruins: new LodGroup(models.ruins, (s) => mats[s], 300, 300, cfg.shadow),
       rubble: new LodGroup(models.rubble, (s) => mats[s], 600, 600, false),
       base: new LodGroup(models.base, (s) => mats[s], 120, 120, cfg.shadow),
-      cliffs: new LodGroup([models.rocks[3]!, models.rocks[0]!, models.rocks[1]!], (s) => mats[s], 900, 900, false),
+      cliffs: new LodGroup([models.rocks[3]!, models.rocks[0]!, models.rocks[1]!, ...models.outcrops], (s) => mats[s], 600, 600, false),
       sakura: new LodGroup(models.sakura, blossomFor(true), perV(cfg.capHi * 0.7, 3), perV(cfg.capLo * 0.5, 3), cfg.shadow),
       mangrove: new LodGroup(models.mangrove, blossomFor(true), perV(cfg.capHi * 0.6, 2), perV(cfg.capLo * 0.4, 2), cfg.shadow),
       // tea hedges are knee-high: no wind, no shadow casting, a large near cap (each hi hedge is ~30 quads)
@@ -575,7 +576,8 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       if (!vis(x, y, z, s * 2)) continue;
       const d2 = (x - cam.x) ** 2 + (y - cam.y) ** 2 + (z - cam.z) ** 2;
       if (d2 > 9000 * 9000) continue;
-      const v = ks[o + 5] === 3 ? 0 : ks[o + 5] === 0 ? 1 : 2;
+      const kv = ks[o + 5]!;
+      const v = kv >= 7 ? 3 + ((kv - 7) % 3) : kv === 3 ? 0 : kv === 0 ? 1 : 2;
       cliffs.push(v, d2 < sHi2 * 2 ? 0 : 1, x, y, z, ks[o + 3]!, s, ks[o + 6]!);
     }
     houses.end(); ruins.end(); rubble.end(); base.end(); cliffs.end();

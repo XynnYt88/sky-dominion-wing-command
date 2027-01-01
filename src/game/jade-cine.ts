@@ -109,7 +109,7 @@ function walkProgress(t: number) {
 export function farmerAt(t: number): FarmerState {
   const I = JADE_INTRO;
   const F = JADE_LAYOUT.farm;
-  const pose: FarmerPose = { seat: 0, sandal: 0, sandalPhase: 0, pick: 0, pickPhase: 0, pickMotion: 0, look: 0, surprise: 0, headYaw: 0, headPitch: 0 };
+  const pose: FarmerPose = { seat: 0, sandal: 0, sandalPhase: 0, pick: 0, pickPhase: 0, pickMotion: 0, look: 0, surprise: 0, headYaw: 0, headPitch: 0, idleT: t + 0.001, seed: 0.42 };
   // seated on the step: fastening the sandal straps, then standing up
   pose.seat = 1 - easeIO(seg(t, I.riseStart, I.riseEnd));
   pose.sandal = (1 - easeIO(seg(t, I.sandalEnd - 1.2, I.sandalEnd))) + bump(t, I.riseStart - 0.1, I.riseStart + 0.6, I.riseEnd - 0.3) * 0.32;

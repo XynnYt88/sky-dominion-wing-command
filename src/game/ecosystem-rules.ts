@@ -453,6 +453,8 @@ function tune(biome: Biome, s: Species, mapId: MapKind): Species {
     t.minH = -4;
     t.maxH = 40;
   }
+  // Jade Valley: close-range grass is real blades from jade/grass.tsx; the coarse tufts read as black spikes at ground level
+  if (mapId === "jade" && (s.id === "grass" || s.id === "reeds")) t.perChunk = 0;
   if (mapId === "arctic" && s.layer === "grass") t.perChunk = 0;
   if (mapId === "volcano" && (s.id === "cactus" || s.id === "palm" || s.layer === "grass"))
     t.perChunk = 0;
