@@ -42,6 +42,16 @@ export function farmClear(x: number, z: number) {
 
 /** the row the farmer picks from: directly in front of his picking spot */
 export const PICK_ROW_Z = JADE_LAYOUT.farm.pick.z + 1.15;
+/** hedge centres of the picking row: the last one is right in front of him, then a gap of open aisle to the east */
+export const PICK_ROW_HEDGES: number[] = (() => {
+  const P = JADE_LAYOUT.farm.pick;
+  const xs: number[] = [];
+  for (let k = 6; k >= 0; k--) xs.push(P.x - 0.9 - k * TEA_STEP);
+  for (let x = P.x + 8.6; x <= P.x + 21; x += TEA_STEP) xs.push(x);
+  return xs;
+})();
+/** the open gap east of the picking hedge (world x range) that the intro camera may use */
+export const PICK_ROW_GAP = { x0: JADE_LAYOUT.farm.pick.x + 0.9, x1: JADE_LAYOUT.farm.pick.x + 6.8 };
 /** a few cherry trees around the farmyard */
 export const FARM_SAKURA: [number, number, number][] = [[-186, -4958, 0], [-131, -4962, 2], [-199, -4930, 1], [-118, -4940, 0]];
 
@@ -107,6 +117,12 @@ export function scatterJadeChunk(ctx: ScatterCtx, cx: number, cz: number): Chunk
         shrubs.push(x, y - 0.1, z, yaw, 0.7 + sR * 0.9, w.sakura > 0.3 ? 2 : Math.floor(vR * 3), tint);
       }
     }
+  // the farmer's own row goes first, so near-LOD caps (filled in array order) can never drop it. The row ends
+  // at the hedge he picks from, then a footpath gap: the intro's low shots stand in that gap
+  for (const x of PICK_ROW_HEDGES) {
+    if (x < x0 || x >= x0 + CHUNK || PICK_ROW_Z < z0 || PICK_ROW_Z >= z0 + CHUNK) continue;
+    tea.push(x, ground(x, PICK_ROW_Z) - 0.15, PICK_ROW_Z, 0, 1, 0, 1);
+  }
   // tea: contour rows running east–west (the terraces step north), hedges laid end to end
   const T = JADE_LAYOUT.farm.tea;
   const zr0 = Math.max(z0, T.z0 - 400), zr1 = Math.min(z0 + CHUNK, T.z1 + 900);
@@ -133,10 +149,6 @@ export function scatterJadeChunk(ctx: ScatterCtx, cx: number, cz: number): Chunk
   // authored farmyard pieces: the picking row and the cherry trees framing the house
   const inChunk = (x: number, z: number) => x >= x0 && x < x0 + CHUNK && z >= z0 && z < z0 + CHUNK;
   const P = JADE_LAYOUT.farm.pick;
-  for (let x = P.x - 21; x <= P.x + 21; x += TEA_STEP) {
-    if (!inChunk(x, PICK_ROW_Z)) continue;
-    tea.push(x, ground(x, PICK_ROW_Z) - 0.15, PICK_ROW_Z, 0, 1, 0, 1);
-  }
   for (const [x, z, v] of FARM_SAKURA) if (inChunk(x, z)) sakura.push(x, ground(x, z) - 0.2, z, x * 0.1, 1.05, v, 1);
   // detailed rocks: cliff aprons, gorge walls, stream banks and wet-shore stones
   const rc = 22;

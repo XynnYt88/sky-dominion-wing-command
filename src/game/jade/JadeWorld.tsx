@@ -18,6 +18,7 @@ import { JADE_LAYOUT, jadeZones, newZoneWeights, type JadeArch } from "../jade-r
 import { JADE_INTRO, farmerAt } from "../jade-cine";
 import { FarmerAnimator, applyFarmerPose, findFarmerBones, solveFarmerArms, type FarmerPose } from "./farmer-rig";
 import { TEA_CREW, crewAt } from "./farmer-crew";
+import { FarmerSandals, sandalPutOn } from "./sandals";
 import { JadeGrass } from "./grass";
 
 export const FARMER_URL = "/models/tea-farmer.glb";
@@ -356,6 +357,7 @@ function FarmerModel({ world }: { world: World }) {
   const gltf = useGLTF(FARMER_URL, false);
   const root = useRef<THREE.Group>(null);
   const rig = useMemo(() => buildFarmerRig(gltf, 0), [gltf]);
+  const sandals = useMemo(() => new FarmerSandals(rig.model), [rig]);
   useEffect(() => {
     rig.anim.start();
     if (world.jadeIntro) world.jadeIntro.ready = true;
@@ -373,10 +375,14 @@ function FarmerModel({ world }: { world: World }) {
     g.position.set(st.x, world.height(st.x, st.z), st.z);
     g.rotation.y = st.yaw;
     poseFarmer(rig, g, Math.min(dt, 0.05), st.walk, st.pace, st.pose);
+    if (t < 0.2) sandals.reset();
+    rig.model.updateMatrixWorld(true);
+    sandals.update(g, sandalPutOn(t), world.height(st.x - 0.5, st.z + 0.1));
   });
   return (
     <group ref={root} visible={false}>
       <primitive object={rig.model} />
+      <primitive object={sandals.group} />
     </group>
   );
 }
