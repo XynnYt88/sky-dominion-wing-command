@@ -4,6 +4,7 @@
  * timeline, and squadron tank-evasion rules so simulation and Vitest tests share the same logic.
  */
 
+import { inM62Clear, isM62, m62Shape } from "./m62-rules";
 import { isJadeMission, jadeSpec, makeJadeHeight, type JadeLayout } from "./jade-rules";
 import { RoadIndex, carveRoad, joinNetwork, layRoad, makeRouteGrid, newHit, roadGraph, type RoadNode, type RoadPath } from "./huolie/roads";
 
@@ -562,6 +563,7 @@ export function huolieSpec(missionId: number): HuolieSpec | null {
     cineGrove,
     ...(land ? { landscape: land } : {}),
   };
+  if (isM62(missionId)) clearM62Region(spec);
   SPEC_CACHE.set(missionId, spec);
   return spec;
 }
@@ -577,6 +579,20 @@ export function airbaseLocal(b: HuolieAirbase, lx: number, lz: number) {
 /** Where the access road meets an airbase: just past the runway end on the hangar side. */
 export function airbaseAccess(b: HuolieAirbase) {
   return airbaseLocal(b, b.runwayW * 0.5 + (b.runwayW * 0.4 + 19) * 0.5, -(b.runwayLen * 0.62 + 70));
+}
+
+/** Mission 62: removes the sector's settlements, roads, forests and peaks where the lake set piece stands. */
+function clearM62Region(spec: HuolieSpec) {
+  const pad = 140;
+  spec.villages = spec.villages.filter((v) => !inM62Clear(v.x, v.z, v.radius + pad));
+  spec.ruins = spec.ruins.filter((u) => !inM62Clear(u.x, u.z, u.radius + pad));
+  spec.bambooGroves = spec.bambooGroves.filter((g) => !inM62Clear(g.x, g.z, g.radius + pad));
+  spec.forests = spec.forests.filter((f) => !inM62Clear(f.x, f.z, f.radius + pad));
+  spec.karstPeaks = spec.karstPeaks.filter((k) => !inM62Clear(k.x, k.z, k.r + pad));
+  spec.roadPaths = spec.roadPaths.filter((rp) => {
+    for (let i = 0; i < rp.pts.length; i += 3) if (inM62Clear(rp.pts[i]!, rp.pts[i + 2]!, rp.width + 60)) return false;
+    return true;
+  });
 }
 
 /** Terrain with flattened pads for bases/villages/ruins, before the roads are carved in. */
@@ -647,7 +663,9 @@ export function huolieRoadIndex(spec: HuolieSpec): RoadIndex {
 /** Deterministic terrain heightfield for a Huolie mission: flattened pads plus the carved road beds. */
 export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => number {
   if (spec.jade) return makeJadeHeight(spec);
-  const base = makeBaseHeight(spec);
+  const raw = makeBaseHeight(spec);
+  // Mission 62: the generated sector is reshaped into the waterfall lake basin and cliff massif
+  const base = isM62(spec.missionId) ? (x: number, z: number) => m62Shape(x, z, raw(x, z)) : raw;
   const idx = huolieRoadIndex(spec);
   const hit = newHit();
   return (x: number, z: number) => carveRoad(base(x, z), idx.nearest(x, z, hit));

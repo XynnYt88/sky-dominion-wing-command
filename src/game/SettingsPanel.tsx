@@ -1,3 +1,4 @@
+import type { SoundtrackId } from "./soundtracks";
 import { useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { sfx } from "./audio";
@@ -59,6 +60,11 @@ const CLOUDS: { id: CloudQuality; label: string }[] = [
   { id: "low", label: "LOW" },
   { id: "medium", label: "MED" },
   { id: "high", label: "HIGH" },
+];
+
+const SOUNDTRACK_OPTIONS: { id: SoundtrackId; label: string }[] = [
+  { id: "mysticDynasty", label: "MYSTIC DYNASTY" },
+  { id: "gagakPutih", label: "GAGAK PUTIH" },
 ];
 
 const clone = (s: Settings): Settings => ({ ...s, graphics: { ...s.graphics }, afterburner: { ...s.afterburner, sockets: s.afterburner.sockets.map((x) => ({ offset: [...x.offset] as [number, number, number], rotation: [...x.rotation] as [number, number, number], scale: x.scale })) as Settings["afterburner"]["sockets"] } });
@@ -399,6 +405,13 @@ export function SettingsPanel({
                 step={0.05}
                 format={(v) => `${Math.round(v * 100)}%`}
                 onChange={(v) => setS("musicVolume", v)}
+              />
+            </Row>
+            <Row label="Mission 62 Soundtrack" hint="Bundled music, plays offline">
+              <Segmented
+                value={draft.soundtrack ?? "mysticDynasty"}
+                options={SOUNDTRACK_OPTIONS}
+                onChange={(v) => setS("soundtrack", v)}
               />
             </Row>
             <Row label="Radio Voice">

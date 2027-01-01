@@ -23,6 +23,8 @@ import type { World } from "./world";
 import { TD_WATER_Y } from "./tower-defense-rules";
 import { tdEnemyJetPose } from "./tower-defense-cine";
 import { GlbModel } from "./Models";
+import type { GraphicsConfig } from "./graphics/types";
+import { isM62 } from "./m62-rules";
 import { cliffOutcrop, sakuraTree } from "./jade/models";
 import { bambooClump, rockModel } from "./huolie/models";
 import {
@@ -160,8 +162,12 @@ function makeFoamRingTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function TowerDefenseWorld({ world, quality }: { world: World; quality: Quality }) {
+export function TowerDefenseWorld({ world, quality, graphics }: { world: World; quality: Quality; graphics?: GraphicsConfig | undefined }) {
   const cfg = world.towerDefense;
+  // Mission 62 draws its own lake/waterfall set piece (m62/M62World); only the watchtower stays here
+  const setPiece = !!cfg && isM62(cfg.missionId);
+  // cloud puffs exist only while cloud effects are on in the graphics settings
+  const cloudsOn = !graphics || graphics.cloudQuality !== "off";
   const budget = Q_BUDGET[quality];
 
   const ringRef = useRef<THREE.Mesh>(null);
@@ -800,6 +806,7 @@ export function TowerDefenseWorld({ world, quality }: { world: World; quality: Q
         </mesh>
       </group>
 
+      {!setPiece && (<>
       {/* ===================================================================== */}
       {/* 2. MASSIVE MOUNTAIN CLIFFS, TIERED WATERFALL, POOL & RIVER CHANNEL    */}
       {/* ===================================================================== */}
@@ -981,10 +988,12 @@ export function TowerDefenseWorld({ world, quality }: { world: World; quality: Q
       {/* ===================================================================== */}
       {/* 5. HIGH-ALTITUDE CLOUD BANK (Opening Dive)                            */}
       {/* ===================================================================== */}
-      <instancedMesh ref={cloudRef} args={[undefined, undefined, budget.clouds]} frustumCulled={false}>
-        <sphereGeometry args={[1, 8, 6]} />
-        <meshBasicMaterial color="#dde8f2" transparent opacity={0.44} depthWrite={false} />
-      </instancedMesh>
+      {cloudsOn && (
+        <instancedMesh ref={cloudRef} args={[undefined, undefined, budget.clouds]} frustumCulled={false}>
+          <sphereGeometry args={[1, 8, 6]} />
+          <meshBasicMaterial color="#dde8f2" transparent opacity={0.44} depthWrite={false} />
+        </instancedMesh>
+      )}
 
       {/* ===================================================================== */}
       {/* 6. REAL EXISTING GLB FIGHTER JETS IN CINEMATIC + WATER FX             */}
@@ -1042,6 +1051,7 @@ export function TowerDefenseWorld({ world, quality }: { world: World; quality: Q
         <sphereGeometry args={[1, 6, 4]} />
         <meshBasicMaterial color="#e8f6ff" transparent opacity={0.42} depthWrite={false} />
       </instancedMesh>
+      </>)}
     </group>
   );
 }

@@ -1,3 +1,4 @@
+import { DEFAULT_SOUNDTRACK, missionSoundtrack } from "./soundtracks";
 import { Canvas } from "@react-three/fiber";
 import { currentPixelRatio } from "./graphics/pixelBudget";
 import { FrameLimiter } from "./FrameLimiter";
@@ -70,6 +71,8 @@ function GameView() {
     preloadModels([g.save.selected, ...WINGMEN.map((w) => w.aircraft), "su27", "j20", "su57", "misil", "misil1", ...(g.save.selected === "grezy345" ? ["voidreaver"] : []), ...(g.save.selected === "yugyu820" ? ["voidpiercer"] : []), ...(g.save.selected === "mythic34" ? ["crimsonblade"] : []), ...(g.save.selected === "grauy36" || g.missionId === DUEL_MISSION_ID ? ["grauy36", "starfire", "abyssblade"] : []), ...(g.missionId === DUEL_MISSION_ID ? ["crimsonblade"] : [])]);
     sfx.init();
     sfx.startLoops();
+    const track = missionSoundtrack(world.mission.id, state.settings.soundtrack ?? DEFAULT_SOUNDTRACK);
+    if (track) sfx.playTrack(track);
     const unbind = bindKeyboard(() => update((s) => (s.paused = !s.paused)));
     let done = false;
     const id = setInterval(() => {
@@ -89,11 +92,19 @@ function GameView() {
       clearInterval(id);
       unbind();
       sfx.stopLoops();
+      sfx.stopTrack();
       if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
       Object.assign(input, { pitch: 0, roll: 0, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false, cam: false, target: false, wing: false });
     };
   }, [world, g.save.selected]);
-  useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
+  useEffect(() => { if (g.paused) sfx.stopLoops(); sfx.pauseTrack(g.paused); }, [g.paused]);
+  // switching the soundtrack in Settings (e.g. from the pause menu) swaps the music live, keeping the pause state
+  useEffect(() => {
+    const track = missionSoundtrack(world.mission.id, g.settings.soundtrack ?? DEFAULT_SOUNDTRACK);
+    if (!track) return;
+    sfx.playTrack(track);
+    sfx.pauseTrack(state.paused);
+  }, [world, g.settings.soundtrack]);
   const q = QUALITY[g.settings.quality];
   const gfx = g.settings.graphics;
   const caps = useMemo(() => detectDeviceCapabilities(), []);

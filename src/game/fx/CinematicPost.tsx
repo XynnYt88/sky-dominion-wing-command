@@ -40,6 +40,7 @@ uniform float uDof;
 uniform float uHeat;
 uniform float uLensFlare;
 uniform float uColorGrade;
+uniform float uStylize;
 uniform float uVignette;
 uniform float uChromatic;
 varying vec2 vUv;
@@ -187,8 +188,15 @@ void main(){
   // Color grading (crisp military aviation tone)
   if (uColorGrade > 0.5) {
     float g = luma(col);
-    col = mix(vec3(g), col, 1.08);
-    col = pow(max(col, 0.0), vec3(0.98, 0.99, 1.02));
+    if (uStylize > 0.5) {
+      // stylized painterly grade (Mission 62 lake): richer greens, teal shadows, warm sunlit highlights
+      col = mix(vec3(g), col, 1.18);
+      col = mix(col * vec3(0.93, 1.0, 1.04), col * vec3(1.05, 1.02, 0.94), smoothstep(0.25, 0.85, g));
+      col = col * 0.97 + 0.025;
+    } else {
+      col = mix(vec3(g), col, 1.08);
+      col = pow(max(col, 0.0), vec3(0.98, 0.99, 1.02));
+    }
   }
 
   // Vignette
@@ -271,6 +279,7 @@ export function CinematicPost({
         uHasDepth: { value: useDepth ? 1 : 0 },
         uFxaa: { value: 0 },
         uBloom: { value: 0 },
+        uStylize: { value: 0 },
         uAo: { value: 0 },
         uSsr: { value: 0 },
         uDof: { value: 0 },
@@ -368,6 +377,7 @@ export function CinematicPost({
     u["uDof"]!.value = config.depthOfField ? 1 : 0;
     u["uHeat"]!.value = config.heatDistortion && world.ab ? 1 : 0;
     u["uColorGrade"]!.value = config.colorGrading ? 1 : 0;
+    u["uStylize"]!.value = world.mission.id === 62 ? 1 : 0;
     u["uVignette"]!.value = config.vignette ? 1 : 0;
     u["uChromatic"]!.value = config.chromaticAberration ? (world.ab ? 1.0 : 0.35) : 0;
 

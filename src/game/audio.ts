@@ -1,6 +1,7 @@
 // Procedural Web Audio sound engine (no external files).
 import { state } from "./store";
 import { chooseEnglishVoice } from "./voice-rules";
+import { SOUNDTRACKS, type SoundtrackId } from "./soundtracks";
 
 class Sfx {
   ctx: AudioContext | null = null;
@@ -18,6 +19,11 @@ class Sfx {
   private musicTimer: ReturnType<typeof setInterval> | null = null;
   private musicVoices: OscillatorNode[] = [];
   private musicFilter?: BiquadFilterNode;
+  /** level of the procedural ambient voices (muted while a bundled track plays) */
+  private musicVoiceGain?: GainNode;
+  /** bundled soundtrack: streamed from a local file through the music bus */
+  private track: { id: SoundtrackId; el: HTMLAudioElement; node: MediaElementAudioSourceNode | null; gain: GainNode; paused: boolean } | null = null;
+  private trackRetry: (() => void) | null = null;
   noise!: AudioBuffer;
   engOsc?: OscillatorNode;
   engGain?: GainNode;
@@ -64,6 +70,7 @@ class Sfx {
     this.master.gain.setTargetAtTime(master, now, 0.05);
     this.sfxBus.gain.setTargetAtTime(sfxV, now, 0.05);
     this.musicBus.gain.setTargetAtTime(music, now, 0.05);
+    this.syncTrackVolume(master, music);
   }
   /**
    * Low-cost ambient soundtrack: three detuned voices through one slow low-pass,
@@ -80,6 +87,7 @@ class Sfx {
     g.gain.value = 0.045;
     f.connect(g).connect(this.musicBus);
     this.musicFilter = f;
+    this.musicVoiceGain = g;
     const types: OscillatorType[] = ["triangle", "sine", "sawtooth"];
     for (let i = 0; i < 3; i++) {
       const o = ctx.createOscillator();
@@ -104,6 +112,122 @@ class Sfx {
     };
     play();
     this.musicTimer = setInterval(play, 8000);
+  }
+  /**
+   * Plays a bundled soundtrack (looping) through the music bus, so the Music slider applies. The procedural
+   * ambient music is muted while it plays. If the WebView blocks playback until a tap, it retries on the
+   * next touch; if the file cannot be loaded the ambient music simply carries on.
+   */
+  playTrack(id: SoundtrackId) {
+    if (typeof window === "undefined") return;
+    if (this.track?.id === id) {
+      this.pauseTrack(false);
+      return;
+    }
+    this.stopTrack();
+    const el = new Audio(SOUNDTRACKS[id].src);
+    el.loop = true;
+    el.preload = "auto";
+    el.crossOrigin = "anonymous";
+    let node: MediaElementAudioSourceNode | null = null;
+    const gain = this.ctx ? this.ctx.createGain() : null;
+    if (this.ctx && gain) {
+      try {
+        node = this.ctx.createMediaElementSource(el);
+        gain.gain.value = 0.9;
+        node.connect(gain).connect(this.musicBus);
+      } catch {
+        node = null;
+      }
+    }
+    if (!node) el.volume = Math.max(0, Math.min(1, (state.settings.volume ?? 0.8) * (state.settings.musicVolume ?? 0.6)));
+    this.track = { id, el, node, gain: gain ?? ({} as GainNode), paused: false };
+    el.addEventListener("error", () => {
+      if (this.track?.el === el) this.stopTrack();
+    });
+    this.musicVoiceGain?.gain.setTargetAtTime(0, this.ctx?.currentTime ?? 0, 0.6);
+    this.startTrackPlayback();
+  }
+  private startTrackPlayback() {
+    const t = this.track;
+    if (!t || t.paused) return;
+    const p = t.el.play();
+    if (p && typeof p.catch === "function")
+      p.catch(() => {
+        // autoplay blocked: try again on the next touch / key press
+        if (this.trackRetry || typeof window === "undefined") return;
+        const retry = () => {
+          window.removeEventListener("pointerdown", retry);
+          window.removeEventListener("keydown", retry);
+          this.trackRetry = null;
+          this.startTrackPlayback();
+        };
+        this.trackRetry = retry;
+        window.addEventListener("pointerdown", retry);
+        window.addEventListener("keydown", retry);
+      });
+  }
+  pauseTrack(paused: boolean) {
+    const t = this.track;
+    if (!t) return;
+    t.paused = paused;
+    if (paused) t.el.pause();
+    else this.startTrackPlayback();
+  }
+  stopTrack() {
+    const t = this.track;
+    if (this.trackRetry && typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", this.trackRetry);
+      window.removeEventListener("keydown", this.trackRetry);
+      this.trackRetry = null;
+    }
+    if (!t) return;
+    this.track = null;
+    t.el.pause();
+    try {
+      t.node?.disconnect();
+    } catch {
+      // already disconnected
+    }
+    t.el.removeAttribute("src");
+    t.el.load();
+    if (this.musicVoiceGain && this.ctx) this.musicVoiceGain.gain.setTargetAtTime(0.045, this.ctx.currentTime, 1.2);
+  }
+  /** Keeps the fallback (no Web Audio) track volume in line with the settings. */
+  private syncTrackVolume(master: number, music: number) {
+    const t = this.track;
+    if (t && !t.node) t.el.volume = Math.max(0, Math.min(1, master * music));
+  }
+  private water: { g: GainNode; rumble: GainNode; f: BiquadFilterNode } | null = null;
+  /** Waterfall ambience: broadband hiss plus a low rumble; level 0..1 from the distance to the falls. */
+  private waterMix(level: number, now: number) {
+    if (!this.ctx) return;
+    if (!this.water) {
+      if (level <= 0) return;
+      const ctx = this.ctx;
+      const mk = (type: BiquadFilterType, freq: number, q: number, rate: number) => {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noise;
+        src.loop = true;
+        src.playbackRate.value = rate;
+        const f = ctx.createBiquadFilter();
+        f.type = type;
+        f.frequency.value = freq;
+        f.Q.value = q;
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        src.connect(f).connect(g).connect(this.sfxBus);
+        src.start();
+        return { g, f };
+      };
+      const hiss = mk("bandpass", 1400, 0.35, 1);
+      const rumble = mk("lowpass", 180, 0.8, 0.6);
+      this.water = { g: hiss.g, rumble: rumble.g, f: hiss.f };
+    }
+    const wob = 1 + 0.08 * Math.sin(now * 1.7) * Math.sin(now * 0.43);
+    this.water.g.gain.setTargetAtTime(level * 0.16 * wob, now, 0.35);
+    this.water.rumble.gain.setTargetAtTime(level * 0.28, now, 0.35);
+    this.water.f.frequency.setTargetAtTime(1100 + level * 700, now, 0.5);
   }
   private loopNoise(filterType: BiquadFilterType, freq: number) {
     const ctx = this.ctx!;
@@ -152,9 +276,9 @@ class Sfx {
     this.warnOsc.start();
   }
   stopLoops() {
-    [this.engGain, this.engNoiseGain, this.rainGain, this.windGain, this.lockGain, this.warnGain].forEach((g) => g && (g.gain.value = 0));
+    [this.engGain, this.engNoiseGain, this.rainGain, this.windGain, this.lockGain, this.warnGain, this.water?.g, this.water?.rumble].forEach((g) => g && (g.gain.value = 0));
   }
-  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number; cine?: { engine: number; fly: number; pitch: number; ambience: number } | undefined }) {
+  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number; cine?: { engine: number; fly: number; pitch: number; ambience: number } | undefined; water?: number }) {
     if (!this.ctx || !this.engGain) return;
     const now = this.ctx.currentTime;
     // cinematic mix: on the ground with the farmer the cockpit engine loop is silent and a distant
@@ -166,6 +290,7 @@ class Sfx {
     this.engFilter!.frequency.setTargetAtTime(400 + p.throttle * 900 + (p.ab ? 1200 : 0), now, 0.15);
     this.windGain!.gain.setTargetAtTime(Math.min(0.15, p.speed / 1800) * eng, now, 0.2);
     this.cineMix(p.cine, now);
+    this.waterMix(p.water ?? 0, now);
     this.rainGain!.gain.setTargetAtTime(p.rain * 0.18, now, 0.5);
     const lockOn = p.locked ? 0.05 : p.locking > 0 && Math.sin(p.t * 25) > 0 ? 0.035 : 0;
     this.lockGain!.gain.setTargetAtTime(lockOn, now, 0.01);

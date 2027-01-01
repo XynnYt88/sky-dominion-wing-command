@@ -55,7 +55,7 @@ function palette(map: MapColors) {
 const SPLAT_GLSL = /* glsl */ `
 varying vec3 vSplatPos; varying vec3 vSplatNrm;
 uniform vec3 uGrass; uniform vec3 uGrassAlt; uniform vec3 uSand; uniform vec3 uRock; uniform vec3 uSnow; uniform float uSnowLine;
-uniform vec4 uClip; uniform float uRelief;
+uniform vec4 uClip; uniform vec4 uHole; uniform float uRelief;
 float sHash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float sNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
   return mix(mix(sHash(i), sHash(i+vec2(1,0)), u.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), u.x), u.y); }
@@ -75,6 +75,12 @@ export function splatTierFor(q: Quality): SplatTier {
 }
 const SPLAT_OCTAVES: Record<SplatTier, number> = { 0: 2, 1: 3, 2: 4, 3: 4 };
 
+/**
+ * Elliptical hole (centre x, z, radius x, radius z; radius 0 = off) shared by every terrain material: a set piece with its own
+ * hand-shaded ground mesh (Mission 62's lake basin) switches it on while mounted.
+ */
+export const TERRAIN_HOLE = { value: new THREE.Vector4(0, 0, 0, 0) };
+
 export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THREE.Vector4 }; relief?: number; tier?: SplatTier } = {}) {
   const tier: SplatTier = opts.tier ?? 3;
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
@@ -88,6 +94,7 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
     sh.uniforms["uSnow"] = { value: new THREE.Color(map.peak) };
     sh.uniforms["uSnowLine"] = { value: map.snowLine };
     sh.uniforms["uClip"] = clip;
+    sh.uniforms["uHole"] = TERRAIN_HOLE;
     sh.uniforms["uRelief"] = { value: opts.relief ?? 1 };
     sh.vertexShader = "varying vec3 vSplatPos; varying vec3 vSplatNrm;\n" + sh.vertexShader.replace(
       "#include <fog_vertex>",
@@ -97,7 +104,8 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
       .replace(
         "void main() {",
         `void main() {
-        if (uClip.w > 0.5 && abs(vSplatPos.x - uClip.x) < uClip.z && abs(vSplatPos.z - uClip.y) < uClip.z) discard;`,
+        if (uClip.w > 0.5 && abs(vSplatPos.x - uClip.x) < uClip.z && abs(vSplatPos.z - uClip.y) < uClip.z) discard;
+        if (uHole.z > 0.5) { vec2 hq = (vSplatPos.xz - uHole.xy) / uHole.zw; if (dot(hq, hq) < 1.0) discard; }`,
       )
       .replace(
       "#include <color_fragment>",

@@ -1,3 +1,4 @@
+import { isM62, M62_INTRO, m62AudioMix, m62Camera, m62PlayerPose, m62Spots, m62WingPose } from "./m62-rules";
 import * as THREE from "three";
 import { AIRCRAFT, CHATTER, MAPS, MISSIONS, WEAPONS, WINGMEN, type AircraftId, type Mission, type Speaker, type Trigger, type UpgradeId, type WeaponId } from "./data";
 import { makeHeight, rng, START_Z, WORLD } from "./terrain";
@@ -467,9 +468,9 @@ export class World {
       if (td) {
         this.towerDefense = td;
         this.tdIntro = { done: false };
-        this.introLen = TD_INTRO.len;
+        this.introLen = isM62(td.missionId) ? M62_INTRO.len : TD_INTRO.len;
         this.timeLeft = td.duration;
-        const p0 = tdPlayerPose(td, 0, (x, z) => this.height(x, z));
+        const p0 = isM62(td.missionId) ? m62PlayerPose(0) : tdPlayerPose(td, 0, (x, z) => this.height(x, z));
         this.player.pos.set(p0.x, p0.y, p0.z);
         this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
         this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
@@ -506,6 +507,13 @@ export class World {
       const e = this.makeEnt("air", "friend", this.c2.wingDown.name, "su27", this.player.pos.clone().add(off), new THREE.Vector3(0, 0, 1), 9999, 120);
       e.wing = "extra"; e.formation = off; e.accuracy = 0.7; e.turn = 1.1;
       this.extraWing = e;
+    }
+    // Mission 62: the opening shows the full five-ship flight (player + four squadron jets), so the fourth
+    // squadron jet (same Su-27 airframe as the existing extra-wing slot) flies the whole mission with you
+    if (isM62(this.mission.id) && !this.mission.solo && !this.extraWing) {
+      const off = new THREE.Vector3(58, -4, -42);
+      const e = this.makeEnt("air", "friend", "FALCON", "su27", this.player.pos.clone().add(off), new THREE.Vector3(0, 0, 1), 9999, 120);
+      e.wing = "extra"; e.formation = off; e.accuracy = 0.7; e.turn = 1.1;
     }
     this.spawnWave(1);
     this.updateObjective();
@@ -1020,8 +1028,9 @@ export class World {
     const wasWarn = this.warn;
     this.warn = this.missiles.some((m) => m.alive && m.owner === "enemy" && m.target === this.player);
     if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
-    const cine = this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : undefined;
-    sfx.update({ throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
+    const m62a = this.towerDefense && isM62(this.towerDefense.missionId) ? this.m62Audio() : null;
+    const cine = this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : m62a?.cine;
+    sfx.update({ water: m62a?.water ?? 0, throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
   }
 
   stepPlayer(dt: number) {
@@ -4288,21 +4297,87 @@ export class World {
     void farmerAt;
   }
 
+  /** Mission 62 squadron order in the opening: the three standing wingmen, then the fourth jet. */
+  private m62Squadron() {
+    const order = ["viper", "blaze", "ghost", "extra"];
+    return this.ents
+      .filter((e) => e.team === "friend" && e.wing && e.alive)
+      .sort((a, b) => order.indexOf(a.wing!) - order.indexOf(b.wing!))
+      .slice(0, 4);
+  }
+
+  private placeM62Jet(e: Ent, pose: { x: number; y: number; z: number; yaw: number; pitch: number; bank: number; speed: number }) {
+    e.pos.set(pose.x, pose.y, pose.z);
+    e.q.setFromEuler(new THREE.Euler(pose.pitch, pose.yaw, pose.bank, "YXZ"));
+    e.dir.set(0, 0, 1).applyQuaternion(e.q);
+    e.bank = pose.bank;
+    e.speed = pose.speed;
+  }
+
+  /** Mission 62 four-camera opening: lead overhead at the lake, squadron past the cliff, formation, chase. */
+  private stepM62Cine() {
+    const t = this.t;
+    const p0 = m62PlayerPose(t);
+    this.placeM62Jet(this.player, p0);
+    this.m62Squadron().forEach((w, i) => this.placeM62Jet(w, m62WingPose(i, t)));
+    const p = this.player;
+    const pu = tv.set(0, 1, 0).applyQuaternion(p.q);
+    const far = this.cam === "far";
+    const chase = {
+      pos: p.pos.clone().addScaledVector(p.dir, -(far ? CHASE.farDistance : CHASE.distance)).addScaledVector(pu, far ? CHASE.farHeight : CHASE.height),
+      look: p.pos.clone().addScaledVector(p.dir, CHASE.look).addScaledVector(pu, CHASE.lookUp),
+    };
+    const c = m62Camera(t, this.height, chase);
+    this.cineCam = {
+      pos: new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]),
+      look: new THREE.Vector3(c.look[0], c.look[1], c.look[2]),
+      up: new THREE.Vector3(c.up[0], c.up[1], c.up[2]),
+      fov: c.fov,
+      exact: true,
+    };
+  }
+
+  /** Snaps the four squadron jets into their formation slots on the lead (intro hand-off / skip). */
+  private m62HandOff() {
+    const p = this.player;
+    this.m62Squadron().forEach((w) => {
+      if (!w.formation) return;
+      w.pos.copy(w.formation).applyQuaternion(p.q).add(p.pos);
+      w.q.copy(p.q);
+      w.dir.copy(p.dir);
+      w.speed = p.speed;
+    });
+  }
+
+  /** Mission 62 cinematic sound: fly-by roar from the nearest jet and the waterfall's roar by distance. */
+  m62Audio(): { cine?: { engine: number; fly: number; pitch: number; ambience: number }; water: number } {
+    const crest = m62Spots(this.height).crest;
+    if (this.status === "intro" && this.cineCam) {
+      const jets = [this.player.pos, ...this.m62Squadron().map((e) => e.pos)];
+      const mix = m62AudioMix(this.t, this.cineCam.pos, jets, crest);
+      return { cine: { engine: mix.engine, fly: mix.fly, pitch: 1 + mix.flyPan * 0.04, ambience: mix.breeze }, water: mix.water };
+    }
+    const d = Math.hypot(this.player.pos.x - (crest.x + 30), this.player.pos.z - crest.z) + Math.max(0, this.player.pos.y - 200) * 0.6;
+    return { water: Math.max(0, 1 - d / 1400) ** 1.6 * 0.7 };
+  }
+
   skipTowerDefenseIntro() {
     if (!this.tdIntro || this.status !== "intro") return;
     const td = this.towerDefense;
-    this.t = TD_INTRO.len;
+    this.t = td && isM62(td.missionId) ? M62_INTRO.len : TD_INTRO.len;
     this.status = "play";
     this.cineCam = null;
     this.tdIntro.done = true;
     input.throttle = 0.7;
     if (td) {
-      const p0 = tdPlayerPose(td, TD_INTRO.len, (x, z) => this.height(x, z));
+      const m62 = isM62(td.missionId);
+      const p0 = m62 ? m62PlayerPose(M62_INTRO.len) : tdPlayerPose(td, TD_INTRO.len, (x, z) => this.height(x, z));
       this.player.pos.set(p0.x, p0.y, p0.z);
       this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
       this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
       this.player.speed = p0.speed;
       this.timeLeft = td.duration;
+      if (m62) this.m62HandOff();
     }
     this.trigger("start");
   }
@@ -4324,31 +4399,39 @@ export class World {
       }
       return;
     }
-    const p0 = tdPlayerPose(td, this.t, (x, z) => this.height(x, z));
-    this.player.pos.set(p0.x, p0.y, p0.z);
-    this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
-    this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
-    this.player.speed = p0.speed;
+    const m62 = isM62(td.missionId);
+    if (m62) this.stepM62Cine();
+    else {
+      const p0 = tdPlayerPose(td, this.t, (x, z) => this.height(x, z));
+      this.player.pos.set(p0.x, p0.y, p0.z);
+      this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
+      this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+      this.player.speed = p0.speed;
 
-    const c = tdCamera(td, this.t, (x, z) => this.height(x, z));
-    this.cineCam = {
-      pos: new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]),
-      look: new THREE.Vector3(c.look[0], c.look[1], c.look[2]),
-      up: new THREE.Vector3(c.up[0], c.up[1], c.up[2]),
-      fov: c.fov,
-      exact: true,
-    };
+      const c = tdCamera(td, this.t, (x, z) => this.height(x, z));
+      this.cineCam = {
+        pos: new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]),
+        look: new THREE.Vector3(c.look[0], c.look[1], c.look[2]),
+        up: new THREE.Vector3(c.up[0], c.up[1], c.up[2]),
+        fov: c.fov,
+        exact: true,
+      };
+    }
 
     const lines = TD_RADIO_LINES[td.missionId];
-    if (lines && this.t >= 4.2 && !this.fired.has("td:start")) {
+    const startAt = m62 ? M62_INTRO.radioStart : 4.2;
+    const warnAt = m62 ? M62_INTRO.radioWarn : TD_INTRO.towerRevealEnd - 0.2;
+    const introLen = m62 ? M62_INTRO.len : TD_INTRO.len;
+    if (lines && this.t >= startAt && !this.fired.has("td:start")) {
       this.fired.add("td:start");
       this.sub = { who: "HQ", text: lines.start, until: this.t + 3.4 };
     }
-    if (lines && this.t >= TD_INTRO.towerRevealEnd - 0.2 && !this.fired.has("td:warn")) {
+    if (lines && this.t >= warnAt && !this.fired.has("td:warn")) {
       this.fired.add("td:warn");
       this.sub = { who: "VIPER", text: lines.warning, until: this.t + 2.8 };
     }
-    if (this.t >= TD_INTRO.len) {
+    if (this.t >= introLen) {
+      if (m62) this.m62HandOff();
       T.done = true;
       this.cineCam = null;
       this.sub = null;
