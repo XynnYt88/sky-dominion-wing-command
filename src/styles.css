@@ -1101,3 +1101,28 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
   font-size: 13px; letter-spacing: 0.18em; backdrop-filter: blur(4px);
 }
 .hud-root .skip-intro:hover { background: oklch(0 0 0 / 0.65); }
+
+/* HUD warning queue: one line per warning, no overlap, short fade-in only (no looping animation) */
+.hud-msgs { display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none; }
+.hud-msgs .msg { line-height: 1.25; max-width: min(92vw, 560px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 10px; border-radius: 3px; background: rgba(0, 10, 18, 0.28); animation: hud-msg-in 0.18s ease-out; }
+.hud-msgs .msg.warn { letter-spacing: 0.06em; }
+@keyframes hud-msg-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+/* the queue sits between the heading strip (ends ~40px) and MISSILE ALERT (24%) and never reaches it */
+.hud-msgs { top: 46px; }
+@media (max-height: 700px) { .hud-msgs .msg:nth-child(n+4) { display: none; } }
+@media (max-height: 480px) { .hud-msgs { font-size: 12.5px; gap: 2px; } .hud-msgs .msg:nth-child(n+3) { display: none; } }
+@media (prefers-reduced-motion: reduce) { .hud-msgs .msg { animation: none; } }
+
+/* one-time performance calibration overlay */
+.perf-calib { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(2, 8, 14, 0.82); color: var(--hud, #83f0a3); font-family: inherit; letter-spacing: 0.12em; pointer-events: all; }
+.perf-calib-title { font-size: 15px; }
+.perf-calib-bar { width: min(60vw, 360px); height: 6px; border: 1px solid currentColor; }
+.perf-calib-bar i { display: block; height: 100%; background: currentColor; transition: width 0.2s linear; }
+.perf-calib-sub { font-size: 11px; opacity: 0.75; }
+
+/* Graphics settings on phones in landscape: one scrollable tab row, compact rows */
+@media (max-height: 520px) {
+  .gs-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 6px; }
+  .gs-tabs::-webkit-scrollbar { display: none; }
+  .gs-tab { flex: 0 0 auto; padding: 6px 11px; font-size: 10px; letter-spacing: 0.1em; }
+}

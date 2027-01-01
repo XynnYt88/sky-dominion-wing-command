@@ -9,6 +9,10 @@ export type ViewDistance = "near" | "medium" | "far" | "ultra";
 export type CloudQuality = "off" | "low" | "medium" | "high";
 export type FpsTarget = 30 | 45 | 60 | 90 | 120 | 0; // 0 = unlimited
 export type HardwareTier = "low" | "mid" | "high";
+/** Environment density categories (0–100 % each) controlling how many scenery instances are actually drawn. */
+export type EnvCategory = "trees" | "bamboo" | "sakura" | "mangrove" | "rocks" | "grass" | "bushes" | "details";
+export type EnvDensity = Record<EnvCategory, number>;
+export type MissileWarningMode = "full" | "compact" | "critical";
 
 export interface GraphicsConfig {
   preset: GraphicsPresetId;
@@ -57,6 +61,16 @@ export interface GraphicsConfig {
   showPerfMonitor: boolean;
   adaptiveResolution: boolean;
   dynamicScaling: boolean;
+  // Environment density (0..100 per category; 100 = the preset's full scatter budget)
+  envDensity: EnvDensity;
+  // Performance
+  /** Battery Saver: trims scenery, shadows, post FX, particles and the frame cap. */
+  batterySaver: boolean;
+  /** Master switch for Automatic Performance Adjustment (resolution, effects, shadows, scenery). */
+  autoAdjust: boolean;
+  // Missile effects
+  missileEffects: Level3;
+  missileWarnings: MissileWarningMode;
 }
 
 export interface FeatureSupport {
@@ -87,6 +101,10 @@ export interface DeviceCapabilities {
   isWebView: boolean;
   support: FeatureSupport;
   recommendedPreset: Exclude<GraphicsPresetId, "custom">;
+  /** frame-rate target suggested by the GPU class (refined by the benchmark) */
+  recommendedFps: 30 | 45 | 60;
+  /** parsed GPU model / core count / performance class */
+  gpu: import("./gpuClassify").GpuInfo;
   notes: string[];
 }
 
@@ -103,6 +121,8 @@ export interface PerfSnapshot {
   effectiveScale: number;
   dynamicFxScale: number;
   memoryMb: number | null;
+  /** automatic performance adjustment status line */
+  autoStatus?: string;
   /** Scenery detail-distance multiplier chosen by the adaptive governor. */
   detailScale?: number;
   /** Frame cap the adaptive governor currently holds (0 = unlimited). */

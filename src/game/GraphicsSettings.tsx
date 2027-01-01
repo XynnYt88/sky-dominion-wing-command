@@ -1,4 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { BENCH_VERSION, loadBenchmark, runBenchmark as runPerfBenchmark, saveBenchmark, type BenchmarkResult } from "./graphics/benchmark";
+import { ENV_CATEGORIES, ENV_LABELS, densityLabel } from "./graphics/environmentDensity";
+import { PERF_CLASS_LABEL } from "./graphics/gpuClassify";
+import { perfMonitor } from "./graphics/perfMonitor";
+import type { EnvCategory, MissileWarningMode } from "./graphics/types";
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { buildRecommendedConfig, clonePreset, sanitizeGraphicsConfig } from "./graphics/presets";
 import type {
@@ -16,7 +21,8 @@ import type {
 } from "./graphics/types";
 import { applyGraphics, state, update, useGame } from "./store";
 
-type TabId = "presets" | "graphics" | "effects" | "combat" | "performance" | "system";
+type TabId = "presets" | "graphics" | "environment" | "effects" | "combat" | "performance" | "system";
+const WARN_MODES: MissileWarningMode[] = ["full", "compact", "critical"];
 type Impact = "LOW" | "MED" | "HIGH" | "VERY HIGH";
 
 interface MetaInfo {
@@ -197,12 +203,21 @@ export function GraphicsSettings() {
     impact: "HIGH",
   });
   const [benchState, setBenchState] = useState<"idle" | "running" | "done">("idle");
-  const [benchResult, setBenchResult] = useState<{ avgFps: number; frameMs: number; recommended: string } | null>(null);
+  const [benchProgress, setBenchProgress] = useState(0);
+  const [benchResult, setBenchResult] = useState<BenchmarkResult | null>(() => loadBenchmark(caps));
   const [statusMsg, setStatusMsg] = useState<string>("");
+  // "auto" while the draft is a recommendation; any manual edit turns it into the player's own choice
+  const [draftSource, setDraftSource] = useState<"auto" | "manual">(g.settings.graphicsSource);
+  const [live, setLive] = useState({ fps: perfMonitor.snapshot.avgFps, status: perfMonitor.autoStatus });
+  useEffect(() => {
+    const id = setInterval(() => setLive({ fps: perfMonitor.snapshot.avgFps, status: perfMonitor.autoStatus }), 500);
+    return () => clearInterval(id);
+  }, []);
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(g.settings.graphics);
 
   const patch = <K extends keyof GraphicsConfig>(key: K, value: GraphicsConfig[K], markCustom = true) => {
+    if (markCustom) setDraftSource("manual");
     setDraft((prev) => ({
       ...prev,
       [key]: value,
@@ -210,88 +225,73 @@ export function GraphicsSettings() {
     }));
   };
 
+  const setDensity = (k: EnvCategory, v: number) => patch("envDensity", { ...draft.envDensity, [k]: v });
+
   const selectPreset = (preset: GraphicsPresetId) => {
+    setDraftSource("manual");
     if (preset === "custom") {
       setDraft((prev) => ({ ...prev, preset: "custom" }));
       return;
     }
-    setDraft(sanitizeGraphicsConfig(clonePreset(preset), caps));
+    // keep the performance/HUD switches when switching preset
+    setDraft((prev) => ({ ...sanitizeGraphicsConfig(clonePreset(preset), caps), batterySaver: prev.batterySaver, autoAdjust: prev.autoAdjust, missileWarnings: prev.missileWarnings }));
   };
 
   const handleApply = () => {
-    applyGraphics(draft);
-    setStatusMsg("Settings saved & applied.");
+    // performance/HUD-only switches (Battery Saver, auto-adjust, warnings, overlays) keep the current source
+    const src = draftSource;
+    applyGraphics(draft, src);
+    setStatusMsg(src === "manual" ? "Settings saved & applied. Auto-detection will not override them." : "Settings saved & applied.");
     setTimeout(() => setStatusMsg(""), 2200);
   };
 
   const handleReset = () => {
     setDraft({ ...g.settings.graphics });
+    setDraftSource(g.settings.graphicsSource);
     setStatusMsg("Reverted unsaved changes.");
     setTimeout(() => setStatusMsg(""), 1800);
   };
 
   const handleDefaults = () => {
     const def = sanitizeGraphicsConfig(clonePreset("medium"), caps);
+    setDraftSource("manual");
     setDraft(def);
     setStatusMsg("Loaded Medium defaults. Press Apply to save.");
   };
 
+  const recommendedFrom = (r: BenchmarkResult | null): GraphicsConfig => {
+    const base = r ? { ...sanitizeGraphicsConfig(clonePreset(r.preset), caps), fpsTarget: r.fps } : buildRecommendedConfig(caps);
+    return { ...base, batterySaver: draft.batterySaver, autoAdjust: draft.autoAdjust, missileWarnings: draft.missileWarnings, showFps: draft.showFps, showFrameTime: draft.showFrameTime, showPerfMonitor: draft.showPerfMonitor };
+  };
+  const recommended = benchResult?.preset ?? caps.recommendedPreset;
+
   const handleRecommended = () => {
-    const rec = buildRecommendedConfig(caps);
-    setDraft(rec);
-    setStatusMsg(`Loaded recommended preset: ${fmt(caps.recommendedPreset)}.`);
+    setDraft(recommendedFrom(benchResult));
+    setDraftSource("auto");
+    setStatusMsg(`Loaded recommended preset: ${fmt(recommended)}${benchResult ? ` @ ${benchResult.fps} FPS` : ""}. Press Apply to save.`);
   };
 
-  const runBenchmark = () => {
+  /** "Redetect Performance": re-runs the 3D benchmark, stores it for this device and loads its recommendation. */
+  const runBenchmark = async () => {
     if (benchState === "running") return;
     setBenchState("running");
-    setBenchResult(null);
-    const frames: number[] = [];
-    const start = performance.now();
-    let prev = start;
-    // Lightweight CPU+Canvas draw stress test to measure real device frame pacing
-    const cvs = document.createElement("canvas");
-    cvs.width = 512;
-    cvs.height = 512;
-    const ctx = cvs.getContext("2d");
-
-    const tick = (now: number) => {
-      frames.push(now - prev);
-      prev = now;
-      if (ctx) {
-        ctx.clearRect(0, 0, 512, 512);
-        for (let i = 0; i < 45; i++) {
-          ctx.fillStyle = `rgba(38,160,255,${0.08 + (i % 5) * 0.05})`;
-          ctx.fillRect((i * 37 + now * 0.08) % 480, (i * 23) % 480, 96, 96);
-        }
-      }
-      if (now - start < 1400) {
-        requestAnimationFrame(tick);
-      } else {
-        const usable = frames.slice(2);
-        const avgMs = usable.reduce((a, b) => a + b, 0) / Math.max(1, usable.length);
-        const avgFps = Math.min(120, Math.round(1000 / Math.max(1, avgMs)));
-        const rec =
-          avgFps >= 58 && caps.tier === "high"
-            ? "HIGH"
-            : avgFps >= 52 && caps.tier !== "low"
-              ? "MEDIUM"
-              : avgFps >= 36
-                ? "LOW"
-                : "VERY LOW";
-        setBenchResult({ avgFps, frameMs: Number(avgMs.toFixed(1)), recommended: rec });
-        setBenchState("done");
-      }
-    };
-    requestAnimationFrame(tick);
+    setBenchProgress(0);
+    const r = await runPerfBenchmark(caps, setBenchProgress);
+    saveBenchmark(r);
+    setBenchResult(r);
+    setBenchState("done");
+    setDraft(recommendedFrom(r));
+    setDraftSource("auto");
+    setStatusMsg(`Benchmark: ${r.avgFps} FPS avg / ${r.minFps} low → ${fmt(r.preset)} @ ${r.fps} FPS. Press Apply to use it.`);
   };
 
   const tabs: Array<{ id: TabId; label: string }> = [
-    { id: "presets", label: "PRESETS" },
+    { id: "presets", label: "PRESET" },
     { id: "graphics", label: "GRAPHICS" },
+    { id: "environment", label: "ENVIRONMENT" },
     { id: "effects", label: "POST FX" },
-    { id: "combat", label: "COMBAT FX" },
-    { id: "performance", label: "FPS & PERF" },
+    { id: "combat", label: "MISSILE & FX" },
+    { id: "performance", label: "PERFORMANCE" },
     { id: "system", label: "CONTROLS" },
   ];
 
@@ -321,29 +321,31 @@ export function GraphicsSettings() {
         <aside className="gs-rail">
           <div className="gs-card">
             <div className="gs-card-title">HARDWARE SCAN</div>
+            <div className="gs-hw-line"><span>GPU</span><b title={caps.renderer}>{caps.gpu.name.slice(0, 26)}</b></div>
+            <div className="gs-hw-line"><span>CLASS</span><b title={caps.chipsetHint}>{caps.gpu.classLabel.slice(0, 30)}</b></div>
             <div className="gs-hw-tier">
-              <span>TIER</span>
-              <b className={`tier-${caps.tier}`}>{caps.tier.toUpperCase()} ({caps.score}/100)</b>
+              <span>PERF CLASS</span>
+              <b className={`tier-${caps.tier}`}>{PERF_CLASS_LABEL[benchResult?.perfClass ?? caps.gpu.perfClass]}</b>
             </div>
-            <div className="gs-hw-line"><span>GPU</span><b title={caps.renderer}>{caps.renderer.slice(0, 26)}</b></div>
-            <div className="gs-hw-line"><span>CLASS</span><b>{caps.chipsetHint}</b></div>
-            <div className="gs-hw-line"><span>API</span><b>{caps.support.webgl2 ? "WebGL 2" : "WebGL 1"}</b></div>
-            <div className="gs-hw-line"><span>MAX TEX</span><b>{caps.support.maxTextureSize}px</b></div>
-            <div className="gs-hw-line"><span>MSAA</span><b>{caps.support.msaa ? `${caps.support.maxMsaaSamples}x` : "UNSUPPORTED"}</b></div>
+            <div className="gs-hw-line"><span>API / TEX</span><b>{caps.support.webgl2 ? "WebGL 2" : "WebGL 1"} · {caps.support.maxTextureSize}px</b></div>
             <div className="gs-hw-line"><span>CPU / RAM</span><b>{caps.cpuCores}c / {caps.memoryGb ? `${caps.memoryGb}GB` : "N/A"}</b></div>
-            <div className="gs-hw-line"><span>RECOMMENDED</span><b className="gs-accent">{fmt(caps.recommendedPreset)}</b></div>
+            <div className="gs-hw-line"><span>RECOMMENDED</span><b className="gs-accent">{fmt(recommended)} · {benchResult?.fps ?? caps.recommendedFps} FPS</b></div>
+            <div className="gs-hw-line"><span>CURRENT FPS</span><b>{live.fps > 0 ? live.fps : "— (in flight)"}</b></div>
+            <div className="gs-hw-line"><span>AUTO ADJUST</span><b title={live.status}>{g.settings.graphics.autoAdjust ? live.status.slice(0, 28) : "OFF"}</b></div>
+            <div className="gs-hw-line"><span>MODE</span><b>{g.settings.graphicsSource === "manual" ? "MANUAL (kept)" : "AUTO-DETECTED"}</b></div>
           </div>
 
           <button type="button" className="gs-bench-btn" onClick={runBenchmark} disabled={benchState === "running"}>
-            {benchState === "running" ? "RUNNING BENCHMARK..." : "RUN BENCHMARK"}
+            {benchState === "running" ? `MEASURING… ${Math.round(benchProgress * 100)}%` : "REDETECT PERFORMANCE"}
           </button>
 
           {benchResult && (
             <div className="gs-card gs-bench-result">
-              <div className="gs-card-title">BENCHMARK RESULT</div>
-              <div className="gs-hw-line"><span>AVG FPS</span><b className="gs-accent">{benchResult.avgFps}</b></div>
-              <div className="gs-hw-line"><span>FRAME TIME</span><b>{benchResult.frameMs} ms</b></div>
-              <div className="gs-hw-line"><span>SUGGESTED</span><b>{benchResult.recommended}</b></div>
+              <div className="gs-card-title">BENCHMARK v{BENCH_VERSION}</div>
+              <div className="gs-hw-line"><span>AVG / LOW FPS</span><b className="gs-accent">{benchResult.avgFps} / {benchResult.minFps}</b></div>
+              <div className="gs-hw-line"><span>STABILITY</span><b>{Math.round(benchResult.stability * 100)}%</b></div>
+              <div className="gs-hw-line"><span>GPU / CPU</span><b>{benchResult.gpuScore} / {benchResult.cpuScore} · {benchResult.bound.toUpperCase()}</b></div>
+              <div className="gs-hw-line"><span>SUGGESTED</span><b>{fmt(benchResult.preset)} @ {benchResult.fps}</b></div>
             </div>
           )}
         </aside>
@@ -352,7 +354,7 @@ export function GraphicsSettings() {
         <section className="gs-list">
           {tab === "presets" && (
             <>
-              <div className="gs-section-title">QUICK GRAPHICS PRESET</div>
+              <div className="gs-section-title">GRAPHICS PRESET</div>
               <div className="gs-preset-grid">
                 {PRESET_OPTIONS.map((p) => (
                   <button
@@ -380,7 +382,7 @@ export function GraphicsSettings() {
                     }
                   >
                     {p.label}
-                    {caps.recommendedPreset === p.id && <span className="gs-rec-tag">REC</span>}
+                    {recommended === p.id && <span className="gs-rec-tag">REC</span>}
                   </button>
                 ))}
               </div>
@@ -450,6 +452,26 @@ export function GraphicsSettings() {
             </>
           )}
 
+          {tab === "environment" && (
+            <>
+              <div className="gs-section-title">ENVIRONMENT DENSITY</div>
+              {ENV_CATEGORIES.map((k) => (
+                <SliderRow
+                  key={k}
+                  label={ENV_LABELS[k]}
+                  value={draft.envDensity[k]}
+                  min={0}
+                  max={100}
+                  step={5}
+                  format={(v) => `${v}% · ${densityLabel(v)}`}
+                  changed={draft.envDensity[k] !== g.settings.graphics.envDensity[k]}
+                  onChange={(v) => setDensity(k, v)}
+                  onHover={() => setMeta({ title: ENV_LABELS[k].toUpperCase(), desc: "Sets how many of these objects are actually drawn (0–100 % of the preset's scatter). Lower values remove instances — same layout, fewer objects — so the GPU draws less. Landmarks, mission structures, roads and tea fields are never removed.", impact: k === "grass" || k === "trees" || k === "bamboo" ? "HIGH" : "MED", note: "0–20 Very Low · 21–40 Low · 41–60 Medium · 61–80 High · 81–100 Ultra" })}
+                />
+              ))}
+            </>
+          )}
+
           {tab === "effects" && (
             <>
               <div className="gs-section-title">POST-PROCESSING & ATMOSPHERE</div>
@@ -471,6 +493,10 @@ export function GraphicsSettings() {
 
           {tab === "combat" && (
             <>
+              <div className="gs-section-title">MISSILE EFFECTS</div>
+              <Stepper label="Missile Effects Quality" value={draft.missileEffects} options={L3} changed={isChanged("missileEffects")} onSelect={(v) => patch("missileEffects", v)} onHover={() => setMeta({ title: "MISSILE EFFECTS QUALITY", desc: "Exhaust flame and trail particle budget per missile. Distant missiles always use a cheaper trail; collisions, tracking and damage are unaffected.", impact: "MED" })} />
+              <Stepper label="Missile Trail Quality" value={draft.missileTrail} options={L3} changed={isChanged("missileTrail")} onSelect={(v) => patch("missileTrail", v)} onHover={() => setMeta({ title: "MISSILE TRAIL QUALITY", desc: "How often each missile lays smoke: every frame on High, every 2nd/3rd on Medium/Low (puffs last longer so the trail stays continuous).", impact: "MED" })} />
+              <Stepper label="Missile Warning Display" value={draft.missileWarnings} options={WARN_MODES} changed={isChanged("missileWarnings")} onSelect={(v) => patch("missileWarnings", v, false)} onHover={() => setMeta({ title: "MISSILE WARNING DISPLAY", desc: "FULL: every warning with bearing, duplicates merged (×2). COMPACT: all SAM launches merged into one line. CRITICAL: only incoming-missile threats plus mission messages. The MISSILE ALERT banner and lock tone are always on.", impact: "LOW" })} />
               <div className="gs-section-title">COMBAT VISUAL EFFECTS</div>
               <Stepper label="Master Combat FX" value={draft.fxQuality} options={L3} changed={isChanged("fxQuality")} onSelect={(v) => patch("fxQuality", v)} onHover={() => setMeta({ title: "MASTER COMBAT FX", desc: "Global multiplier for combat particle budgets and weather streaks.", impact: "HIGH" })} />
               <Stepper label="Jet Engine Glow" value={draft.engineGlow} options={L3} changed={isChanged("engineGlow")} onSelect={(v) => patch("engineGlow", v)} onHover={() => setMeta({ title: "JET ENGINE GLOW", desc: "Always stays visible on Low to preserve aircraft identity.", impact: "LOW" })} />
@@ -488,9 +514,23 @@ export function GraphicsSettings() {
 
           {tab === "performance" && (
             <>
+              <div className="gs-section-title">PERFORMANCE</div>
+              <ToggleRow label="Battery Saver" value={draft.batterySaver} changed={isChanged("batterySaver")} onChange={(v) => patch("batterySaver", v, false)} onHover={() => setMeta({ title: "BATTERY SAVER", desc: "Caps at 45 FPS, trims distant grass/vegetation with smooth distance fades, lowers shadow and post-processing cost and particle counts. Your settings are kept and return when it is off.", impact: "LOW" })} />
+              <ToggleRow label="Automatic Performance Adjustment" value={draft.autoAdjust} changed={isChanged("autoAdjust")} onChange={(v) => patch("autoAdjust", v, false)} onHover={() => setMeta({ title: "AUTOMATIC PERFORMANCE ADJUSTMENT", desc: "When FPS keeps dropping or the device heats up: lowers resolution step by step, then effects, shadow refresh and distant scenery — gradually, and back up when headroom returns. Works on every preset including High. OFF keeps your settings exactly as set.", impact: "LOW" })} />
+              <div className="gs-row">
+                <span className="gs-label">Redetect Performance</span>
+                <div className="gs-control">
+                  <button type="button" className="gs-foot-btn" onClick={runBenchmark} disabled={benchState === "running"}>
+                    {benchState === "running" ? `${Math.round(benchProgress * 100)}%` : "RUN 4s TEST"}
+                  </button>
+                </div>
+              </div>
+              <div className="gs-row"><span className="gs-label">Current FPS</span><div className="gs-control"><span className="gs-value">{live.fps > 0 ? `${live.fps} FPS` : "— (shown in flight)"}</span></div></div>
+              <div className="gs-row"><span className="gs-label">Detected GPU</span><div className="gs-control"><span className="gs-value" title={caps.renderer}>{caps.gpu.name}</span></div></div>
+              <div className="gs-row"><span className="gs-label">Adjustment Status</span><div className="gs-control"><span className="gs-value">{draft.autoAdjust ? live.status : "OFF"}</span></div></div>
               <div className="gs-section-title">FRAME RATE & SCALING</div>
               <Stepper label="FPS Target" value={draft.fpsTarget} options={FPS_OPTIONS} format={(v) => (v === 0 ? "UNLIMITED" : `${v} FPS`)} changed={isChanged("fpsTarget")} onSelect={(v) => patch("fpsTarget", v, false)} onHover={() => setMeta({ title: "FPS TARGET", desc: "Recommended: 30 FPS on low-end phones, 60 FPS on mid-range, 90/120/Unlimited on flagship displays.", impact: "MED" })} />
-              <ToggleRow label="Adaptive Resolution" value={draft.adaptiveResolution} changed={isChanged("adaptiveResolution")} onChange={(v) => patch("adaptiveResolution", v, false)} onHover={() => setMeta({ title: "ADAPTIVE RESOLUTION", desc: "Dynamically scales pixel ratio down by 5% steps when FPS dips below target, down to 50% minimum.", impact: "LOW" })} />
+              <ToggleRow label="Adaptive Resolution" value={draft.adaptiveResolution} changed={isChanged("adaptiveResolution")} unsupported={!draft.autoAdjust} onChange={(v) => patch("adaptiveResolution", v, false)} onHover={() => setMeta({ title: "ADAPTIVE RESOLUTION", desc: "Dynamically scales pixel ratio down by 5% steps when FPS dips below target, down to 50% minimum.", impact: "LOW" })} />
               <ToggleRow label="Dynamic Performance Scaling" value={draft.dynamicScaling} changed={isChanged("dynamicScaling")} onChange={(v) => patch("dynamicScaling", v, false)} onHover={() => setMeta({ title: "DYNAMIC PERFORMANCE SCALING", desc: "Trims non-essential weather/particle density automatically during intense dogfights.", impact: "LOW" })} />
               <div className="gs-section-title">TELEMETRY OVERLAY</div>
               <ToggleRow label="FPS Counter" value={draft.showFps} changed={isChanged("showFps")} onChange={(v) => patch("showFps", v, false)} onHover={() => setMeta({ title: "FPS COUNTER", desc: "Show live smoothed FPS counter in top-left during missions.", impact: "LOW" })} />

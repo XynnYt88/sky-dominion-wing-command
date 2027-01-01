@@ -22,6 +22,18 @@ class PerfMonitor {
   detailScale = 1;
   /** Frame cap the governor currently runs at (0 = unlimited); the FrameLimiter follows it in missions. */
   fpsCap = 0;
+  /** Shadow map refresh interval in frames (1 = every frame); raised under sustained load / heat. */
+  shadowInterval = 1;
+  /** Sustained-throttling heuristic: long-run FPS fell well below this session's settled peak. */
+  thermal = false;
+  /** Target multiplier for scenery density handed to the environment runtime (0.55 .. 1). */
+  envTarget = 1;
+  /** Human-readable automatic adjustment status for the settings screen / overlay. */
+  autoStatus = "STANDBY";
+  private longFps = 0;
+  private longPeak = 0;
+  private sessionSec = 0;
+  private lowSince = 0;
   private gov: GovernorState | null = null;
 
   snapshot: PerfSnapshot = {
@@ -42,6 +54,13 @@ class PerfMonitor {
   reset(arg: number | GraphicsConfig = 1) {
     this.index = 0;
     this.filled = 0;
+    this.longFps = 0;
+    this.longPeak = 0;
+    this.sessionSec = 0;
+    this.lowSince = 0;
+    this.thermal = false;
+    this.shadowInterval = 1;
+    this.envTarget = 1;
     this.adaptAccum = 0;
     this.adaptFrames = 0;
     if (typeof arg === "number") {
@@ -78,6 +97,40 @@ class PerfMonitor {
     return true;
   }
 
+  /**
+   * Long-run trend (≈30 s EMA). Phones that heat up lose clocks gradually: the short governor window sees each
+   * step as "a bit slow"; the long run sees the session drifting below its settled peak. When that happens the
+   * thermal flag trims scenery and refreshes shadows less often until the trend recovers.
+   */
+  private updateLongRun(avgFps: number, win: number, cfg: GraphicsConfig) {
+    this.sessionSec += win;
+    const a = Math.min(1, win / 30);
+    this.longFps = this.longFps === 0 ? avgFps : this.longFps + (avgFps - this.longFps) * a;
+    // the peak settles during the first 2 minutes (shader warm-up excluded)
+    if (this.sessionSec > 20 && this.sessionSec < 120) this.longPeak = Math.max(this.longPeak, this.longFps);
+    const g = this.gov;
+    const cap = g && g.cap > 0 ? g.cap : cfg.fpsTarget > 0 ? cfg.fpsTarget : 60;
+    if (this.longPeak > 0 && this.sessionSec > 120 && this.longFps < this.longPeak * 0.8 && this.longFps < cap * 0.92) {
+      this.lowSince += win;
+      if (this.lowSince > 20) this.thermal = true;
+    } else {
+      this.lowSince = 0;
+      if (this.thermal && this.longFps >= this.longPeak * 0.9) this.thermal = false;
+    }
+    const detail = g ? g.detail : 1;
+    const fx = g ? g.fx : 1;
+    this.envTarget = Math.max(0.55, Math.min(1, detail * (this.thermal ? 0.88 : 1) * (0.85 + 0.15 * fx)));
+    this.shadowInterval = this.thermal || detail <= 0.7 ? 3 : detail < 0.95 ? 2 : 1;
+    if (!g) { this.autoStatus = "OFF"; return; }
+    const parts: string[] = [];
+    if (g.scale < (cfg.renderScale || 1) - 0.01) parts.push(`RES ${Math.round(g.scale * 100)}%`);
+    if (g.detail < 1) parts.push(`DETAIL ${Math.round(g.detail * 100)}%`);
+    if (g.fx < 1) parts.push(`FX ${Math.round(g.fx * 100)}%`);
+    if (cfg.fpsTarget > 0 && g.cap > 0 && g.cap < cfg.fpsTarget) parts.push(`CAP ${g.cap}`);
+    if (this.shadowInterval > 1) parts.push(`SHADOW 1/${this.shadowInterval}`);
+    this.autoStatus = this.thermal ? `THERMAL · ${parts.join(" · ") || "HOLD"}` : parts.length ? `ADJUSTING · ${parts.join(" · ")}` : "STABLE";
+  }
+
   /** Records one frame delta (in seconds) and updates adaptive resolution state. */
   record(
     dtSec: number,
@@ -96,8 +149,10 @@ class PerfMonitor {
       this.adaptFrames++;
       if (this.adaptAccum >= 1200 && this.adaptFrames >= 10) {
         const avgFps = 1000 / (this.adaptAccum / this.adaptFrames);
-        this.gov = stepGovernor(this.gov, cfg, avgFps, this.adaptAccum / 1000);
+        const win = this.adaptAccum / 1000;
+        this.gov = stepGovernor(this.gov, cfg, avgFps, win);
         this.applyGov(this.gov);
+        this.updateLongRun(avgFps, win, cfg);
         this.adaptAccum = 0;
         this.adaptFrames = 0;
       }
@@ -107,6 +162,10 @@ class PerfMonitor {
       this.dynamicFxScale = 1;
       this.detailScale = 1;
       this.fpsCap = cfg.fpsTarget;
+      this.shadowInterval = 1;
+      this.envTarget = 1;
+      this.thermal = false;
+      this.autoStatus = "OFF";
     }
 
     const now = typeof performance !== "undefined" ? performance.now() : 0;
@@ -141,6 +200,7 @@ class PerfMonitor {
       dynamicFxScale: this.dynamicFxScale,
       detailScale: this.detailScale,
       fpsCap: this.fpsCap,
+      autoStatus: this.autoStatus,
       memoryMb: perfMem ? Math.round(perfMem.usedJSHeapSize / (1024 * 1024)) : null,
     };
     return true;

@@ -197,6 +197,11 @@ export function SettingsPanel({
     setStatus("");
     setDraft((d) => ({ ...d, graphics: { ...d.graphics, [k]: v, preset: "custom" } }));
   };
+  /** performance/HUD switches: don't flip the preset to Custom */
+  const setGKeep = <K extends keyof GraphicsConfig>(k: K, v: GraphicsConfig[K]) => {
+    setStatus("");
+    setDraft((d) => ({ ...d, graphics: { ...d.graphics, [k]: v } }));
+  };
   const setS = <K extends keyof Settings>(k: K, v: Settings[K]) => {
     setStatus("");
     setDraft((d) => {
@@ -238,7 +243,7 @@ export function SettingsPanel({
   const reset = () => {
     const def = makeDefaultSettings();
     def.graphics = buildRecommendedConfig(caps);
-    applySettings(def);
+    applySettings(def, "auto");
     sfx.applyVolumes();
     const now = clone(state.settings);
     setDraft(now);
@@ -319,7 +324,13 @@ export function SettingsPanel({
               />
             </Row>
             <Row label="Show FPS">
-              <Toggle value={g.showFps} onChange={(v) => setG("showFps", v)} />
+              <Toggle value={g.showFps} onChange={(v) => setGKeep("showFps", v)} />
+            </Row>
+            <Row label="Battery Saver" hint="45 FPS cap, lighter scenery & effects">
+              <Toggle value={g.batterySaver} onChange={(v) => setGKeep("batterySaver", v)} />
+            </Row>
+            <Row label="Auto Performance" hint="Adapts quality when FPS drops or the phone heats up">
+              <Toggle value={g.autoAdjust} onChange={(v) => setGKeep("autoAdjust", v)} />
             </Row>
             {onAdvanced && (
               <button

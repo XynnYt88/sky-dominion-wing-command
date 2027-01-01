@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { makeGltfLoader } from "@/lib/gltf";
 import mythic34Url from "@/assets/models/mythic34.glb?url";
 import flameSheetUrl from "@/assets/fx/mythic-flame-sheet.webp";
 
@@ -113,7 +113,7 @@ export class MythicJet {
 
   async load() {
     if (this.loaded) return;
-    const gltf = await new GLTFLoader().loadAsync(mythic34Url);
+    const gltf = await makeGltfLoader().loadAsync(mythic34Url);
     const inner = gltf.scene;
     inner.rotation.set(0, Math.PI / 2, 0);
     const wrap = new THREE.Group();

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Ent, World } from "../world";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { makeGltfLoader } from "@/lib/gltf";
 import { Robot, CRIMSON_SPEC, VOID_SERAPH_SPEC } from "../../mecha/robot";
 import { FRONT_KICK, GUARD, KICK_CHAMBER, MISSILE_BRACE, PUNCH_L_HIT, PUNCH_L_WIND, PUNCH_R_HIT, PUNCH_R_WIND, STAND, add, blend, fly, hover, type Pose } from "../../mecha/poses";
 import { MODEL_URLS } from "../data";
@@ -58,7 +58,7 @@ export function EnemyMecha({ e, world }: { e: Ent; world: World }) {
     host.current?.add(mk.g);
     // GRAUY-36 boss carries the Abyss Blade for the Mission 40 stab
     const sword = isVoid && MODEL_URLS["abyssblade"]
-      ? new GLTFLoader().loadAsync(MODEL_URLS["abyssblade"]).then((g) => g.scene).catch(() => null)
+      ? makeGltfLoader().loadAsync(MODEL_URLS["abyssblade"]).then((g) => g.scene).catch(() => null)
       : Promise.resolve(null);
     sword.then((blade) => {
       if (blade) {

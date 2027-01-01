@@ -6,6 +6,7 @@
  * inside tea hedges, roads or water. Small wild flowers are mixed in. Density follows the graphics quality.
  */
 import { useFrame, useThree } from "@react-three/fiber";
+import { envRuntime } from "../graphics/environmentDensity";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import type { World } from "../world";
@@ -179,7 +180,7 @@ export function JadeGrass({ world, quality }: { world: World; quality: Quality }
   }, [meshes, flowers]);
 
   const roads = useMemo(() => (world.huolie ? huolieRoadIndex(world.huolie) : null), [world.huolie]);
-  const state = useRef({ cx: Infinity, cz: Infinity });
+  const state = useRef({ cx: Infinity, cz: Infinity, env: -1 });
   const group = useRef<THREE.Group>(null);
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), q: new THREE.Quaternion(), s: new THREE.Vector3(), p: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0), hit: newHit(), w: newZoneWeights() }), []);
 
@@ -188,6 +189,8 @@ export function JadeGrass({ world, quality }: { world: World; quality: Quality }
     const R = F.radius, c = F.cell;
     const counts = meshes.map(() => 0);
     let fc = 0;
+    // Environment Density: grass blades and flowers (details) keep a stable-ranked share of the field
+    const grassShare = envRuntime.share("grass", 0), flowerShare = envRuntime.share("details", 0);
     const i0 = Math.floor((cx - R) / c), i1 = Math.ceil((cx + R) / c);
     const j0 = Math.floor((cz - R) / c), j1 = Math.ceil((cz + R) / c);
     // coarse lookups (zones, roads, slope) are cached on a 4 m lattice: cheap enough to rebuild on mobile
@@ -217,6 +220,10 @@ export function JadeGrass({ world, quality }: { world: World; quality: Quality }
         // thin out toward the field edge so there is no visible border
         const edgeFade = 1 - Math.max(0, Math.sqrt(d2) / R - 0.7) / 0.3;
         if (h3 > edgeFade) continue;
+        const dr = Math.sqrt(d2) / R;
+        const h5 = hash(i, j, 41);
+        const isFlower = hash(i, j, 29) < 0.035;
+        if (h5 >= (isFlower ? flowerShare : grassShare) * (dr > 0.5 ? 1 - (dr - 0.5) * (envRuntime.battery ? 0.9 : 0.5) : 1)) continue;
         const y = world.height(x, z);
         if (y < 0.6) continue; // water, wet shore
         const [tea, edge, sl, rocky] = coarse(x, z);
@@ -280,7 +287,8 @@ export function JadeGrass({ world, quality }: { world: World; quality: Quality }
     const fwd = tmp.p.set(0, 0, -1).applyQuaternion(camera.quaternion);
     const cx = camera.position.x + fwd.x * F.radius * 0.35, cz = camera.position.z + fwd.z * F.radius * 0.35;
     const st = state.current;
-    if (Math.hypot(cx - st.cx, cz - st.cz) > F.radius * 0.15) {
+    if (Math.hypot(cx - st.cx, cz - st.cz) > F.radius * 0.15 || st.env !== envRuntime.version) {
+      st.env = envRuntime.version;
       st.cx = cx;
       st.cz = cz;
       rebuild(cx, cz);

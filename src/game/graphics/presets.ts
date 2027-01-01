@@ -1,5 +1,6 @@
 import type { Quality } from "../data";
 import type { DeviceCapabilities, GraphicsConfig, GraphicsPresetId } from "./types";
+import { ENV_PRESET_DEFAULTS, sanitizeEnvDensity } from "./environmentDensity";
 
 const BASE_VERY_LOW: GraphicsConfig = {
   preset: "very_low",
@@ -44,6 +45,11 @@ const BASE_VERY_LOW: GraphicsConfig = {
   showPerfMonitor: false,
   adaptiveResolution: true,
   dynamicScaling: true,
+  envDensity: { ...ENV_PRESET_DEFAULTS.very_low },
+  batterySaver: false,
+  autoAdjust: true,
+  missileEffects: "low",
+  missileWarnings: "full",
 };
 
 export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, GraphicsConfig> = {
@@ -137,7 +143,7 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
     fireEffects: "high",
     fpsTarget: 60,
     adaptiveResolution: true,
-    dynamicScaling: false,
+    dynamicScaling: true,
   },
   ultra: {
     ...BASE_VERY_LOW,
@@ -183,13 +189,28 @@ export const GRAPHICS_PRESETS: Record<Exclude<GraphicsPresetId, "custom">, Graph
   },
 };
 
+// per-preset environment density + missile effect defaults (100 % = the preset's existing scatter budget)
+for (const id of Object.keys(GRAPHICS_PRESETS) as Exclude<GraphicsPresetId, "custom">[]) {
+  const p = GRAPHICS_PRESETS[id];
+  p.envDensity = { ...ENV_PRESET_DEFAULTS[id] };
+  p.missileEffects = id === "very_low" ? "low" : id === "low" ? "medium" : "high";
+  p.autoAdjust = id !== "ultra";
+}
+
 export function clonePreset(id: Exclude<GraphicsPresetId, "custom">): GraphicsConfig {
-  return { ...GRAPHICS_PRESETS[id] };
+  const p = GRAPHICS_PRESETS[id];
+  return { ...p, envDensity: { ...p.envDensity } };
 }
 
 /** Ensures a config never enables hardware features the current GPU does not support. */
 export function sanitizeGraphicsConfig(cfg: GraphicsConfig, caps: DeviceCapabilities): GraphicsConfig {
   const next = { ...cfg };
+  const base = GRAPHICS_PRESETS[cfg.preset === "custom" ? "medium" : cfg.preset] ?? GRAPHICS_PRESETS.medium;
+  next.envDensity = sanitizeEnvDensity(cfg.envDensity, base.envDensity);
+  next.batterySaver = !!cfg.batterySaver;
+  next.autoAdjust = typeof cfg.autoAdjust === "boolean" ? cfg.autoAdjust : base.autoAdjust;
+  if (!["low", "medium", "high"].includes(next.missileEffects)) next.missileEffects = base.missileEffects;
+  if (!["full", "compact", "critical"].includes(next.missileWarnings)) next.missileWarnings = "full";
   next.renderScale = Math.max(0.5, Math.min(1.0, Number.isFinite(next.renderScale) ? next.renderScale : 0.85));
 
   if (!caps.support.msaa && next.antiAliasing === "msaa") {
@@ -285,3 +306,39 @@ export const PROP_COUNT_BY_DETAIL: Record<GraphicsConfig["objectDetail"], number
   medium: 36,
   high: 72,
 };
+
+/**
+ * The config the renderer actually runs with: Battery Saver trims the expensive parts on top of the player's
+ * choice, and the Automatic Performance Adjustment switch gates every adaptive system. The saved settings are
+ * never rewritten by this, so turning Battery Saver off restores exactly what the player configured.
+ */
+export function effectiveGraphics(cfg: GraphicsConfig): GraphicsConfig {
+  const out: GraphicsConfig = { ...cfg };
+  if (!cfg.autoAdjust) {
+    out.adaptiveResolution = false;
+    out.dynamicScaling = false;
+  }
+  if (cfg.batterySaver) {
+    out.renderScale = Math.min(cfg.renderScale, 0.8);
+    if (out.shadowQuality === "high" || out.shadowQuality === "medium") out.shadowQuality = "low";
+    out.bloom = out.bloom === "off" ? "off" : "low";
+    out.motionBlur = "off";
+    out.screenSpaceReflections = "off";
+    out.ambientOcclusion = "off";
+    out.depthOfField = false;
+    out.chromaticAberration = false;
+    out.heatDistortion = false;
+    out.godRays = false;
+    out.volumetricClouds = out.volumetricClouds === "off" ? "off" : "low";
+    out.cloudQuality = out.cloudQuality === "high" ? "medium" : out.cloudQuality;
+    out.fxQuality = out.fxQuality === "high" ? "medium" : out.fxQuality;
+    out.missileEffects = out.missileEffects === "high" ? "medium" : out.missileEffects;
+    out.smokeTrail = out.smokeTrail === "high" ? "medium" : out.smokeTrail;
+    out.cloudParticles = "low";
+    out.debris = out.debris === "high" ? "medium" : out.debris;
+    if (out.viewDistance === "ultra") out.viewDistance = "far";
+    // cap the frame rate: the single biggest battery win on phones
+    out.fpsTarget = out.fpsTarget === 0 || out.fpsTarget > 45 ? 45 : out.fpsTarget;
+  }
+  return out;
+}

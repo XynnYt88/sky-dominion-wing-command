@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { makeGltfLoader } from "@/lib/gltf";
 import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
-import su57 from "@/assets/models/su57.glb.asset.json";
+import su57Url from "@/assets/models/bundled/su57.glb?url";
 import { terrainHeight, WATER_Y } from "./terrain";
 import type { Fx } from "./fx";
 
@@ -10,7 +10,7 @@ export const JET_LENGTH = 15;
 /** Enemy fighter prototype: the game's Su-57 when available, a built fighter shape otherwise. Forward = +Z. */
 export async function loadJetPrototype(): Promise<THREE.Object3D> {
   try {
-    const g = await new GLTFLoader().loadAsync(su57.url);
+    const g = await makeGltfLoader().loadAsync(su57Url);
     const inner = g.scene;
     inner.rotation.set(0, Math.PI / 2, 0);
     const wrap = new THREE.Group();

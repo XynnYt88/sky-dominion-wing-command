@@ -5,6 +5,7 @@ import { AIRCRAFT, MISSIONS, rankIndex, type AircraftId, type Quality, type Upgr
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { buildRecommendedConfig, clonePreset, legacyQualityFromConfig, sanitizeGraphicsConfig } from "./graphics/presets";
 import type { GraphicsConfig, GraphicsPresetId } from "./graphics/types";
+import { loadBenchmark, type BenchmarkResult } from "./graphics/benchmark";
 import { makeDefaultAfterburnerSettings, sanitizeAfterburnerSettings, type AfterburnerSettings } from "./mythic-rules";
 
 export type Screen = "menu" | "hangar" | "missions" | "briefing" | "settings" | "graphics" | "achievements" | "shop" | "game" | "debrief";
@@ -41,6 +42,8 @@ export interface Settings {
   voice: boolean;
   subtitles: boolean;
   autoLevel: boolean;
+  /** "auto": benchmark/recommendation may set graphics; "manual": the player chose, never overwritten */
+  graphicsSource: "auto" | "manual";
 }
 export interface Result {
   missionId: number;
@@ -78,6 +81,7 @@ export function makeDefaultSettings(): Settings {
     voice: true,
     subtitles: true,
     autoLevel: true,
+    graphicsSource: "auto",
   };
 }
 
@@ -112,6 +116,8 @@ function loadSettings(): Settings {
       graphics: mergedGraphics,
       afterburner: sanitizeAfterburnerSettings(parsed.afterburner),
       quality: legacyQualityFromConfig(mergedGraphics),
+      // saves from before the benchmark existed hold the player's own choice: keep it
+      graphicsSource: parsed.graphicsSource === "auto" ? "auto" : "manual",
     };
     return merged;
   } catch {
@@ -152,13 +158,33 @@ export function update(fn: (s: typeof state) => void) {
   listeners.forEach((l) => l());
 }
 
-export function applyGraphics(next: GraphicsConfig) {
+export function applyGraphics(next: GraphicsConfig, source: "auto" | "manual" = "manual") {
   const caps = detectDeviceCapabilities();
   const safe = sanitizeGraphicsConfig(next, caps);
   update((s) => {
     s.settings.graphics = safe;
     s.settings.quality = legacyQualityFromConfig(safe);
+    s.settings.graphicsSource = source;
   });
+}
+
+/**
+ * Applies a benchmark recommendation. Without `force` it only touches graphics the player has not set
+ * by hand (graphicsSource "auto"); Battery Saver, the auto-adjust switch and HUD options are kept.
+ */
+export function applyBenchmarkResult(r: BenchmarkResult, force = false): boolean {
+  if (!force && state.settings.graphicsSource !== "auto") return false;
+  const cur = state.settings.graphics;
+  const cfg = clonePreset(r.preset);
+  cfg.fpsTarget = r.fps;
+  cfg.batterySaver = cur.batterySaver;
+  cfg.autoAdjust = cur.autoAdjust;
+  cfg.missileWarnings = cur.missileWarnings;
+  cfg.showFps = cur.showFps;
+  cfg.showFrameTime = cur.showFrameTime;
+  cfg.showPerfMonitor = cur.showPerfMonitor;
+  applyGraphics(cfg, "auto");
+  return true;
 }
 
 export function applyGraphicsPreset(preset: Exclude<GraphicsPresetId, "custom">) {
@@ -167,11 +193,16 @@ export function applyGraphicsPreset(preset: Exclude<GraphicsPresetId, "custom">)
 
 export function applyRecommendedGraphics() {
   const caps = detectDeviceCapabilities();
-  applyGraphics(buildRecommendedConfig(caps));
+  const bench = loadBenchmark(caps);
+  if (bench) applyBenchmarkResult(bench, true);
+  else applyGraphics(buildRecommendedConfig(caps), "auto");
 }
 
 /** Applies a full settings object (graphics, audio, controls) and persists it. */
-export function applySettings(next: Settings) {
+export function applySettings(next: Settings, sourceArg?: "auto" | "manual") {
+  // saving audio/controls must not mark graphics as hand-tuned; a graphics change does
+  const visual = (gc: GraphicsConfig) => JSON.stringify({ ...gc, batterySaver: 0, autoAdjust: 0, missileWarnings: 0, showFps: 0, showFrameTime: 0, showPerfMonitor: 0 });
+  const source = sourceArg ?? (visual(next.graphics) === visual(state.settings.graphics) ? state.settings.graphicsSource : "manual");
   const caps = detectDeviceCapabilities();
   const graphics = sanitizeGraphicsConfig(next.graphics, caps);
   const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
@@ -185,6 +216,7 @@ export function applySettings(next: Settings) {
       volume: clamp01(next.volume),
       sfxVolume: clamp01(next.sfxVolume),
       musicVolume: clamp01(next.musicVolume),
+      graphicsSource: source,
     };
   });
 }

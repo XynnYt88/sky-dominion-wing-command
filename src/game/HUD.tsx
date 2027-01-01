@@ -480,7 +480,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
           {world.warn && <div className="hud-warn">MISSILE ALERT</div>}
           {world.g >= 7 && <div className="hud-warn overload">OVERLOAD {world.g.toFixed(0)}G</div>}
           {lowAlt && <div className="hud-warn pull">PULL UP</div>}
-          <div className="hud-msgs">{msgs.map((m, i) => <div key={i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
+          <div className="hud-msgs">{msgs.map((m, i) => <div key={m.id ?? i} className={`msg ${m.color}`}>{m.text}</div>)}</div>
           <Radar world={world} />
           {world.isMythic && <MythicStatus world={world} />}
           {world.isGrauy && world.mythicMecha && <GrauySkillButtons world={world} />}

@@ -1,17 +1,19 @@
-import f22 from "@/assets/models/f22.glb.asset.json";
-import su57 from "@/assets/models/su57.glb.asset.json";
-import su27 from "@/assets/models/su27.glb.asset.json";
-import chengdu from "@/assets/models/Chengdu.glb.asset.json";
-import su47 from "@/assets/models/su47.glb.asset.json";
-import misil from "@/assets/models/misil.glb.asset.json";
-import misil1 from "@/assets/models/misil1.glb.asset.json";
-import megalodon from "@/assets/models/megalodon.glb.asset.json";
-import gd55 from "@/assets/models/gd55.glb.asset.json";
-import palm from "@/assets/models/coconut-palm.glb.asset.json";
-import city from "@/assets/models/island-city.glb.asset.json";
-import voidreaver from "@/assets/models/voidreaver.glb.asset.json";
+// All game models are bundled with the app (meshopt + WebP, geometry and animation preserved) so the
+// Android build runs fully offline and the web build no longer depends on the remote asset host.
+import f22Url from "@/assets/models/bundled/f22.glb?url";
+import su57Url from "@/assets/models/bundled/su57.glb?url";
+import su27Url from "@/assets/models/bundled/su27.glb?url";
+import chengduUrl from "@/assets/models/bundled/Chengdu.glb?url";
+import su47Url from "@/assets/models/bundled/su47.glb?url";
+import misilUrl from "@/assets/models/bundled/misil.glb?url";
+import misil1Url from "@/assets/models/bundled/misil1.glb?url";
+import megalodonUrl from "@/assets/models/bundled/megalodon.glb?url";
+import gd55Url from "@/assets/models/bundled/gd55.glb?url";
+import palmUrl from "@/assets/models/bundled/coconut-palm.glb?url";
+import cityUrl from "@/assets/models/bundled/island-city.glb?url";
+import voidreaverUrl from "@/assets/models/bundled/voidreaver.glb?url";
 
-import pine from "@/assets/models/pine.glb.asset.json";
+import pineUrl from "@/assets/models/bundled/pine.glb?url";
 // User-owned vegetation, optimized for phones (22.7 MB -> 1.4 MB): base-colour WebP only, simplified meshes.
 import oakTreeUrl from "@/assets/models/oak_tree.glb?url";
 import desertShrubsUrl from "@/assets/models/desert_shrubs.glb?url";
@@ -29,15 +31,15 @@ import abyssbladeUrl from "@/assets/models/abyssblade.glb?url";
 import starfireUrl from "@/assets/models/starfire.glb?url";
 
 export const MODEL_URLS: Record<string, string> = {
-  pine: pine.url, oak: oakTreeUrl, shrubs: desertShrubsUrl, daisies: daisiesUrl,
-  gd55: gd55.url,
-  palm: palm.url,
-  city: city.url,
-  jet: su47.url,
-  su47: su47.url,
-  f22: f22.url,
-  su57: su57.url,
-  su27: su27.url,
+  pine: pineUrl, oak: oakTreeUrl, shrubs: desertShrubsUrl, daisies: daisiesUrl,
+  gd55: gd55Url,
+  palm: palmUrl,
+  city: cityUrl,
+  jet: su47Url,
+  su47: su47Url,
+  f22: f22Url,
+  su57: su57Url,
+  su27: su27Url,
   grezy345: grezy345Url,
   yugyu820: yugyu820Url,
   voidpiercer: voidpiercerUrl,
@@ -46,11 +48,11 @@ export const MODEL_URLS: Record<string, string> = {
   grauy36: grauy36Url,
   abyssblade: abyssbladeUrl,
   starfire: starfireUrl,
-  j20: chengdu.url,
-  misil: misil.url,
-  misil1: misil1.url,
-  voidreaver: voidreaver.url,
-  megalodon: megalodon.url,
+  j20: chengduUrl,
+  misil: misilUrl,
+  misil1: misil1Url,
+  voidreaver: voidreaverUrl,
+  megalodon: megalodonUrl,
 };
 
 /** Euler fix [x,y,z] so that each model's nose points to +Z and top to +Y. */

@@ -51,8 +51,15 @@ describe("adaptive governor", () => {
     expect(g.probeInterval).toBe(interval * 2);
   });
 
-  it("leaves High/Ultra alone when dynamic scaling is off", () => {
+  it("adapts High too (automatic adjustment must also work on High)", () => {
     const hi = GRAPHICS_PRESETS.high;
+    let g = initialGovernor(hi);
+    for (let i = 0; i < 10; i++) g = stepGovernor(g, hi, 20, 1.2);
+    expect(g.scale < 1 || g.detail < 1 || g.cap !== hi.fpsTarget).toBe(true);
+  });
+
+  it("leaves High/Ultra alone when dynamic scaling is off", () => {
+    const hi = { ...GRAPHICS_PRESETS.high, dynamicScaling: false };
     let g = initialGovernor(hi);
     for (let i = 0; i < 10; i++) g = stepGovernor(g, hi, 20, 1.2);
     expect(g.cap).toBe(hi.fpsTarget);

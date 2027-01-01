@@ -18,6 +18,7 @@ import { C2, riverX } from "./campaign2-rules";
 import { C2Airbases, Hangar, sceneMapFor, sceneWorldSize } from "./Campaign2Scene";
 import { PROP_BUDGET, propHeight } from "./environment-rules";
 import { EnvironmentModels, type PropPlacement } from "./EnvironmentModels";
+import { effectiveDensity, envRuntime, thinPlacements } from "./graphics/environmentDensity";
 import { VioletAfterburner } from "./fx/VioletAfterburner";
 import { MythicAfterburner } from "./fx/MythicAfterburner";
 import { MythicKillBlasts } from "./fx/MythicKillBlasts";
@@ -168,7 +169,9 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
 }
 
 // ------------------------------------------------------------------ props: trees, rocks, city, base
-function Vegetation({ world, count }: { world: World; count: number }) {
+function Vegetation({ world, count: fullCount, density }: { world: World; count: number; density: { trees: number; bushes: number; details: number } }) {
+  // Environment Density: the Trees slider sets how many GLB trees exist; Bushes for the desert shrubs
+  const count = Math.round(fullCount * density.trees);
   const map = MAPS[world.mission.map];
   const kind = map.veg === "palm" ? "palm" : map.veg === "cactus" ? "shrubs" : map.veg === "broadleaf" || map.veg === "sakura" ? "oak" : "pine";
   const placements = useMemo(() => {
@@ -193,9 +196,9 @@ function Vegetation({ world, count }: { world: World; count: number }) {
   }, [world, count, map, kind]);
   const mixed = map.veg === "mixed";
   return <>
-    <Suspense fallback={null}><EnvironmentModels id={kind} size={propHeight(kind)} placements={mixed ? placements.filter((_, i) => i % 2 === 0) : placements} destructible /></Suspense>
+    <Suspense fallback={null}><EnvironmentModels id={kind} size={propHeight(kind)} placements={kind === "shrubs" ? thinPlacements(placements, "bushes", density.bushes / Math.max(0.01, density.trees)) : mixed ? placements.filter((_, i) => i % 2 === 0) : placements} destructible /></Suspense>
     {mixed && <Suspense fallback={null}><EnvironmentModels id="oak" size={65} placements={placements.filter((_, i) => i % 2 !== 0)} destructible /></Suspense>}
-    {(kind === "oak" || world.mission.id === 23) && <Suspense fallback={null}><EnvironmentModels id="daisies" size={3} placements={placements.slice(0, 8)} destructible /></Suspense>}
+    {(kind === "oak" || world.mission.id === 23) && <Suspense fallback={null}><EnvironmentModels id="daisies" size={3} placements={thinPlacements(placements.slice(0, 8), "details", density.details)} destructible /></Suspense>}
   </>;
 }
 
@@ -1193,7 +1196,22 @@ function PerformanceDriver({ config }: { config: GraphicsConfig }) {
     }
   }, [camera, config.viewDistance]);
 
+  useEffect(() => { envRuntime.configure(config); }, [config]);
+  useEffect(() => () => { gl.shadowMap.autoUpdate = true; envRuntime.reset(); }, [gl]);
+  const shadowFrame = useRef(0);
   useFrame((_, dt) => {
+    // scenery density eases toward what the automatic adjustment asks for (never while it is switched off)
+    envRuntime.tick(dt, config.autoAdjust ? perfMonitor.envTarget : 1);
+    // under sustained load the shadow map is refreshed every 2nd/3rd frame instead of being switched off
+    // (no shader recompiles, no popping): the sun is static and aircraft shadows lag by ≤ 2 frames
+    if (gl.shadowMap.enabled) {
+      const n = config.autoAdjust ? perfMonitor.shadowInterval : 1;
+      if (n <= 1) gl.shadowMap.autoUpdate = true;
+      else {
+        gl.shadowMap.autoUpdate = false;
+        if (++shadowFrame.current % n === 0) gl.shadowMap.needsUpdate = true;
+      }
+    }
     perfMonitor.record(dt, config, {
       calls: gl.info.render.calls,
       triangles: gl.info.render.triangles,
@@ -1236,6 +1254,13 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
   const waterSeg = graphics ? WATER_SEGMENTS[graphics.waterQuality] : 48;
   const cloudCount = graphics ? CLOUD_COUNT_BY_QUALITY[graphics.cloudQuality] : q.clouds;
   const propCount = graphics ? PROP_COUNT_BY_DETAIL[graphics.objectDetail] : PROP_BUDGET[effectiveQuality];
+  const envD = graphics?.envDensity;
+  const propDensity = useMemo(() => ({
+    trees: envD ? effectiveDensity(envD.trees, { battery: !!graphics?.batterySaver, auto: 1, dr: 0, cat: "trees" }) : 1,
+    bushes: envD ? effectiveDensity(envD.bushes, { battery: !!graphics?.batterySaver, auto: 1, dr: 0, cat: "bushes" }) : 1,
+    details: envD ? effectiveDensity(envD.details, { battery: !!graphics?.batterySaver, auto: 1, dr: 0, cat: "details" }) : 1,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [envD?.trees, envD?.bushes, envD?.details, graphics?.batterySaver]);
   const fxScale = graphics ? FX_MULTIPLIER[graphics.fxQuality] * perfMonitor.dynamicFxScale : 1;
   const rainCount = Math.round(q.rain * fxScale);
   const usePost = graphics ? needsCinematicPost(graphics) : q.post;
@@ -1259,7 +1284,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <Lights world={world} shadows={shadowsOn} shadowSize={shadowSize} post={usePost} reflections={reflections} />
       <Terrain world={world} seg={terrainSeg} quality={effectiveQuality} detail={world.mission.type !== "apex"} />
       <Water world={world} segments={waterSeg} reflections={reflections} />
-      {!world.huolie && <Vegetation world={world} count={propCount} />}
+      {!world.huolie && <Vegetation world={world} count={propCount} density={propDensity} />}
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}

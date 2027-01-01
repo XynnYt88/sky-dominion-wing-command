@@ -1,3 +1,4 @@
+import { classifyGpu } from "../game/graphics/gpuClassify";
 import { describe, expect, it } from "vitest";
 import { clampAnisotropy, scoreDeviceCapabilities } from "@/game/graphics/deviceDetect";
 import { computeAdaptiveScale } from "@/game/graphics/perfMonitor";
@@ -100,6 +101,8 @@ describe("graphics presets and sanitization", () => {
       isMobile: true,
       isWebView: true,
       recommendedPreset: "very_low",
+      recommendedFps: 30,
+      gpu: classifyGpu("Mali-G31"),
       notes: [],
       support: {
         webgl2: false,

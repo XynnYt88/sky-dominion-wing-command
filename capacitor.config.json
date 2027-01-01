@@ -1,1 +1,11 @@
-{ "appId": "com.skyaces.game", "appName": "Sky Aces", "webDir": "dist/client", "android": { "allowMixedContent": true } }
+{
+  "appId": "com.xynn.skydominion",
+  "appName": "Sky Dominion",
+  "webDir": "dist/android",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#02080e",
+    "webContentsDebuggingEnabled": false
+  },
+  "server": { "androidScheme": "https" }
+}

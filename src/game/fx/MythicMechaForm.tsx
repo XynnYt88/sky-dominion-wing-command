@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { World } from "../world";
 import { Robot, CRIMSON_SPEC, VOID_SERAPH_SPEC } from "../../mecha/robot";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { makeGltfLoader } from "@/lib/gltf";
 import { MODEL_URLS } from "../data";
 import { GRAUY_T } from "../grauy-rules";
 import { TransformFx } from "../../mecha/transformFx";
@@ -240,7 +240,7 @@ export function MythicMechaForm({ world }: { world: World }) {
 
     // GRAUY-36 holds the Abyss Blade energy sword in its right hand (attached at the bind pose)
     const sword = world.isGrauy && MODEL_URLS["abyssblade"]
-      ? new GLTFLoader().loadAsync(MODEL_URLS["abyssblade"]).then((g) => {
+      ? makeGltfLoader().loadAsync(MODEL_URLS["abyssblade"]).then((g) => {
           const blade = g.scene;
           blade.traverse((o) => {
             const m = o as THREE.Mesh;

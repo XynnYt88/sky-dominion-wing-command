@@ -1,3 +1,4 @@
+import { PerformanceCalibration } from "./PerformanceCalibration";
 import { Canvas } from "@react-three/fiber";
 import { currentPixelRatio } from "./graphics/pixelBudget";
 import { FrameLimiter } from "./FrameLimiter";
@@ -9,7 +10,7 @@ import { HUD, PauseMenu } from "./HUD";
 import { PerfOverlay } from "./PerfOverlay";
 import { detectDeviceCapabilities } from "./graphics/deviceDetect";
 import { perfMonitor } from "./graphics/perfMonitor";
-import { VIEW_DISTANCE_FAR } from "./graphics/presets";
+import { VIEW_DISTANCE_FAR, effectiveGraphics } from "./graphics/presets";
 import { Achievements, Briefing, Debrief, GraphicsScreen, Hangar, MainMenu, MissionSelect, SettingsScreen } from "./Menus";
 import { Shop } from "./Shop";
 import { applyResult, go, state, update, useGame } from "./store";
@@ -76,6 +77,14 @@ function GameView() {
       world.lo.sensitivity = state.settings.sensitivity;
       world.lo.invert = state.settings.invert;
       world.lo.autoLevel = state.settings.autoLevel;
+      // missile HUD / effects / scheduling follow the live graphics settings and device state
+      const gs = effectiveGraphics(state.settings.graphics);
+      world.setWarningMode(gs.missileWarnings);
+      const lv = (l: string) => (l === "high" ? 1 : l === "medium" ? 0.5 : 0.34) as 1 | 0.5 | 0.34;
+      world.missileFx.trail = Math.min(lv(gs.missileTrail), lv(gs.missileEffects)) as 1 | 0.5 | 0.34;
+      world.missileFx.fx = lv(gs.missileEffects);
+      const cls = detectDeviceCapabilities().gpu?.perfClass;
+      world.perfFactor = (cls === "very_low" ? 0.7 : cls === "low" ? 0.85 : 1) * (perfMonitor.thermal ? 0.85 : 1);
       if (!done && (world.status === "win" || world.status === "fail") && world.t - world.endT > 5) { 
         done = true;
         applyResult({
@@ -95,11 +104,13 @@ function GameView() {
   }, [world, g.save.selected]);
   useEffect(() => { if (g.paused) sfx.stopLoops(); }, [g.paused]);
   const q = QUALITY[g.settings.quality];
-  const gfx = g.settings.graphics;
+  // Battery Saver + the Automatic Performance Adjustment switch are applied on top of the saved settings
+  const savedGfx = g.settings.graphics;
+  const gfx = useMemo(() => effectiveGraphics(savedGfx), [savedGfx]);
   const caps = useMemo(() => detectDeviceCapabilities(), []);
   // the adaptive governor restarts from the preset whenever the player changes what it is allowed to tune
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { perfMonitor.reset(gfx); }, [gfx.preset, gfx.renderScale, gfx.fpsTarget, gfx.adaptiveResolution, gfx.dynamicScaling, g.runKey]);
+  useEffect(() => { perfMonitor.reset(gfx); }, [gfx.preset, gfx.renderScale, gfx.fpsTarget, gfx.adaptiveResolution, gfx.dynamicScaling, gfx.batterySaver, gfx.autoAdjust, g.runKey]);
   const targetDpr = currentPixelRatio(gfx, gfx.renderScale, caps.isMobile);
   const useMsaa = gfx.antiAliasing === "msaa" && caps.support.msaa;
   const farDist = VIEW_DISTANCE_FAR[gfx.viewDistance];
@@ -175,8 +186,12 @@ export function Game() {
     const p = new URLSearchParams(location.search).get("mission");
     if (import.meta.env.DEV && p && MISSIONS.find((m) => m.id === +p)) update((s) => { s.missionId = +p; s.screen = "game"; s.runKey++; });
   }, []);
-  switch (g.screen) {
-    case "game": return <GameCrashGuard key={g.runKey}><GameView /></GameCrashGuard>;
+  return <><PerformanceCalibration />{screenFor(g.screen, g.runKey)}</>;
+}
+
+function screenFor(screen: typeof state.screen, runKey: number) {
+  switch (screen) {
+    case "game": return <GameCrashGuard key={runKey}><GameView /></GameCrashGuard>;
     case "hangar": return <Hangar />;
     case "missions": return <MissionSelect />;
     case "briefing": return <Briefing />;

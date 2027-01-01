@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { makeGltfLoader } from "@/lib/gltf";
 import { BONES, type BoneKey, type Pose } from "./poses";
 
 export const MECH_URL = "/models/crimson-obsidian-mech.glb";
@@ -91,7 +91,7 @@ export class Robot {
   }
 
   async load(onProgress: (p: number) => void) {
-    const gltf = await new GLTFLoader().loadAsync(this.spec.url, (e) => e.total && onProgress(e.loaded / e.total));
+    const gltf = await makeGltfLoader().loadAsync(this.spec.url, (e) => e.total && onProgress(e.loaded / e.total));
     this.model = gltf.scene;
     this.model.updateMatrixWorld(true);
     const byName = new Map<string, THREE.Bone>();

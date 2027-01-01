@@ -26,6 +26,7 @@ import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
 import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, wingPose, type JetPose } from "./jade-cine";
 import { jadeArchHit, jadeLakePoint } from "./jade-rules";
+import { SamScheduler, WarningQueue, clockBearing, type WarningMode } from "./combat-scheduler";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, type HuolieSpec } from "./huolie-rules";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
@@ -374,7 +375,17 @@ export class World {
   subs: Sub[] = [];
   sub: Sub | null = null;
   fired = new Set<string>();
-  messages: { text: string; until: number; color: string }[] = [];
+  messages: { id?: number; text: string; until: number; color: string }[] = [];
+  /** prioritised, de-duplicated HUD warning queue (feeds `messages`) */
+  warnings = new WarningQueue();
+  /** staggers SAM / enemy missile launches between units */
+  launchSched = new SamScheduler();
+  /** device factor for the launch scheduler and missile FX (1 = normal; set by the game view) */
+  perfFactor = 1;
+  /** missile effect quality knobs (set by the game view from graphics settings) */
+  missileFx = { trail: 1 as 0.34 | 0.5 | 1, fx: 1 as 0.34 | 0.5 | 1 };
+  private missilePool: Missile[] = [];
+  private fxFrame = 0;
   version = 0;
   nextId = 1;
   lightning = 0;
@@ -764,7 +775,7 @@ export class World {
         const side = k % 2 ? 1 : -1;
         const pos = e.pos.clone().addScaledVector(r, side * 6).add(new THREE.Vector3(0, 8, 0));
         const dir = to.clone().addScaledVector(r, side * 0.3).add(new THREE.Vector3(0, 0.25, 0)).normalize();
-        this.missiles.push({ pos, dir, speed: 120, maxSpeed: 420, turn: 2.2, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg, model: DUEL_BOSS[this.bossOf(e)].missile, blastScale: 0.9, alive: true, trail: 0 });
+        this.spawnMissile({ pos, dir, speed: 120, maxSpeed: 420, turn: 2.2, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg, model: DUEL_BOSS[this.bossOf(e)].missile, blastScale: 0.9, alive: true, trail: 0 });
       }
       if (Math.random() < 0.25) this.mechaSay(e, "taunt");
       this.msg(this.bossOf(e) === "grauy36" ? "VOID SALVO INCOMING" : "CRIMSON SALVO INCOMING", "warn");
@@ -800,7 +811,7 @@ export class World {
         const a = (k / (n - 1) - 0.5) * 1.6;
         const pos = e.pos.clone().addScaledVector(r, a * 10).add(new THREE.Vector3(0, 9, 0));
         const dir = to.clone().addScaledVector(r, a).add(new THREE.Vector3(0, 0.35, 0)).normalize();
-        this.missiles.push({ pos, dir, speed: 110, maxSpeed: 400, turn: 1.9, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg * 0.8, model: boss.missile, blastScale: 0.8, alive: true, trail: 0 });
+        this.spawnMissile({ pos, dir, speed: 110, maxSpeed: 400, turn: 1.9, target: p, owner: "enemy", life: 8, dmg: RED_MECHA.missileDmg * 0.8, model: boss.missile, blastScale: 0.8, alive: true, trail: 0 });
       }
       b.act = "missile"; b.actUntil = this.t + 0.8;
     } else if (skill === "phantom") {
@@ -844,8 +855,40 @@ export class World {
     for (const [tr, who, text] of this.mission.lines) if (tr === t) this.say(who, text, 4.5);
   }
   msg(text: string, color = "hud") {
-    this.messages.push({ text, until: this.t + 2, color });
-    if (this.messages.length > 4) this.messages.shift();
+    this.warnings.push(text, color, this.t, 2);
+    this.messages = this.warnings.view;
+  }
+
+  setWarningMode(mode: WarningMode) {
+    if (this.warnings.mode !== mode) this.warnings.mode = mode;
+  }
+
+  /** Enemy missiles currently tracking the player. */
+  enemyMissilesOnPlayer() {
+    let n = 0;
+    for (const m of this.missiles) if (m.alive && m.owner === "enemy" && m.target === this.player) n++;
+    return n;
+  }
+
+  /** Pooled missile spawn: reuses dead Missile objects (and their vectors) instead of allocating new ones. */
+  spawnMissile(init: Missile): Missile {
+    const m = this.missilePool.pop();
+    if (!m) {
+      this.missiles.push(init);
+      return init;
+    }
+    m.pos.copy(init.pos);
+    m.dir.copy(init.dir);
+    m.speed = init.speed; m.maxSpeed = init.maxSpeed; m.turn = init.turn; m.target = init.target; m.owner = init.owner;
+    m.life = init.life; m.dmg = init.dmg; m.model = init.model; m.alive = true; m.trail = 0;
+    // optional fields: copy when set, otherwise remove whatever the previous occupant had
+    if (init.disi !== undefined) m.disi = init.disi; else delete m.disi;
+    if (init.tag !== undefined) m.tag = init.tag; else delete m.tag;
+    if (init.blastRadius !== undefined) m.blastRadius = init.blastRadius; else delete m.blastRadius;
+    if (init.splashRatio !== undefined) m.splashRatio = init.splashRatio; else delete m.splashRatio;
+    if (init.blastScale !== undefined) m.blastScale = init.blastScale; else delete m.blastScale;
+    this.missiles.push(m);
+    return m;
   }
 
   enemiesAlive() {
@@ -974,7 +1017,8 @@ export class World {
     }
     fx.fire.step(dt);
     fx.smoke.step(dt);
-    this.messages = this.messages.filter((m) => m.until > this.t);
+    this.warnings.step(this.t);
+    this.messages = this.warnings.view;
     const wasWarn = this.warn;
     this.warn = this.missiles.some((m) => m.alive && m.owner === "enemy" && m.target === this.player);
     if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
@@ -1621,7 +1665,7 @@ export class World {
       const pod = pods[k % pods.length]!;
       const pos = pod.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5, (Math.random() - 0.5) * 1.5));
       const dir = up.clone().multiplyScalar(0.9).addScaledVector(p.dir, 0.4).addScaledVector(r, (k % 3 - 1) * 0.5).normalize();
-      this.missiles.push({ pos, dir, speed: 140, maxSpeed: 900, turn: 5.5, target: tgt, owner: "player", life: 11, dmg: tgt.giant ? (tgt.maxHp * 0.25) / LOCKDOWN_MISSILES_PER_TARGET : tgt.maxHp * 1.05, model: this.mythicMissileModel, blastScale: 0.9, alive: true, trail: 0, disi: true, tag: "lockdown" });
+      this.spawnMissile({ pos, dir, speed: 140, maxSpeed: 900, turn: 5.5, target: tgt, owner: "player", life: 11, dmg: tgt.giant ? (tgt.maxHp * 0.25) / LOCKDOWN_MISSILES_PER_TARGET : tgt.maxHp * 1.05, model: this.mythicMissileModel, blastScale: 0.9, alive: true, trail: 0, disi: true, tag: "lockdown" });
       for (let s = 0; s < 4; s++) fx.smoke.emit(pos.x, pos.y, pos.z, (Math.random() - 0.5) * 20, Math.random() * 10, (Math.random() - 0.5) * 20, 2.5, 3, 14, 0.75, 0.72, 0.7, 0.6, 0.4);
     }
     this.shotsFired += k;
@@ -1805,7 +1849,7 @@ export class World {
         const ang = (k / 20) * Math.PI * 2;
         const pos = p.pos.clone().addScaledVector(r, Math.cos(ang) * 5).addScaledVector(up, Math.sin(ang) * 2.5 - 1);
         const dir = p.dir.clone().addScaledVector(r, Math.cos(ang) * 0.35).addScaledVector(up, Math.sin(ang) * 0.25 + 0.1).normalize();
-        this.missiles.push({ pos, dir, speed: p.speed + 220, maxSpeed: 900, turn: 5.5, target: tgt, owner: "player", life: 10, dmg: disiMissileDamage(tgt.maxHp, !!tgt.giant, count), model: this.mythicMissileModel, blastScale: 0.9, alive: true, trail: 0, disi: true });
+        this.spawnMissile({ pos, dir, speed: p.speed + 220, maxSpeed: 900, turn: 5.5, target: tgt, owner: "player", life: 10, dmg: disiMissileDamage(tgt.maxHp, !!tgt.giant, count), model: this.mythicMissileModel, blastScale: 0.9, alive: true, trail: 0, disi: true });
       }
     });
     this.shotsFired += 20;
@@ -2690,7 +2734,7 @@ export class World {
       const pos = handShot ? (this.mechaAimSide === "l" ? this.mechaHandL : this.mechaHandR).clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.2)) : p.pos.clone().addScaledVector(r, 3.5 * this.side).addScaledVector(dn, 1.5);
       const mdir = handShot && tgt ? tgt.pos.clone().sub(pos).normalize().lerp(p.dir, 0.3).normalize() : handShot ? p.dir.clone().addScaledVector(r, 0.25).normalize() : p.dir.clone().addScaledVector(dn, 0.04).normalize();
       if (handShot) for (let s = 0; s < 5; s++) fx.smoke.emit(pos.x, pos.y, pos.z, (Math.random() - 0.5) * 12, Math.random() * 6, (Math.random() - 0.5) * 12, 2, 2.5, 10, 0.8, 0.78, 0.75, 0.55, 0.3);
-      this.missiles.push({
+      this.spawnMissile({
         pos, dir: mdir, speed: p.speed, maxSpeed: sig ? sig.speed : wd.speed, turn: wd.turn * (1 + this.lo.upgrades.missile * 0.12), target: tgt, owner: "player", life: 9, dmg: sig ? sig.damage : wd.dmg, model: sig ? sig.model : wd.model, ...(sig ? { blastRadius: sig.blastRadius, blastScale: sig.blastScale, splashRatio: sig.splashRatio } : {}), alive: true, trail: 0,
       });
     }
@@ -2993,15 +3037,20 @@ export class World {
       const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(e.q);
       for (let k = -2; k <= 2; k++) {
         const pos = e.pos.clone().addScaledVector(r, k * 14).addScaledVector(e.dir, 10);
-        this.missiles.push({ pos, dir: e.dir.clone().addScaledVector(r, k * 0.12).normalize(), speed: e.speed, maxSpeed: 340, turn: 1.6, target: tgt, owner: "enemy", life: 9, dmg: 22, model: "misil", alive: true, trail: 0 });
+        this.spawnMissile({ pos, dir: e.dir.clone().addScaledVector(r, k * 0.12).normalize(), speed: e.speed, maxSpeed: 340, turn: 1.6, target: tgt, owner: "enemy", life: 9, dmg: 22, model: "misil", alive: true, trail: 0 });
       }
       if (tgt.isPlayer) this.msg("LEVIATHAN SALVO · 5 MISSILES", "warn");
     }
     if (!e.giant && dist < 1700 && dist > 250 && dot > 0.85 && e.mslCd <= 0 && this.status === "play") {
+      // enemy shots at the player take a slot from the launch scheduler (staggered, capped in-flight count)
+      if (e.team === "enemy" && tgt.isPlayer) {
+        const wait = this.launchSched.request(e.id, this.t, { diff: this.mission.diff, inFlight: this.enemyMissilesOnPlayer(), perf: this.perfFactor, kind: e.kind === "boss" ? "boss" : "air" }, 5);
+        if (wait > 0) { e.mslCd = wait; return; }
+      }
       e.mslCd = e.team === "friend" ? 9 + Math.random() * 6 : (e.kind === "boss" ? 6 : 13) + Math.random() * 8;
-      this.missiles.push({ pos: e.pos.clone(), dir: e.dir.clone(), speed: e.speed, maxSpeed: 330, turn: e.team === "friend" ? 2.4 : 1.4 + this.mission.diff * 0.08, target: tgt, owner: e.team === "enemy" ? "enemy" : "friend", life: 8, dmg: e.team === "friend" ? 45 : 18 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
+      this.spawnMissile({ pos: e.pos.clone(), dir: e.dir.clone(), speed: e.speed, maxSpeed: 330, turn: e.team === "friend" ? 2.4 : 1.4 + this.mission.diff * 0.08, target: tgt, owner: e.team === "enemy" ? "enemy" : "friend", life: 8, dmg: e.team === "friend" ? 45 : 18 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
       if (e.team === "friend" && Math.random() < 0.3) this.say(e.name as Speaker, "Fox two!", 1.5);
-      if (e.team === "enemy" && tgt.isPlayer) this.msg("MISSILE INCOMING", "warn");
+      if (e.team === "enemy" && tgt.isPlayer) this.msg(`MISSILE INCOMING · ${clockBearing(this.player.pos.x, this.player.pos.z, this.player.dir.x, this.player.dir.z, e.pos.x, e.pos.z)}`, "warn");
     }
   }
 
@@ -3019,13 +3068,19 @@ export class World {
       if (Math.random() < 0.04 + this.mission.diff * 0.01) this.damage(p, 1.5, "enemy");
     }
     if (distP < range && e.mslCd <= 0) {
-      e.mslCd = 9 + Math.random() * 8 - this.mission.diff;
-      this.missiles.push({ pos: e.pos.clone().add(new THREE.Vector3(0, 15, 0)), dir: new THREE.Vector3(0, 1, 0), speed: 80, maxSpeed: 340, turn: 1.3 + this.mission.diff * 0.08, target: p, owner: "enemy", life: 9, dmg: 20 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
-      this.msg("SAM LAUNCH", "warn");
+      // each site keeps its own cooldown; the scheduler staggers sites against each other (A … B … C)
+      const wait = this.launchSched.request(e.id, this.t, { diff: this.mission.diff, inFlight: this.enemyMissilesOnPlayer(), perf: this.perfFactor, kind: e.kind === "tower" ? "tower" : "sam" });
+      if (wait > 0) { e.mslCd = wait; return; }
+      // never below 4.5 s per site: the old `9 + rnd*8 - diff` went negative at difficulty ≥ 9 (launch every frame)
+      e.mslCd = Math.max(4.5, 9 + Math.random() * 8 - this.mission.diff * 0.6);
+      this.spawnMissile({ pos: e.pos.clone().add(new THREE.Vector3(0, 15, 0)), dir: new THREE.Vector3(0, 1, 0), speed: 80, maxSpeed: 340, turn: 1.3 + this.mission.diff * 0.08, target: p, owner: "enemy", life: 9, dmg: 20 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
+      if (p === this.player) this.msg(`SAM LAUNCH · ${clockBearing(p.pos.x, p.pos.z, p.dir.x, p.dir.z, e.pos.x, e.pos.z)}`, "warn");
+      else this.msg("SAM LAUNCH · ESCORT", "warn");
     }
   }
 
   stepMissiles(dt: number) {
+    this.fxFrame++;
     const stealth = this.playerStealth;
     for (const m of this.missiles) {
       if (!m.alive) continue;
@@ -3089,18 +3144,37 @@ export class World {
         continue;
       }
       m.trail += dt;
-      fx.smoke.emit(m.pos.x - m.dir.x * 3, m.pos.y - m.dir.y * 3, m.pos.z - m.dir.z * 3, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, 2.6, 1.6, 7, 0.92, 0.92, 0.92, 0.5, 0.4);
+      // trail LOD: full rate close to the player, every 2nd / 4th frame further out and on lower quality
+      // settings (slightly longer-lived puffs keep the ribbon continuous); flames are skipped far away
+      const pd2 = m.pos.distanceToSquared(this.player.pos);
+      const q = this.missileFx.trail;
+      const every = pd2 < 700 * 700 ? (q >= 1 ? 1 : q >= 0.5 ? 2 : 3) : pd2 < 2200 * 2200 ? (q >= 1 ? 2 : 3) : 4;
+      const slot = (this.fxFrame + (m.life * 97 | 0)) % every === 0;
+      if (slot) {
+      fx.smoke.emit(m.pos.x - m.dir.x * 3, m.pos.y - m.dir.y * 3, m.pos.z - m.dir.z * 3, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2, 2.6 + (every - 1) * 0.35, 1.6, 7, 0.92, 0.92, 0.92, 0.5, 0.4);
+      if (pd2 <= 2200 * 2200 && this.missileFx.fx >= 0.5) {
       if (m.model === "starfire") {
         const k = Math.floor(m.trail * 30) % 3;
         fx.fire.emit(m.pos.x - m.dir.x * 2, m.pos.y - m.dir.y * 2, m.pos.z - m.dir.z * 2, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, 0.32, 4, 1.4, k === 0 ? 0.3 : k === 1 ? 0.75 : 1, k === 0 ? 0.85 : 0.2, 1, 1, 0.6);
       } else fx.fire.emit(m.pos.x - m.dir.x * 2, m.pos.y - m.dir.y * 2, m.pos.z - m.dir.z * 2, 0, 0, 0, 0.06, 3, 1, 1, 0.7, 0.3, 1, 0);
+      }
+      }
       if (m.life <= 0 || m.pos.y < Math.max(0, this.height(m.pos.x, m.pos.z))) {
         if (m.life > 0) explosion(m.pos.x, m.pos.y, m.pos.z, 0.4);
         if (m.life > 0 && this.urban) this.urbanBlast(m.pos, 18, m.dmg * 3);
         m.alive = false;
       }
     }
-    if (this.missiles.length > 80) this.missiles = this.missiles.filter((m) => m.alive);
+    // in-place compaction: dead missiles go back to the pool for reuse (no per-launch allocation)
+    if (this.missiles.length > 24) {
+      let w = 0;
+      for (let i = 0; i < this.missiles.length; i++) {
+        const m = this.missiles[i]!;
+        if (m.alive) this.missiles[w++] = m;
+        else if (this.missilePool.length < 96) { m.target = null; this.missilePool.push(m); }
+      }
+      this.missiles.length = w;
+    }
   }
 
   stepBullets(dt: number) {
@@ -3585,7 +3659,7 @@ export class World {
       this.fired.add("duo-salvo"); this.say("TALON 1", "Targets locked. Fox two!");
       this.duoTargets.forEach((target, i) => {
         const shooter = i === 1 && wing ? wing : p;
-        this.missiles.push({ pos: shooter.pos.clone().add(new THREE.Vector3(3, -2, 0)), dir: forward.clone(), speed: 250, maxSpeed: 650, turn: 8, target, owner: i ? "friend" : "player", life: 8, dmg: target.maxHp + 1, model: "misil1", alive: true, trail: 0 });
+        this.spawnMissile({ pos: shooter.pos.clone().add(new THREE.Vector3(3, -2, 0)), dir: forward.clone(), speed: 250, maxSpeed: 650, turn: 8, target, owner: i ? "friend" : "player", life: 8, dmg: target.maxHp + 1, model: "misil1", alive: true, trail: 0 });
       }); sfx.missile();
     }
     for (const shooter of [p, wing]) if (shooter) for (const side of [-1, 1]) fx.smoke.emit(shooter.pos.x + side * 6, shooter.pos.y, shooter.pos.z - 5, 0, 0, 0, 2, 1.2, 6, 1, 1, 1, 0.5, 0);
@@ -3641,7 +3715,7 @@ export class World {
         this.outroShot -= dt;
         if (this.outroShot <= 0) {
           this.outroShot = 1.2;
-          this.missiles.push({ pos: p.pos.clone().add(new THREE.Vector3(3, -2, 0)), dir: p.dir.clone(), speed: 250, maxSpeed: 650, turn: 8, target: enemy, owner: "player", life: 10, dmg: enemy.maxHp + 1, model: "misil1", alive: true, trail: 0 });
+          this.spawnMissile({ pos: p.pos.clone().add(new THREE.Vector3(3, -2, 0)), dir: p.dir.clone(), speed: 250, maxSpeed: 650, turn: 8, target: enemy, owner: "player", life: 10, dmg: enemy.maxHp + 1, model: "misil1", alive: true, trail: 0 });
           sfx.missile();
         }
       } else {
@@ -3755,7 +3829,7 @@ export class World {
     // the killer: a bandit dropping in behind the wingman
     const k = this.spawnFighter(["su57"], 6, w.pos.clone().addScaledVector(this.player.dir, -320).add(new THREE.Vector3(40, 30, 0)));
     k.dir.copy(this.player.dir); k.speed = w.speed + 40; this.orient(k); k.target = w;
-    this.missiles.push({ pos: k.pos.clone().addScaledVector(k.dir, 10), dir: k.dir.clone(), speed: 260, maxSpeed: 520, turn: 6, target: w, owner: "enemy", life: 4, dmg: 1, model: "misil1", alive: true, trail: 0 });
+    this.spawnMissile({ pos: k.pos.clone().addScaledVector(k.dir, 10), dir: k.dir.clone(), speed: 260, maxSpeed: 520, turn: 6, target: w, owner: "enemy", life: 4, dmg: 1, model: "misil1", alive: true, trail: 0 });
     sfx.missile();
     this.version++;
     this.say(w.name as Speaker, "Missile on my six! I can't shake it!", 2.2);
@@ -4385,7 +4459,7 @@ export class World {
       if (el > L.fire && this.t > f.nextShot) {
         f.nextShot = this.t + 0.35;
         const from = f.shooters.find((e) => e.alive);
-        if (from) this.missiles.push({ pos: from.pos.clone().add(new THREE.Vector3(0, 6, 0)), dir: p.pos.clone().sub(from.pos).normalize(), speed: 200, maxSpeed: 340, turn: 4, target: null, owner: "enemy", life: 3, dmg: 0, model: "misil1", alive: true, trail: 0 });
+        if (from) this.spawnMissile({ pos: from.pos.clone().add(new THREE.Vector3(0, 6, 0)), dir: p.pos.clone().sub(from.pos).normalize(), speed: 200, maxSpeed: 340, turn: 4, target: null, owner: "enemy", life: 3, dmg: 0, model: "misil1", alive: true, trail: 0 });
         explosion(p.pos.x + (Math.random() - 0.5) * 14, p.pos.y + Math.random() * 10, p.pos.z + (Math.random() - 0.5) * 14, 0.9);
       }
       if (Math.random() < 0.5) this.emitDamageSmoke(p);

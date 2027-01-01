@@ -26,6 +26,8 @@ import { jadeAtlas } from "./huolie/textures";
 import { cliffOutcrop, mangroveTree, sakuraTree, teaHedge } from "./jade/models";
 import { jadeCliffFormations, scatterJadeChunk } from "./jade/scatter";
 import { perfMonitor } from "./graphics/perfMonitor";
+import { envRuntime } from "./graphics/environmentDensity";
+import type { EnvCategory } from "./graphics/types";
 import { TerrainOcclusion } from "./graphics/occlusion";
 
 /**
@@ -385,6 +387,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
   useEffect(() => () => roadTiles.forEach((t) => Object.values(t).forEach((g) => g?.dispose())), [roadTiles]);
 
   // ---- streaming scatter
+  const envSeen = useRef(-1);
   const stream = useRef({
     cache: new Map<number, ChunkScatter>(),
     lastPos: new THREE.Vector3(1e9, 0, 0),
@@ -460,6 +463,8 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     // the adaptive governor shortens scenery detail distances when the device cannot hold its frame cap
     const ds = perfMonitor.detailScale;
     if (ds !== st.detail) { st.detail = ds; st.dirty = true; }
+    // Environment Density sliders / Battery Saver / automatic adjustment changed what may be drawn
+    if (envRuntime.version !== envSeen.current) { envSeen.current = envRuntime.version; st.dirty = true; }
     if (!(st.dirty || moved || turned || st.tRefresh > 1.5)) return;
     st.dirty = false;
     st.tRefresh = 0;
@@ -491,13 +496,15 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     list.length = nList;
     list.sort((a, b) => a.d - b.d);
     let hiTrees = 0, hiBamboo = 0, hiShrubs = 0, hiRocks = 0, midBamboo = 0;
-    const emit = (g: LodGroup, data: Float32Array, hiD2: number, farD: number, thin: number, hiCount: number, hiCap: number, minLoScale = 0, midD2 = 0, midCap = 0) => {
+    const emit = (g: LodGroup, data: Float32Array, hiD2: number, farD: number, thin: number, hiCount: number, hiCap: number, minLoScale = 0, midD2 = 0, midCap = 0, cat: EnvCategory | null = null) => {
       const farD2 = farD * farD;
+      const dense = cat === null || envRuntime.share(cat, 0) >= 1;
       for (let o = 0; o < data.length; o += STRIDE) {
         const x = data[o]!, y = data[o + 1]!, z = data[o + 2]!;
         const dx = x - cam.x, dy = y - cam.y, dz = z - cam.z;
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > farD2) continue;
+        if (!dense && !envRuntime.keep(cat!, x, z, 0)) continue;
         const s = data[o + 4]!, v = data[o + 5]!, tint = data[o + 6]!;
         // ±15 % per-instance stagger on the switch distances: LOD changes spread over a band instead of a ring
         const j = 0.85 + jitter(x, z) * 0.3, j2 = j * j;
@@ -524,13 +531,13 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       if (!frustum.intersectsBox(box)) continue;
       // terrain occlusion: skip chunks fully hidden behind a ridge (maxY already includes the canopy)
       if (occlusion.isOccluded(key(c.cx, c.cz), cam, d, nowSec, c.cx * CHUNK - 30, c.cz * CHUNK - 30, (c.cx + 1) * CHUNK + 30, (c.cz + 1) * CHUNK + 30, c.maxY + 10)) continue;
-      hiTrees = emit(trees, c.trees, hi2, far, 0.38, hiTrees, cfg.capHi);
-      hiBamboo = emit(bamboo, c.bamboo, bHi * bHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, bMid * bMid, cfg.capBambooMid);
-      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, shrubFar, 0.5, hiShrubs, cfg.capHi);
-      hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4);
+      hiTrees = emit(trees, c.trees, hi2, far, 0.38, hiTrees, cfg.capHi, 0, 0, 0, "trees");
+      hiBamboo = emit(bamboo, c.bamboo, bHi * bHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, bMid * bMid, cfg.capBambooMid, "bamboo");
+      hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, shrubFar, 0.5, hiShrubs, cfg.capHi, 0, 0, 0, "bushes");
+      hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4, 0, 0, "rocks");
       if (c.sakura) {
-        hiSakura = emit(sakura, c.sakura, hi2, far, 0.45, hiSakura, Math.ceil(cfg.capHi * 0.7));
-        hiMangrove = emit(mangrove, c.mangrove!, hi2, far * 0.85, 0.45, hiMangrove, Math.ceil(cfg.capHi * 0.6));
+        hiSakura = emit(sakura, c.sakura, hi2, far, 0.45, hiSakura, Math.ceil(cfg.capHi * 0.7), 0, 0, 0, "sakura");
+        hiMangrove = emit(mangrove, c.mangrove!, hi2, far * 0.85, 0.45, hiMangrove, Math.ceil(cfg.capHi * 0.6), 0, 0, 0, "mangrove");
         hiTea = emit(tea, c.tea!, hi2 * 0.45, 700 * ds, 0.55, hiTea, cfg.capHi * 5);
       }
     }

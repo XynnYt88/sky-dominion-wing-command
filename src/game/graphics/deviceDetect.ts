@@ -1,3 +1,4 @@
+import { classifyGpu, type GpuInfo } from "./gpuClassify";
 import type { AnisotropyLevel, DeviceCapabilities, FeatureSupport, HardwareTier } from "./types";
 
 const DEFAULT_SUPPORT: FeatureSupport = {
@@ -54,7 +55,7 @@ export function scoreDeviceCapabilities(input: {
   cpuCores: number;
   memoryGb: number | null;
   isMobile: boolean;
-}): { score: number; tier: HardwareTier; recommendedPreset: "very_low" | "low" | "medium" | "high" | "ultra"; chipsetHint: string; notes: string[] } {
+}): { score: number; tier: HardwareTier; recommendedPreset: "very_low" | "low" | "medium" | "high" | "ultra"; chipsetHint: string; notes: string[]; gpu: GpuInfo; recommendedFps: 30 | 45 | 60 } {
   const notes: string[] = [];
   let score = 24;
   let chipsetHint = "Unknown GPU";
@@ -142,7 +143,23 @@ export function scoreDeviceCapabilities(input: {
     }
   }
 
-  return { score: clamped, tier, recommendedPreset, chipsetHint, notes };
+  // 4. GPU model + core-count classification (primary signal whenever the renderer string is recognised)
+  const gpu = classifyGpu(input.renderer);
+  let recommendedFps: 30 | 45 | 60 = recommendedPreset === "very_low" ? 30 : recommendedPreset === "low" ? 45 : 60;
+  if (gpu.family !== "unknown") {
+    const order = ["very_low", "low", "medium", "high", "ultra"] as const;
+    let idx = order.indexOf(gpu.perfClass);
+    // desktop-class GPUs on desktop keep the score-based Ultra
+    if (gpu.perfClass === "high" && !input.isMobile && recommendedPreset === "ultra") idx = 4;
+    // hard platform limits still win: WebGL1 or ≤2 GB RAM drop one step
+    if (!input.webgl2 || (input.memoryGb !== null && input.memoryGb <= 2)) idx = Math.max(0, idx - 1);
+    recommendedPreset = order[idx]!;
+    tier = idx <= 1 ? "low" : idx === 2 ? "mid" : "high";
+    chipsetHint = gpu.socHint ? `${gpu.classLabel} (${gpu.socHint})` : gpu.classLabel;
+    recommendedFps = gpu.fpsTarget;
+  }
+
+  return { score: clamped, tier, recommendedPreset, chipsetHint, notes, gpu, recommendedFps };
 }
 
 let cachedCaps: DeviceCapabilities | null = null;
@@ -235,6 +252,8 @@ export function detectDeviceCapabilities(force = false): DeviceCapabilities {
       isWebView: false,
       support: { ...DEFAULT_SUPPORT },
       recommendedPreset: "medium",
+      recommendedFps: 60,
+      gpu: classifyGpu(""),
       notes: [],
     };
   }
@@ -275,6 +294,8 @@ export function detectDeviceCapabilities(force = false): DeviceCapabilities {
     isWebView,
     support,
     recommendedPreset: scored.recommendedPreset,
+    recommendedFps: scored.recommendedFps,
+    gpu: scored.gpu,
     notes: scored.notes,
   };
   return cachedCaps;

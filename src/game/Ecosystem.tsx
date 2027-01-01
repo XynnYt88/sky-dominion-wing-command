@@ -29,6 +29,8 @@ const PAINTED = new Set<Species["id"]>(["sakuraTree", "villageHouse", "shophouse
 import { blastFor, fallMatrix, fallState, type GroundBlast } from "./impact-rules";
 import { impacts } from "./fx/impact-bus";
 import { perfMonitor } from "./graphics/perfMonitor";
+import { envRuntime } from "./graphics/environmentDensity";
+import type { EnvCategory } from "./graphics/types";
 import { TerrainOcclusion } from "./graphics/occlusion";
 
 const SNOW = new THREE.Color("#eef3f8");
@@ -187,6 +189,13 @@ function bake(layer: Layer, d: ChunkData) {
   return b;
 }
 
+/** Environment Density category for each species; villages/shophouses (landmarks) are never thinned. */
+const ENV_CAT: Record<string, EnvCategory | null> = {
+  palm: "trees", tropicalTree: "trees", pine: "trees", cactus: "trees", sakuraTree: "sakura",
+  bush: "bushes", dryShrub: "bushes", rock: "rocks", grass: "grass", dryGrass: "grass",
+  reeds: "details", valleyFog: "details", shoreFoam: "details", villageHouse: null, shophouse: null,
+};
+
 /** Rebuild one layer's visible instances: lazy chunk generation, chunk frustum culling, near/far LOD. */
 function refresh(
   layer: Layer,
@@ -199,6 +208,10 @@ function refresh(
 ) {
   const { sp, hi, lo, dist } = layer;
   layer.anim.length = 0;
+  // Environment Density: instances are dropped by a stable per-position rank (same forest, fewer trees),
+  // with a distance falloff so distant cover thins first and nothing pops in the foreground
+  const cat = ENV_CAT[sp.id] ?? null;
+  const thin = cat !== null && (envRuntime.share(cat, 0) < 1 || envRuntime.share(cat, 1) < 1);
   const reacts = blasts.length > 0 && (canFall(sp) || sp.layer === "grass");
   const cx0 = Math.floor(cam.position.x / sp.chunk),
     cz0 = Math.floor(cam.position.z / sp.chunk);
@@ -262,6 +275,7 @@ function refresh(
         ddy = (data.data[o + 1]! - camY) * 0.35;
       const dd = ddx * ddx + ddz * ddz + ddy * ddy;
       if (dd > far2) continue;
+      if (thin && !envRuntime.keep(cat!, x, z, Math.sqrt(dd / far2))) continue;
       let blocked = false;
       for (const a of avoid) {
         const ax = x - a.x,
