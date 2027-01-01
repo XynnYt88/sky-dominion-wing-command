@@ -153,7 +153,8 @@ export interface JetPose {
 const V_CRUISE = 150;
 const V_FAST = 186;
 const PASS_ALT = 64;
-const JET_X = JADE_LAYOUT.farm.pick.x + 16;
+/** the run-in passes just west of the picking spot, so the low shots from the row's east end see it over his shoulder */
+const JET_X = JADE_LAYOUT.farm.pick.x - 14;
 
 /** Distance flown by the lead since the pass (metres; negative before it). */
 function leadS(t: number) {
@@ -240,6 +241,18 @@ export interface CineShot {
  * player's current pose (used by the final blend so the hand-off is seamless).
  */
 export function jadeCamera(t: number, groundAt: (x: number, z: number) => number, chase: { pos: V3; look: V3 }): CineShot {
+  const shot = jadeCameraRaw(t, groundAt, chase);
+  if (!shot.ground) return shot;
+  // safety net for every ground shot: never inside the picking row's hedges, never below the grass
+  const p = shot.pos;
+  const rowZ = JADE_LAYOUT.farm.pick.z + 1.15;
+  const inRowX = p[0] < JADE_LAYOUT.farm.pick.x + 1.2 || p[0] > JADE_LAYOUT.farm.pick.x + 6.6;
+  if (inRowX && p[1] - groundAt(p[0], p[2]) < 1.35 && Math.abs(p[2] - rowZ) < 0.95) p[2] = rowZ - 0.95;
+  p[1] = Math.max(p[1], groundAt(p[0], p[2]) + 0.14);
+  return shot;
+}
+
+function jadeCameraRaw(t: number, groundAt: (x: number, z: number) => number, chase: { pos: V3; look: V3 }): CineShot {
   const I = JADE_INTRO;
   const F = JADE_LAYOUT.farm;
   const fs = farmerAt(t);
@@ -247,51 +260,97 @@ export function jadeCamera(t: number, groundAt: (x: number, z: number) => number
   const at = (dx: number, dy: number, dz: number, ox = fs.x, oz = fs.z, oy = gy): V3 => [ox + dx, oy + dy, oz + dz];
   const P = F.pick;
   const py = groundAt(P.x, P.z);
-  if (t < 5.5) {
-    // Shot 1 — low behind the farmer, close on his feet as he fastens the sandal straps
-    const u = easeS(seg(t, 0, 5.5));
-    // (the camera sits on the veranda boards beside and behind him, just above floor level)
-    return { pos: at(1.15 - u * 0.12, 0.92 + u * 0.04, 0.25 + u * 0.12), look: at(0.0, 0.32, 0.45), fov: 46 - u * 3, ground: true };
+  // Every ground shot is placed in world space around the farmyard so the lens never enters the veranda,
+  // the house or a tea hedge: the picking row ends just east of the picking spot (see PICK_ROW_END_X), which
+  // leaves a clear aisle in front of the farmer for the low angles on his face and hands.
+  const S = F.step;
+  const sy = F.y;
+  const W = (x: number, y: number, z: number, oy = sy): V3 => [x, oy + y, z];
+  const face = (dy = 0): V3 => at(0, fs.eye + dy, 0);
+  if (t < 2.6) {
+    // Shot 1 — establishing: low by the path outside the bamboo house, grass in the foreground, a slow push in
+    const u = easeS(seg(t, 0, 2.6));
+    const pos = lerp3(W(S.x + 3.4, 0.28, S.z + 7.2), W(S.x + 2.6, 0.34, S.z + 5.6), u);
+    const look = lerp3(W(S.x - 0.4, 1.55, S.z - 2.2), W(S.x - 0.1, 0.95, S.z - 0.6), u);
+    return { pos, look, fov: 50, ground: true };
   }
-  if (t < I.walkStart + 0.2) {
-    // Shot 2 — glide round to the front as he finishes and stands; the bamboo house stays behind him
-    const u = easeIO(seg(t, 5.5, 8.4));
-    const a = lerp(Math.PI * 0.8, 0.2, u);
-    const r = lerp(0.84, 2.7, u);
-    const y = lerp(0.64, 1.28, u) + 0.2 * seg(t, I.riseStart, I.riseEnd);
-    const look = lerp3(at(0.05, 0.1, 0.5), at(0, fs.eye - 0.12, 0), easeIO(seg(t, 5.8, 8.6)));
-    return { pos: at(Math.sin(a) * r, y, Math.cos(a) * r), look, fov: lerp(37, 44, u), ground: true };
+  if (t < 6.0) {
+    // Shot 2 — close on his feet from low behind his right side (outside the veranda edge, at ankle height)
+    const u = easeS(seg(t, 2.6, 6.0));
+    const pos = W(S.x - 1.05 + u * 0.12, 0.2 + u * 0.03, S.z + 0.12 + u * 0.08);
+    const look = W(S.x - 0.12, 0.1, S.z + 0.55 + u * 0.05);
+    return { pos, look, fov: lerp(44, 40, u), ground: true };
   }
-  if (t < I.walkEnd) {
-    // Shot 3 — tracking: from behind him down the path, swinging round to walk ahead of him
-    const u = easeIO(seg(t, 13.6, 16.0));
-    const a = lerp(Math.PI * 1.08, 0.32, u) + fs.yaw;
-    const r = lerp(3.3, 2.7, u);
-    const y = lerp(1.6, 1.45, u);
-    const into = easeIO(seg(t, I.walkStart, I.walkStart + 1.6));
-    const pos = lerp3(at(Math.sin(0.2) * 2.7, 1.48, Math.cos(0.2) * 2.7), at(Math.sin(a) * r, y, Math.cos(a) * r), into);
-    const lookFwd = at(Math.sin(fs.yaw) * 2.2, 1.25, Math.cos(fs.yaw) * 2.2);
-    const lookFace = at(0, fs.eye - 0.1, 0);
-    return { pos, look: lerp3(lookFwd, lookFace, u), fov: 46, ground: true };
+  if (t < I.walkStart) {
+    // Shot 3 — glide round in front of him as he finishes and stands; the bamboo house stays behind him
+    const u = easeIO(seg(t, 6.0, 8.9));
+    const a = lerp(-1.2, -0.18, u); // angle about the step, 0 = straight in front (+Z); negative = his right
+    const r = lerp(1.7, 2.75, u);
+    const y = lerp(0.62, 1.2, u);
+    const pos = W(S.x + Math.sin(a) * r, y, S.z + Math.cos(a) * r);
+    const look = lerp3(W(S.x - 0.1, 0.38, S.z + 0.4), face(-0.15), easeIO(seg(t, 6.0, 8.9)));
+    return { pos, look, fov: lerp(40, 44, u), ground: true };
+  }
+  const fwd: V3 = [Math.sin(fs.yaw), 0, Math.cos(fs.yaw)];
+  const side: V3 = [Math.cos(fs.yaw), 0, -Math.sin(fs.yaw)];
+  const rel = (back: number, right: number, y: number): V3 => [fs.x - fwd[0] * back - side[0] * right, gy + y, fs.z - fwd[2] * back - side[2] * right];
+  if (t < 12.8) {
+    // Shot 4a — rear tracking: behind his shoulder as he sets off down the path
+    const u = easeS(seg(t, I.walkStart, 12.8));
+    const pos = rel(lerp(2.2, 2.9, u), 0.55, lerp(1.5, 1.62, u));
+    const look = [fs.x + fwd[0] * 3, gy + 1.15, fs.z + fwd[2] * 3] as V3;
+    return { pos, look, fov: 46, ground: true };
+  }
+  if (t < 15.4) {
+    // Shot 4b — swing round his right side to walk ahead of him
+    const u = easeIO(seg(t, 12.8, 15.4));
+    const a = lerp(Math.PI * 0.92, 0.12, u); // 0 = ahead of him
+    const r = lerp(2.9, 2.5, u);
+    const pos: V3 = [fs.x + (fwd[0] * Math.cos(a) - side[0] * Math.sin(a)) * r, gy + lerp(1.62, 1.2, u), fs.z + (fwd[2] * Math.cos(a) - side[2] * Math.sin(a)) * r];
+    const look = lerp3([fs.x + fwd[0] * 3, gy + 1.15, fs.z + fwd[2] * 3], face(-0.2), u);
+    return { pos, look, fov: 46, ground: true };
+  }
+  if (t < 17.4) {
+    // Shot 4c — low angle walking backwards ahead of him: face and full upper body against the sky
+    const u = easeS(seg(t, 15.4, 17.4));
+    const pos = rel(-lerp(2.5, 2.2, u), -0.35, lerp(0.5, 0.42, u));
+    return { pos, look: face(-0.35), fov: 48, ground: true };
+  }
+  if (t < 20.6) {
+    // Shot 4d — wide: the plantation rising north, mountains beyond, the small figure arriving at his row
+    const u = easeS(seg(t, 17.4, 20.6));
+    const pos = W(P.x + 7.5 - u * 1.2, 1.9 + u * 0.5, P.z - 8.5 + u * 1.2, py);
+    const look = W(P.x - 3.5, 2.6 - u * 0.9, P.z + 16, py);
+    return { pos, look, fov: 52, ground: true };
+  }
+  if (t < 23.2) {
+    // Shot 5a — low angle from the end of the tea row, his face and shoulders as he starts to pick
+    const u = easeS(seg(t, 20.6, 23.2));
+    const pos = W(P.x + 2.5 - u * 0.2, 0.5, P.z + 1.9 - u * 0.2, py);
+    return { pos, look: W(P.x, fs.eye - 0.08, P.z + 0.1, py), fov: lerp(40, 36, u), ground: true };
   }
   if (t < I.handsStop + 0.1) {
-    // Shot 4 — low angle on his face and shoulders among the bushes, then close on the plucking hands
-    const u = easeIO(seg(t, 22.4, 25.2));
-    const p0 = at(1.35 - seg(t, I.walkEnd, 22.4) * 0.15, 0.55, 1.75, P.x, P.z, py);
-    const p1 = at(0.75, 1.18, 1.45, P.x, P.z, py);
-    const l0 = at(0, fs.eye - 0.05, 0.1, P.x, P.z, py);
-    const l1 = at(0, 1.05, 0.45, P.x, P.z, py);
-    return { pos: lerp3(p0, p1, u), look: lerp3(l0, l1, u), fov: lerp(42, 33, u), ground: true };
+    // Shot 5b — move in on the plucking hands over the hedge top
+    const u = easeIO(seg(t, 23.2, I.handsStop));
+    const pos = lerp3(W(P.x + 2.2, 1.0, P.z + 1.5, py), W(P.x + 1.55, 1.3, P.z + 0.85, py), u);
+    const look = lerp3(W(P.x + 0.1, 1.15, P.z + 0.35, py), W(P.x, 1.0, P.z + 0.6, py), u);
+    return { pos, look, fov: lerp(38, 30, u), ground: true };
+  }
+  if (t < 29.2) {
+    // Shot 6 — from the tea bushes, low and wide: he looks up as the formation thunders over
+    const u = easeS(seg(t, I.handsStop, 29.2));
+    const lead = leadPose(t);
+    const pos = W(P.x + 2.1, 0.62 + u * 0.06, P.z + 0.4, py);
+    const l0 = W(P.x, fs.eye - 0.05, P.z + 0.1, py);
+    const k = 0.35 * bump(t, I.pass - 2.2, I.pass - 0.3, I.pass + 1.8);
+    const look = lerp3(l0, [lead.x, lead.y, lead.z], k * 0.02);
+    return { pos, look, fov: 52, ground: true };
   }
   if (t < I.skyCut) {
-    // Shot 5 — dramatic low angle from the tea bushes as the formation thunders over; then his face
-    const u = easeIO(seg(t, 29.3, 31.6));
-    const lead = leadPose(t);
-    const p0 = at(-1.05, 0.58, 2.35, P.x, P.z, py);
-    const skyLook: V3 = lerp3(at(0, 1.75, 0, P.x, P.z, py), [lead.x, lead.y, lead.z], 0.12 * bump(t, I.pass - 1.5, I.pass, I.pass + 2.5));
-    const p1 = at(0.38, fs.eye - 0.02, 0.78, P.x, P.z, py);
-    const l1 = at(0, fs.eye + 0.02, 0.02, P.x, P.z, py);
-    return { pos: lerp3(p0, p1, u), look: lerp3(skyLook, l1, u), fov: lerp(62, 36, u), ground: true };
+    // Shot 7 — close on his surprised face, following the jets with his eyes (a slow telephoto push)
+    const u = easeS(seg(t, 29.2, I.skyCut));
+    const pos = W(P.x + 2.2 - u * 0.25, fs.eye - 0.08, P.z + 1.55 - u * 0.15, py);
+    return { pos, look: W(P.x, fs.eye - 0.1, P.z + 0.05, py), fov: lerp(24, 20, u), ground: true };
   }
   const lead = leadPose(t);
   const L: V3 = [lead.x, lead.y, lead.z];
