@@ -17,13 +17,17 @@ import type { World } from "./world";
 import { sceneMapFor, sceneWorldSize } from "./Campaign2Scene";
 import type { Quality } from "./data";
 import { canopyCover } from "./huolie/scatter";
+import { jadeCover, jadeGroundTint } from "./jade/ground";
+
+/** canopy cover with an optional per-map ground tint (Mystic Jade Valley zones) */
+type Cover = ((x: number, z: number) => number) & { tint?: (x: number, z: number, h: number, slope: number, c: THREE.Color) => void };
 
 type MapColors = { mid: string; low: string; high: string; peak: string; snowLine: number };
 
 const _c = new THREE.Color();
 /** Baked macro colour (height bands, slope rock, snow, low-frequency brightness), shared by both meshes. */
 const CANOPY = new THREE.Color("#1c2d14");
-function vertexColor(map: MapColors, cols: { low: THREE.Color; mid: THREE.Color; high: THREE.Color; peak: THREE.Color; sea: THREE.Color }, x: number, h: number, z: number, ny: number, out: Float32Array, o: number, cover?: (x: number, z: number) => number) {
+function vertexColor(map: MapColors, cols: { low: THREE.Color; mid: THREE.Color; high: THREE.Color; peak: THREE.Color; sea: THREE.Color }, x: number, h: number, z: number, ny: number, out: Float32Array, o: number, cover?: Cover) {
   const slope = 1 - ny;
   const c = _c;
   if (h < -2) c.copy(cols.sea);
@@ -33,6 +37,7 @@ function vertexColor(map: MapColors, cols: { low: THREE.Color; mid: THREE.Color;
   if (h > map.snowLine) c.lerp(cols.peak, Math.min(1, (h - map.snowLine) / 120) * (slope < 0.45 ? 1 : 0.4));
   // forest floor / distant canopy: darker, cooler green where the woods are
   if (cover && h > 2) c.lerp(CANOPY, cover(x, z) * 0.6 * (1 - Math.min(1, slope * 1.5)));
+  cover?.tint?.(x, z, h, slope, c);
   const v = 0.82 + fbm(x / 60, z / 60, 3, 3) * 0.36;
   out[o] = c.r * v;
   out[o + 1] = c.g * v;
@@ -157,7 +162,7 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
   return m;
 }
 
-function buildCoarse(world: World, seg: number, map: MapColors, cover?: (x: number, z: number) => number) {
+function buildCoarse(world: World, seg: number, map: MapColors, cover?: Cover) {
   const worldSize = sceneWorldSize(world);
   const g = new THREE.PlaneGeometry(worldSize, worldSize, seg, seg);
   g.rotateX(-Math.PI / 2);
@@ -184,7 +189,7 @@ const SKIRT = 6;
 
 type Job = { cx: number; cz: number; row: number; h: Float32Array };
 
-function DetailPatch({ world, seg, quality, clip, material, cover }: { world: World; seg: number; quality: Quality; clip: { value: THREE.Vector4 }; material: THREE.Material; cover?: ((x: number, z: number) => number) | undefined }) {
+function DetailPatch({ world, seg, quality, clip, material, cover }: { world: World; seg: number; quality: Quality; clip: { value: THREE.Vector4 }; material: THREE.Material; cover?: Cover | undefined }) {
   const camera = useThree((s) => s.camera);
   const { n, step } = PATCH[quality];
   const size = sceneWorldSize(world);
@@ -315,7 +320,8 @@ export function Terrain({ world, seg, quality, detail = true }: { world: World; 
   const map = sceneMapFor(world) as MapColors;
   const cover = useMemo(() => {
     const spec = world.huolie;
-    return spec ? (x: number, z: number) => canopyCover(spec, x, z) : undefined;
+    if (spec?.jade) return Object.assign((x: number, z: number) => jadeCover(x, z), { tint: jadeGroundTint }) as Cover;
+    return spec ? ((x: number, z: number) => canopyCover(spec, x, z)) as Cover : undefined;
   }, [world]);
   const geo = useMemo(() => buildCoarse(world, seg, map, cover), [world, seg, map, cover]);
   useEffect(() => () => geo.dispose(), [geo]);

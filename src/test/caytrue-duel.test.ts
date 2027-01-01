@@ -29,12 +29,15 @@ describe("Mission 40 · GRAUY-36 boss", () => {
 });
 
 describe("Urban campaign (Missions 40–80)", () => {
-  it("40–45 Caytrue, 46–49 Nihara, 50–60 Huolie (火烈國), 61–80 Idasy", () => {
+  it("40–45 Caytrue, 46–49 Nihara, 50–60 Huolie (火烈國), 61–80 Mystic Jade Valley", () => {
     for (const m of MISSIONS.filter((x) => x.id >= 40 && x.id <= 80)) {
-      const want = m.id <= 45 ? "caytrue" : m.id <= 49 ? "nihara" : m.id <= 60 ? "huolie" : "idasy";
+      const want = m.id <= 45 ? "caytrue" : m.id <= 49 ? "nihara" : m.id <= 60 ? "huolie" : "jade";
       expect(m.map).toBe(want);
       if (want === "huolie") {
         expect(m.cine).toBe("bambooDive");
+      } else if (want === "jade") {
+        expect(isUrban(m.map)).toBe(false);
+        if (m.id === 61) expect(m.cine).toBe("teaFarmer");
       } else {
         expect(isUrban(m.map)).toBe(true);
         expect(m.city ? CAYTRUE_CITIES[m.city].region : want).toBe(want);

@@ -22,6 +22,9 @@ import {
 import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockModel, rubbleModel, ruinModel, shrub, tankModel, type Model, type Slot } from "./huolie/models";
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
+import { jadeAtlas } from "./huolie/textures";
+import { mangroveTree, sakuraTree, teaHedge } from "./jade/models";
+import { jadeCliffFormations, scatterJadeChunk } from "./jade/scatter";
 import { perfMonitor } from "./graphics/perfMonitor";
 import { TerrainOcclusion } from "./graphics/occlusion";
 
@@ -46,7 +49,7 @@ const jitter = (x: number, z: number) => {
 };
 
 // ------------------------------------------------------------------ materials
-type Mats = Record<Slot, THREE.Material> & { bambooLeaf: THREE.Material; shrubLeaf: THREE.Material; leafStatic: THREE.Material; barkStatic: THREE.Material; bambooStatic: THREE.Material; asphalt: THREE.Material; dirt: THREE.Material; runway: THREE.Material; plinth: THREE.Material; apron: THREE.Material };
+type Mats = Record<Slot, THREE.Material> & { bambooLeaf: THREE.Material; shrubLeaf: THREE.Material; leafStatic: THREE.Material; barkStatic: THREE.Material; bambooStatic: THREE.Material; blossomStatic: THREE.Material; asphalt: THREE.Material; dirt: THREE.Material; runway: THREE.Material; plinth: THREE.Material; apron: THREE.Material };
 
 /** Wind sway for instanced foliage: bends with height², flutters leaves along their normals. */
 function withWind(m: THREE.MeshStandardMaterial, time: { value: number }, amp: number, refH: number, flutter: number, translucent = 0) {
@@ -115,7 +118,7 @@ function withDepthPull<T extends THREE.Material>(m: T): T {
   return m;
 }
 
-function makeMaterials(res: number, time: { value: number }) {
+function makeMaterials(res: number, time: { value: number }, jade: boolean) {
   const bark = barkTextures(res);
   bark.map.repeat.set(1, 1);
   const atlas = foliageAtlas(res * 2);
@@ -129,15 +132,21 @@ function makeMaterials(res: number, time: { value: number }) {
   const runway = runwayTextures(res * 2);
   runway.map.wrapS = runway.normalMap.wrapS = THREE.ClampToEdgeWrapping;
   const bambooTex = bambooTexture(res);
+  // cherry blossom / mangrove / tea leaf cards (Mystic Jade Valley only)
+  const jAtlas = jade ? jadeAtlas(res * 2) : null;
   const textures = [bark.map, bark.normalMap, atlas.map, atlas.alpha, rock.map, rock.normalMap, plaster.map, plaster.normalMap, roof.map, roof.normalMap, timber.map, timber.normalMap, concrete.map, concrete.normalMap, metal.map, metal.normalMap, road.asphalt.map, road.asphalt.normalMap, road.dirt.map, road.dirt.normalMap, runway.map, runway.normalMap, bambooTex];
   const leaf = (amp: number, h: number, fl: number) =>
     withWind(new THREE.MeshStandardMaterial({ map: atlas.map, alphaMap: atlas.alpha, alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 0 }), time, amp, h, fl, 0.4);
   const roadMat = (s: { map: THREE.Texture; normalMap: THREE.Texture }, rough: number) =>
     withDepthPull(new THREE.MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, normalScale: new THREE.Vector2(0.8, 0.8), roughness: rough, metalness: 0, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  if (jAtlas) textures.push(jAtlas.map, jAtlas.alpha);
+  const blossomMat = () => new THREE.MeshStandardMaterial({ map: jAtlas?.map ?? atlas.map, alphaMap: jAtlas?.alpha ?? atlas.alpha, alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 0.85, metalness: 0 });
   const mats: Mats = {
     bark: withWind(new THREE.MeshStandardMaterial({ map: bark.map, normalMap: bark.normalMap, vertexColors: true, roughness: 0.95 }), time, 0.25, 22, 0),
     leaf: leaf(0.45, 18, 0.06),
     bambooLeaf: leaf(1.4, 20, 0.08),
+    blossom: withWind(blossomMat(), time, 0.3, 10, 0.07, 0.5),
+    blossomStatic: withTranslucency(blossomMat(), 0.5),
     shrubLeaf: leaf(0.08, 2, 0.04),
     // far-LOD twins of the swaying materials: identical shading, no vertex wind
     leafStatic: withTranslucency(new THREE.MeshStandardMaterial({ map: atlas.map, alphaMap: atlas.alpha, alphaTest: 0.42, side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 0 }), 0.4),
@@ -256,7 +265,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
   const cfg = QCFG[quality];
   const camera = useThree((s) => s.camera);
   const time = useMemo(() => ({ value: 0 }), []);
-  const { mats, textures } = useMemo(() => makeMaterials(cfg.tex, time), [cfg.tex, time]);
+  const { mats, textures } = useMemo(() => makeMaterials(cfg.tex, time, !!spec.jade), [cfg.tex, time, spec.jade]);
   useEffect(() => () => {
     textures.forEach((t) => t.dispose());
     Object.values(mats).forEach((m) => m.dispose());
@@ -281,8 +290,13 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     const ruins = [ruinModel(41, 4, 18, 13), ruinModel(42, 6, 22, 16), ruinModel(43, 3, 14, 11), ruinModel(44, 7, 24, 18)];
     const rubble = [rubbleModel(51)];
     const base = [hangarModel(), tankModel()];
-    return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base };
-  }, []);
+    const jade = !!spec.jade;
+    // variant order matches jade/scatter: sakura 0-1 pink, 2 white; mangrove 0 tall, 1 low; tea 0-1
+    const sakura = jade ? [sakuraTree(1101, { height: 9, spread: 1.15 }), sakuraTree(1202, { height: 11.5, spread: 1 }), sakuraTree(1303, { height: 8.5, spread: 1.1, white: true })] : [];
+    const mangrove = jade ? [mangroveTree(1401, { height: 10 }), mangroveTree(1502, { height: 7 })] : [];
+    const tea = jade ? [teaHedge(1601), teaHedge(1702)] : [];
+    return { trees, bamboo, shrubs, rocks, houses, ruins, rubble, base, sakura, mangrove, tea };
+  }, [spec.jade]);
   useEffect(() => () => {
     Object.values(models).forEach((list) => list.forEach((md) => [md.hi, md.lo, md.mid].forEach((p) => p && Object.values(p).forEach((g) => g?.dispose()))));
   }, [models]);
@@ -297,6 +311,12 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       if (far && slot === "bamboo") return mats.bambooStatic;
       return mats[slot];
     };
+    const blossomFor = (wind: boolean) => (slot: Slot, lod: number) => {
+      const far = lod === LOD_LO;
+      if (slot === "blossom") return wind && !far ? mats.blossom : mats.blossomStatic;
+      if (far && slot === "bark") return mats.barkStatic;
+      return mats[slot];
+    };
     const perV = (cap: number, n: number) => Math.ceil((cap / n) * 2);
     const g = {
       trees: new LodGroup(models.trees, leafFor("tree"), perV(cfg.capHi, 6), perV(cfg.capLo, 6), cfg.shadow),
@@ -308,6 +328,10 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       rubble: new LodGroup(models.rubble, (s) => mats[s], 600, 600, false),
       base: new LodGroup(models.base, (s) => mats[s], 120, 120, cfg.shadow),
       cliffs: new LodGroup([models.rocks[3]!, models.rocks[0]!, models.rocks[1]!], (s) => mats[s], 900, 900, false),
+      sakura: new LodGroup(models.sakura, blossomFor(true), perV(cfg.capHi * 0.7, 3), perV(cfg.capLo * 0.5, 3), cfg.shadow),
+      mangrove: new LodGroup(models.mangrove, blossomFor(true), perV(cfg.capHi * 0.6, 2), perV(cfg.capLo * 0.4, 2), cfg.shadow),
+      // tea hedges are knee-high: no wind, no shadow casting, a large near cap (each hi hedge is ~30 quads)
+      tea: new LodGroup(models.tea, blossomFor(false), perV(cfg.capHi * 5, 2), perV(cfg.capLo * 0.9, 2), false),
     };
     return g;
   }, [models, mats, cfg]);
@@ -318,7 +342,8 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     const h = world.height;
     const houses = placeVillageHouses(spec, h, roads);
     const ruins = placeRuins(spec, h, roads);
-    const karst = karstFormations(spec, h);
+    const karst0 = karstFormations(spec, h);
+    const karst = spec.jade ? Float32Array.from([...karst0, ...jadeCliffFormations(h)]) : karst0;
     const base: { v: number; x: number; y: number; z: number; yaw: number }[] = [];
     for (const b of spec.airbases) {
       const cy = Math.cos(b.yaw), sy = Math.sin(b.yaw);
@@ -370,6 +395,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
   });
   // hills and valley walls hide whole chunks of forest when flying low; visual only
   const occlusion = useMemo(() => new TerrainOcclusion(world.height), [world.height]);
+  const scatter = spec.jade ? scatterJadeChunk : scatterChunk;
   const ctx: ScatterCtx = useMemo(() => ({ spec, height: world.height, roads, density: cfg.density }), [spec, world.height, roads, cfg.density]);
   useEffect(() => {
     stream.current.cache.clear();
@@ -407,7 +433,7 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
           const mx = (cx + 0.5) * CHUNK - cam.x, mz = (cz + 0.5) * CHUNK - cam.z;
           if (Math.hypot(mx, mz) > reach) continue;
           if (Math.abs((cx + 0.5) * CHUNK) > 9000 + CHUNK || Math.abs((cz + 0.5) * CHUNK) > 9000 + CHUNK) continue;
-          st.cache.set(k, scatterChunk(ctx, cx, cz));
+          st.cache.set(k, scatter(ctx, cx, cz));
           generated++;
           if (performance.now() - t0 > budget) break outer;
         }
@@ -447,8 +473,9 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
     const bHi = cfg.bambooHi * ds, bMid = cfg.bambooMid * ds, shrubFar = cfg.shrubFar * ds;
     const nowSec = performance.now() / 1000;
     occlusion.beginFrame();
-    const { trees, bamboo, shrubs, rocks } = groups;
-    trees.begin(); bamboo.begin(); shrubs.begin(); rocks.begin();
+    const { trees, bamboo, shrubs, rocks, sakura, mangrove, tea } = groups;
+    trees.begin(); bamboo.begin(); shrubs.begin(); rocks.begin(); sakura.begin(); mangrove.begin(); tea.begin();
+    let hiSakura = 0, hiMangrove = 0, hiTea = 0;
     // nearest chunks first so the high-detail caps go to the closest instances
     const list = visible.list;
     let nList = 0;
@@ -500,8 +527,13 @@ function HuolieEnvironment({ world, spec, quality }: { world: World; spec: Huoli
       hiBamboo = emit(bamboo, c.bamboo, bHi * bHi, far * 0.8, 0.4, hiBamboo, cfg.capBambooHi, 0, bMid * bMid, cfg.capBambooMid);
       hiShrubs = emit(shrubs, c.shrubs, hi2 * 0.5, shrubFar, 0.5, hiShrubs, cfg.capHi);
       hiRocks = emit(rocks, c.rocks, hi2 * 1.2, far * 0.7, 0.6, hiRocks, cfg.capHi, 1.4);
+      if (c.sakura) {
+        hiSakura = emit(sakura, c.sakura, hi2, far, 0.45, hiSakura, Math.ceil(cfg.capHi * 0.7));
+        hiMangrove = emit(mangrove, c.mangrove!, hi2, far * 0.85, 0.45, hiMangrove, Math.ceil(cfg.capHi * 0.6));
+        hiTea = emit(tea, c.tea!, hi2 * 0.45, 700 * ds, 0.55, hiTea, cfg.capHi * 5);
+      }
     }
-    trees.end(); bamboo.end(); shrubs.end(); rocks.end();
+    trees.end(); bamboo.end(); shrubs.end(); rocks.end(); sakura.end(); mangrove.end(); tea.end();
 
     // static sets (few hundred): distance LOD + frustum culling per instance
     const sHi2 = cfg.static * cfg.static;

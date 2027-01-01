@@ -1,5 +1,6 @@
 import type { MapKind } from "./data";
 import { isUrban, urbanFrame, urbanHeight, type CityId } from "./caytrue-rules";
+import { jadeSpec, makeJadeHeight } from "./jade-rules";
 
 export const WORLD = 8000;
 export const START_Z = -2600;
@@ -155,6 +156,8 @@ function makeBaseHeight(kind: MapKind, seed: number, city?: CityId) {
     return lerp(to, h, ss(1, 1.6, d));
   };
   const river = (x: number, z: number, h: number) => lerp(-8, h, ss(40, 160, riverDist(x, z)));
+  // Mystic Jade Valley (Missions 61–80): one hand-authored valley
+  if (kind === "jade") return makeJadeHeight(jadeSpec(61)!);
   return (x: number, z: number): number => {
     const n = fbm(x / 1100, z / 1100, seed);
     switch (kind) {

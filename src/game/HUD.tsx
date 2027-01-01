@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { JADE_INTRO } from "./jade-cine";
 import gsap from "gsap";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
@@ -413,11 +414,14 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
     <div className="hud-root">
       {(cinematic || ending) && <><div className="letterbox top" /><div className="letterbox bottom" /></>}
       {world.lightning > 0.6 && <div className="flash" style={{ opacity: Math.min(1, (world.lightning - 0.6) * 2.5) }} />}
-      {intro && (
+      {intro && world.jadeIntro && world.t < JADE_INTRO.skipTo && (
+        <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipJadeIntro()}>SKIP ›</Button>
+      )}
+      {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
-          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : world.c2 ? "CLIMB OUT · TALON FLIGHT" : "ENTERING AO"}</div>
+          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : world.c2 ? "CLIMB OUT · TALON FLIGHT" : world.jadeIntro ? "MYSTIC JADE VALLEY" : "ENTERING AO"}</div>
         </div>
       )}
       {world.status === "win" && <div className="cinematic-actions">

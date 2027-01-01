@@ -4,6 +4,7 @@
  * timeline, and squadron tank-evasion rules so simulation and Vitest tests share the same logic.
  */
 
+import { isJadeMission, jadeSpec, makeJadeHeight, type JadeLayout } from "./jade-rules";
 import { RoadIndex, carveRoad, joinNetwork, layRoad, makeRouteGrid, newHit, roadGraph, type RoadNode, type RoadPath } from "./huolie/roads";
 
 export const HUOLIE_WORLD_SIZE = 18000;
@@ -100,6 +101,8 @@ export interface HuolieSpec {
   roadPaths: RoadPath[];
   /** Focal bamboo grove positioned for the opening dive cinematic. */
   cineGrove: { x: number; z: number };
+  /** Mystic Jade Valley (Missions 61–80): hand-authored zones, lake, ring cliffs, portal and tea farm. */
+  jade?: JadeLayout;
 }
 
 function rng(seed: number) {
@@ -223,6 +226,7 @@ export function isHuolieMission(missionId: number) {
 }
 
 export function huolieSpec(missionId: number): HuolieSpec | null {
+  if (isJadeMission(missionId)) return jadeSpec(missionId);
   if (!isHuolieMission(missionId)) return null;
   const cached = SPEC_CACHE.get(missionId);
   if (cached) return cached;
@@ -514,6 +518,7 @@ export function huolieRoadIndex(spec: HuolieSpec): RoadIndex {
 
 /** Deterministic terrain heightfield for a Huolie mission: flattened pads plus the carved road beds. */
 export function makeHuolieHeight(spec: HuolieSpec): (x: number, z: number) => number {
+  if (spec.jade) return makeJadeHeight(spec);
   const base = makeBaseHeight(spec);
   const idx = huolieRoadIndex(spec);
   const hit = newHit();

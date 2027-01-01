@@ -31,6 +31,7 @@ import { duelOutroShot, type DuelOutroShot } from "./duel-rules";
 import { DuelFx } from "./fx/DuelFx";
 import { CaytrueCity } from "./CaytrueCity";
 import { HuolieWorld } from "./HuolieWorld";
+import { JadeWorld } from "./jade/JadeWorld";
 import { inHuolieSettlement } from "./huolie-rules";
 import { inAnyCity, isUrban } from "./caytrue-rules";
 /** Last Mission 40 outro camera shot (hard cut on change). */
@@ -710,6 +711,7 @@ function CameraRig({ world }: { world: World }) {
   const up = useRef(new THREE.Vector3(0, 1, 0));
   const init = useRef(false);
   const cinePrev = useRef<THREE.Vector3 | null>(null);
+  const exactPrev = useRef(false);
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.05);
     const p = world.player;
@@ -721,6 +723,27 @@ function CameraRig({ world }: { world: World }) {
     let fov = 70 + (world.ab ? 6 : 0);
     let k = 1 - Math.exp(-8 * dt);
     let wantUp = pu.clone().lerp(new THREE.Vector3(0, 1, 0), 0.35);
+    if (world.cineCam?.exact) {
+      // authored cinematic (Mystic Jade Valley intro): placed exactly — no easing, no terrain clamp, so
+      // the camera can sit in the tea bushes at the farmer's feet; its last frame is the chase placement
+      const c = world.cineCam;
+      cinePrev.current = (cinePrev.current ?? new THREE.Vector3()).copy(c.pos);
+      exactPrev.current = true;
+      cam.position.copy(c.pos);
+      look.current.copy(c.look);
+      up.current.lerp(c.up ?? wantUp, 1 - Math.exp(-5 * dt)).normalize();
+      cam.up.copy(up.current);
+      cam.lookAt(look.current);
+      cam.fov = c.fov;
+      cam.updateProjectionMatrix();
+      init.current = true;
+      return;
+    }
+    if (exactPrev.current && !world.cineCam) {
+      // hand-off from an exact cinematic: it already ended on the chase placement, so keep going from here
+      exactPrev.current = false;
+      cinePrev.current = null;
+    }
     // look pad / J-L-I-K: right looks right, up looks up (lookYaw + turns the view to the left,
     // lookPitch + tilts it down, matching the orbit camera and the mecha head)
     world.lookYaw -= input.lookX * dt * 1.8;
@@ -1240,7 +1263,8 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
-      {map.id === "huolie" && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {(map.id === "huolie" || map.id === "jade") && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}

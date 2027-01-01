@@ -108,6 +108,7 @@ const MAP_BIOME: Partial<Record<MapKind, Biome>> = {
   sakuraPeak: "sakura",
   // Huolie: trees, bamboo and large rocks are drawn by HuolieWorld; the ecosystem adds the ground cover
   huolie: "huolie",
+  jade: "huolie",
 };
 const VEG_BIOME: Record<string, Biome> = {
   palm: "island",
@@ -595,7 +596,7 @@ export function exclusionsFor(
       rects.push({ x0: -650, x1: 650, z0: -650, z1: 650 }); // hangars / apron
     }
     if (mission.map === "volcano") circles.push({ x: 0, z: 0, r: 280 }); // crater and lava
-    const hs = mission.map === "huolie" ? huolieSpec(mission.id) : null;
+    const hs = mission.map === "huolie" || mission.map === "jade" ? huolieSpec(mission.id) : null;
     if (hs) {
       size = HUOLIE_WORLD_SIZE;
       hs.airbases.forEach((b) => circles.push({ x: b.x, z: b.z, r: b.runwayLen * 0.62 + 70 }));

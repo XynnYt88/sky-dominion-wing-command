@@ -1092,3 +1092,12 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 .teleport-flash .tp-box:nth-child(2) { width: 48vmin; height: 48vmin; border-width: 1px; }
 .teleport-flash .tp-box:nth-child(3) { width: 22vmin; height: 22vmin; border-width: 3px; }
 .teleport-flash[data-color="void"] .tp-box { border-color: #b04cff; box-shadow: 0 0 18px #b04cff, inset 0 0 18px rgba(176, 76, 255, .6); }
+
+/* Mystic Jade Valley intro: skip the opening film (sits in the top letterbox, clear of the subtitles) */
+.hud-root .skip-intro {
+  position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); z-index: 5;
+  pointer-events: auto; min-height: 40px; padding: 0 18px; border-radius: 999px;
+  color: oklch(0.96 0 0); background: oklch(0 0 0 / 0.45); border: 1px solid oklch(1 0 0 / 0.35);
+  font-size: 13px; letter-spacing: 0.18em; backdrop-filter: blur(4px);
+}
+.hud-root .skip-intro:hover { background: oklch(0 0 0 / 0.65); }
