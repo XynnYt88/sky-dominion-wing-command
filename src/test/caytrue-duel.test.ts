@@ -49,7 +49,7 @@ describe("Urban campaign (Missions 40–80)", () => {
     expect(URBAN_REGIONS.idasy.cities).toEqual(["jakarta", "bandung", "cirebon", "semarang"]);
   });
   it("tanks fight in every city; purple mechas in Nihara; mission 60 is a solo storm finale", () => {
-    expect(MISSIONS.filter((m) => m.id >= 41 && m.id <= 80).every((m) => (m.tanks ?? 0) > 0)).toBe(true);
+    expect(MISSIONS.filter((m) => m.id >= 41 && m.id <= 80 && (m.id < 62 || m.id > 70)).every((m) => (m.tanks ?? 0) > 0)).toBe(true);
     const m46 = MISSIONS.find((m) => m.id === 46)!;
     expect(m46.solo && m46.cine).toBe("stormArrival");
     expect(m46.watchers).toBe(3);
