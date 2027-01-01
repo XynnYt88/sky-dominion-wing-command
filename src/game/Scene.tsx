@@ -521,6 +521,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   else if (e.kind === "carrier") body = <Carrier />;
   else if (e.kind === "sam") body = <SamSite />;
   else if (e.kind === "tower" && e.model === "hangar") body = <Hangar />;
+  else if (e.kind === "tower" && world.towerDefense && e === world.defend) body = null;
   else if (e.kind === "tower") body = <Tower />;
   else if (e.kind === "transport") body = <Transport />;
   else if (e.kind === "mecha") body = <SafeBoundary name="enemy-mecha"><EnemyMecha e={e} world={world} /></SafeBoundary>;
