@@ -59,11 +59,24 @@ uniform vec4 uClip; uniform float uRelief;
 float sHash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
 float sNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
   return mix(mix(sHash(i), sHash(i+vec2(1,0)), u.x), mix(sHash(i+vec2(0,1)), sHash(i+vec2(1,1)), u.x), u.y); }
-float sFbm(vec2 p){ float t=0.0, a=0.5; for(int i=0;i<4;i++){ t+=sNoise(p)*a; p*=2.07; a*=0.5; } return t/0.9375; }
+float sFbm(vec2 p){ float t=0.0, a=0.5, n=0.0; for(int i=0;i<SPLAT_OCT;i++){ t+=sNoise(p)*a; n+=a; p*=2.07; a*=0.5; } return t/n; }
 float splatRockW = 0.0, splatDirtW = 0.0, splatFine = 0.0, splatSnowW = 0.0;
 `;
 
-export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THREE.Vector4 }; relief?: number } = {}) {
+/**
+ * Shading detail per Texture Quality. The ground shader is the most expensive thing on screen whenever the
+ * camera looks down at the land (it covers most of the frame), so lower tiers compile out whole layers:
+ * low = height/slope colour with 2-octave noise, no relief; medium = + grass tufts and rock strata, 3 octaves;
+ * high/ultra = everything (cracks, staining, moss ledges, flower speckles, bump relief).
+ */
+export type SplatTier = 0 | 1 | 2 | 3;
+export function splatTierFor(q: Quality): SplatTier {
+  return q === "low" ? 0 : q === "medium" ? 1 : q === "high" ? 2 : 3;
+}
+const SPLAT_OCTAVES: Record<SplatTier, number> = { 0: 2, 1: 3, 2: 4, 3: 4 };
+
+export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THREE.Vector4 }; relief?: number; tier?: SplatTier } = {}) {
+  const tier: SplatTier = opts.tier ?? 3;
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
   const grass = new THREE.Color(map.mid), sand = new THREE.Color(map.low);
   const clip = opts.clip ?? { value: new THREE.Vector4(0, 0, 0, 0) };
@@ -80,7 +93,7 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
       "#include <fog_vertex>",
       "#include <fog_vertex>\n vSplatPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vSplatNrm = normalize(mat3(modelMatrix) * objectNormal);",
     );
-    sh.fragmentShader = SPLAT_GLSL + sh.fragmentShader
+    sh.fragmentShader = `#define SPLAT_TIER ${tier}\n#define SPLAT_OCT ${SPLAT_OCTAVES[tier]}\n` + SPLAT_GLSL + sh.fragmentShader
       .replace(
         "void main() {",
         `void main() {
@@ -107,15 +120,20 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
         grass = mix(grass, soil, dirt * 0.75);
         grass *= 1.0 - smoothstep(0.08, 0.25, slope) * 0.18;
         grass *= 1.0 + (small - 0.5) * 0.25 * fine;
+        #if SPLAT_TIER >= 1
         // living ground: warm/cool hue patches, grass tufts and tiny flower speckles near the camera
         float hue = sFbm(xz * 0.004 + 31.0);
         grass *= mix(vec3(1.06, 1.02, 0.88), vec3(0.9, 1.04, 1.02), hue);
         float tuft = sNoise(xz * 0.55) * sNoise(xz * 1.3 + 7.0);
         grass *= 1.0 + (tuft - 0.25) * 0.35 * fine;
+        #if SPLAT_TIER >= 2
         float bloom = step(0.93, sNoise(xz * 0.9 + 3.0)) * step(0.55, mid) * fine * (1.0 - slope * 3.0);
         grass = mix(grass, vec3(0.95, 0.9, 0.55), clamp(bloom, 0.0, 1.0) * 0.35);
+        #endif
+        #endif
         // rock is sampled in wall space (horizontal axis along the face × height), so steep faces get real
         // strata and cracks instead of the vertical smears a top-down xz projection produces on cliffs
+        #if SPLAT_TIER >= 1
         vec3 sn = normalize(vSplatNrm);
         float wallU = abs(sn.x) > abs(sn.z) ? xz.y : xz.x;
         vec2 wq = mix(xz, vec2(wallU, h), smoothstep(0.35, 0.6, slope));
@@ -127,12 +145,20 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
         vec3 rockA = uRock * vec3(1.02, 0.98, 0.92), rockB = uRock * vec3(0.8, 0.8, 0.82);
         vec3 rock = mix(rockB, rockA, strata) * (0.78 + 0.38 * grain);
         rock *= 1.0 - beds * 0.28 - crackV * 0.35 * fine;
+        #if SPLAT_TIER >= 2
         // iron/water staining streaks running down the face
         rock *= mix(vec3(1.0), vec3(0.86, 0.8, 0.72), smoothstep(0.55, 0.9, sNoise(vec2(wallU * 0.05, h * 0.006))) * smoothstep(0.4, 0.7, slope) * 0.6);
+        #endif
         rock *= 1.0 + (small - 0.5) * 0.2 * fine;
+        #if SPLAT_TIER >= 2
         // moss and grass on ledges (less steep parts of the rock) and in damp crevices
         float ledge = smoothstep(0.62, 0.42, slope) * smoothstep(0.45, 0.75, sNoise(wq * 0.12 + 5.0));
         rock = mix(rock, uGrass * vec3(0.62, 0.78, 0.5), clamp(ledge * 0.85 + beds * 0.18 * smoothstep(0.55, 0.8, mid), 0.0, 1.0));
+        #endif
+        #else
+        // low: flat-shaded rock with one noise layer
+        vec3 rock = uRock * (0.8 + 0.3 * mid) * (1.0 + (small - 0.5) * 0.2 * fine);
+        #endif
         vec3 col = grass;
         float sandW = 1.0 - smoothstep(6.0, 18.0 + big * 14.0, h);
         col = mix(col, uSand * (0.9 + 0.2 * mid), sandW);
@@ -155,6 +181,7 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
       .replace(
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
+        #if SPLAT_TIER >= 1
         if (splatFine > 0.001 && uRelief > 0.0) {
           vec2 q = vSplatPos.xz;
           // soil clods + grass clumps + pebbles on flat ground, layered strata and cracks on rock
@@ -171,10 +198,11 @@ export function terrainSplatMaterial(map: MapColors, opts: { clip?: { value: THR
           float det = dot(dpx, r1);
           vec3 grad = sign(det) * (dbx * r1 + dby * r2);
           normal = normalize(abs(det) * normal - grad * 0.9);
-        }`,
+        }
+        #endif`,
       );
   };
-  m.customProgramCacheKey = () => "terrain-splat-v3";
+  m.customProgramCacheKey = () => `terrain-splat-v4-t${tier}`;
   return m;
 }
 
@@ -203,7 +231,8 @@ const PATCH: Record<Quality, { n: number; step: number }> = {
 const BLEND_RINGS = 5;
 const SKIRT = 6;
 
-type Job = { cx: number; cz: number; row: number; h: Float32Array };
+/** A patch rebuild: rows of height samples first, then rows of vertices into staging buffers, then one swap. */
+type Job = { cx: number; cz: number; row: number; h: Float32Array; vrow: number; P: Float32Array; N: Float32Array; C: Float32Array };
 
 function DetailPatch({ world, seg, quality, clip, material, cover }: { world: World; seg: number; quality: Quality; clip: { value: THREE.Vector4 }; material: THREE.Material; cover?: Cover | undefined }) {
   const camera = useThree((s) => s.camera);
@@ -244,6 +273,11 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
   const job = useRef<Job | null>(null);
   const shown = useRef(false);
   const fwd = useMemo(() => new THREE.Vector3(), []);
+  // staging buffers are reused by every rebuild (no per-rebuild allocations / GC pauses)
+  const staging = useMemo(() => {
+    const vCount = n * n + 4 * n;
+    return { h: new Float32Array((n + 2) * (n + 2)), P: new Float32Array(vCount * 3), N: new Float32Array(vCount * 3), C: new Float32Array(vCount * 3) };
+  }, [n]);
 
   useEffect(() => () => {
     terrainPatch.active = false;
@@ -273,7 +307,7 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
     const tx = Math.round((cam.x + fwd.x * half * 0.3) / step) * step;
     const tz = Math.round((cam.z + fwd.z * half * 0.3) / step) * step;
     const far = !shown.current || Math.max(Math.abs(cam.x - terrainPatch.cx), Math.abs(cam.z - terrainPatch.cz)) > half * 0.42;
-    if (far && !job.current) job.current = { cx: tx, cz: tz, row: 0, h: new Float32Array((n + 2) * (n + 2)) };
+    if (far && !job.current) job.current = { cx: tx, cz: tz, row: 0, vrow: 0, ...staging };
     const jb = job.current;
     if (!jb) return;
     // time-sliced sampling: ~2.5 ms per frame (more for the very first patch)
@@ -286,12 +320,11 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
       jb.row++;
     }
     if (jb.row < m) return;
-    // finished: blend the border into the coarse triangles, write attributes and swap
-    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-    const nor = geo.getAttribute("normal") as THREE.BufferAttribute;
-    const col = geo.getAttribute("color") as THREE.BufferAttribute;
-    const P = pos.array as Float32Array, N = nor.array as Float32Array, C = col.array as Float32Array;
-    for (let j = 0; j < n; j++)
+    // vertices, also time-sliced: writing ~37k vertices (with the macro colour noise) in one frame was a
+    // 15–30 ms hitch every time the patch re-centred, i.e. constantly while flying low over the land
+    const P = jb.P, N = jb.N, C = jb.C;
+    while (jb.vrow < n && performance.now() < deadline) {
+      const j = jb.vrow;
       for (let i = 0; i < n; i++) {
         const x = jb.cx - half + i * step, z = jb.cz - half + j * step;
         const hc = jb.h[(j + 1) * m + (i + 1)]!;
@@ -311,6 +344,10 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
         N[o] = nx; N[o + 1] = ny; N[o + 2] = nz;
         vertexColor(map, pal, x, y, z, ny, C, o, cover);
       }
+      jb.vrow++;
+    }
+    if (jb.vrow < n) return;
+    // finished: skirt, then swap the staged buffers in
     const border = geo.userData["border"] as number[];
     for (let k = 0; k < border.length; k++) {
       const a = border[k]! * 3, o = (n * n + k) * 3;
@@ -318,6 +355,12 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
       N[o] = N[a]!; N[o + 1] = N[a + 1]!; N[o + 2] = N[a + 2]!;
       C[o] = C[a]!; C[o + 1] = C[a + 1]!; C[o + 2] = C[a + 2]!;
     }
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+    const nor = geo.getAttribute("normal") as THREE.BufferAttribute;
+    const col = geo.getAttribute("color") as THREE.BufferAttribute;
+    (pos.array as Float32Array).set(P);
+    (nor.array as Float32Array).set(N);
+    (col.array as Float32Array).set(C);
     pos.needsUpdate = nor.needsUpdate = col.needsUpdate = true;
     terrainPatch.cx = jb.cx;
     terrainPatch.cz = jb.cz;
@@ -332,7 +375,8 @@ function DetailPatch({ world, seg, quality, clip, material, cover }: { world: Wo
   return <mesh ref={mesh} geometry={geo} material={material} receiveShadow visible={false} frustumCulled={false} />;
 }
 
-export function Terrain({ world, seg, quality, detail = true }: { world: World; seg: number; quality: Quality; detail?: boolean }) {
+export function Terrain({ world, seg, quality, texture, detail = true }: { world: World; seg: number; quality: Quality; texture?: Quality; detail?: boolean }) {
+  const tier = splatTierFor(texture ?? quality);
   const map = sceneMapFor(world) as MapColors;
   const cover = useMemo(() => {
     const spec = world.huolie;
@@ -342,11 +386,12 @@ export function Terrain({ world, seg, quality, detail = true }: { world: World; 
   const geo = useMemo(() => buildCoarse(world, seg, map, cover), [world, seg, map, cover]);
   useEffect(() => () => geo.dispose(), [geo]);
   const clip = useMemo(() => ({ value: new THREE.Vector4(0, 0, 0, 0) }), []);
-  const relief = quality === "low" ? 0 : quality === "medium" ? 0.7 : 1;
+  // surface relief follows Texture Quality (it is surface detail, not geometry)
+  const relief = tier === 0 ? 0 : tier === 1 ? 0.7 : 1;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- map is derived from world
-  const coarseMat = useMemo(() => terrainSplatMaterial(map, { clip, relief: relief * 0.6 }), [world, clip, relief]);
+  const coarseMat = useMemo(() => terrainSplatMaterial(map, { clip, relief: relief * 0.6, tier }), [world, clip, relief, tier]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- map is derived from world
-  const patchMat = useMemo(() => terrainSplatMaterial(map, { relief }), [world, relief]);
+  const patchMat = useMemo(() => terrainSplatMaterial(map, { relief, tier }), [world, relief, tier]);
   useEffect(() => () => { coarseMat.dispose(); patchMat.dispose(); }, [coarseMat, patchMat]);
   return (
     <>

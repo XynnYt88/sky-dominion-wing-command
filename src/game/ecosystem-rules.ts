@@ -4,6 +4,7 @@ import { C2, c2Pads, c2Spec, isC2 } from "./campaign2-rules";
  * The ecosystem is purely visual: it never touches physics, AI, missions or the HUD.
  */
 import type { MapKind, MissionType, Quality, Weather } from "./data";
+const huolieMapKinds = ["huolie", "jade", "jadeCliffs", "jadeRiver", "jadeFields", "jadeVillage"] as const;
 import { fbm, riverDist, rng, START_Z, WORLD } from "./terrain";
 import { BASTION, BASTION_SITES } from "./bastion-rules";
 import { HUOLIE_WORLD_SIZE, huolieRoadIndex, huolieSpec } from "./huolie-rules";
@@ -109,6 +110,10 @@ const MAP_BIOME: Partial<Record<MapKind, Biome>> = {
   // Huolie: trees, bamboo and large rocks are drawn by HuolieWorld; the ecosystem adds the ground cover
   huolie: "huolie",
   jade: "huolie",
+  jadeCliffs: "huolie",
+  jadeRiver: "huolie",
+  jadeFields: "huolie",
+  jadeVillage: "huolie",
 };
 const VEG_BIOME: Record<string, Biome> = {
   palm: "island",
@@ -598,7 +603,7 @@ export function exclusionsFor(
       rects.push({ x0: -650, x1: 650, z0: -650, z1: 650 }); // hangars / apron
     }
     if (mission.map === "volcano") circles.push({ x: 0, z: 0, r: 280 }); // crater and lava
-    const hs = mission.map === "huolie" || mission.map === "jade" ? huolieSpec(mission.id) : null;
+    const hs = (huolieMapKinds as readonly string[]).includes(mission.map) ? huolieSpec(mission.id) : null;
     if (hs) {
       size = HUOLIE_WORLD_SIZE;
       hs.airbases.forEach((b) => circles.push({ x: b.x, z: b.z, r: b.runwayLen * 0.62 + 70 }));

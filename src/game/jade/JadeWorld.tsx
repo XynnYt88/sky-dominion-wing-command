@@ -28,9 +28,9 @@ type RGB = [number, number, number];
 const TEX_RES: Record<Quality, number> = { low: 256, medium: 512, high: 512, ultra: 1024 } as Record<Quality, number>;
 const PETALS: Record<Quality, number> = { low: 140, medium: 260, high: 420, ultra: 600 } as Record<Quality, number>;
 
-export function JadeWorld({ world, quality }: { world: World; quality: Quality }) {
+export function JadeWorld({ world, quality, texture }: { world: World; quality: Quality; texture?: Quality }) {
   if (!world.huolie?.jade) return null;
-  return <JadeLandmarks world={world} quality={quality} />;
+  return <JadeLandmarks world={world} quality={quality} texture={texture ?? quality} />;
 }
 
 // ------------------------------------------------------------------ bamboo farmhouse
@@ -216,10 +216,10 @@ function makePetals(count: number) {
 }
 
 // ------------------------------------------------------------------ landmarks
-function JadeLandmarks({ world, quality }: { world: World; quality: Quality }) {
+function JadeLandmarks({ world, quality, texture }: { world: World; quality: Quality; texture: Quality }) {
   const L = JADE_LAYOUT;
   const camera = useThree((s) => s.camera);
-  const res = TEX_RES[quality] ?? 512;
+  const res = TEX_RES[texture] ?? 512;
   const shadow = quality === "high" || quality === "ultra";
   const mats = useMemo(() => {
     const bam = bambooTexture(res);

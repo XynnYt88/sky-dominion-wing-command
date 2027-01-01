@@ -4,7 +4,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SafeBoundary } from "./SafeBoundary";
 import * as THREE from "three";
-import { MAPS, QUALITY, type Quality } from "./data";
+import { MAPS, QUALITY, isHuolieMap, type Quality } from "./data";
 import { pollKeyboard, input } from "./input";
 import { Carrier, GlbModel, SamSite, Tower, Transport, Warship } from "./Models";
 import { fbm, rng, START_Z, WORLD } from "./terrain";
@@ -60,7 +60,10 @@ import {
   WATER_SEGMENTS,
   legacyQualityFromConfig,
   needsCinematicPost,
+  TEXTURE_MAX_SIZE,
+  textureTierFromConfig,
 } from "./graphics/presets";
+import { applyTextureBudget } from "./graphics/textureBudget";
 import type { GraphicsConfig } from "./graphics/types";
 import { GpuParticles } from "./fx/GpuParticles";
 import { gpuFx } from "./fx/gpu-pool";
@@ -1184,6 +1187,9 @@ function PerformanceDriver({ config }: { config: GraphicsConfig }) {
   const lastDpr = useRef(0);
   const isMobileDevice = useMemo(() => detectDeviceCapabilities().isMobile, []);
   const anisoApplied = useRef(0);
+  // Texture Quality: downscale loaded model textures (aircraft, missiles, environment GLBs); re-checked every
+  // ~1.5 s so models that stream in later get the same budget
+  const texBudget = useRef({ max: 0, next: 0 });
 
   useEffect(() => {
     const far = VIEW_DISTANCE_FAR[config.viewDistance];
@@ -1204,6 +1210,14 @@ function PerformanceDriver({ config }: { config: GraphicsConfig }) {
     if (Math.abs(targetDpr - lastDpr.current) >= 0.04) {
       lastDpr.current = targetDpr;
       gl.setPixelRatio(targetDpr);
+    }
+    const texMax = TEXTURE_MAX_SIZE[config.textureQuality];
+    const tb = texBudget.current;
+    const now = performance.now();
+    if (tb.max !== texMax || now > tb.next) {
+      tb.max = texMax;
+      tb.next = now + 1500;
+      applyTextureBudget(scene, texMax);
     }
     if (anisoApplied.current !== config.anisotropicFiltering) {
       anisoApplied.current = config.anisotropicFiltering;
@@ -1228,6 +1242,10 @@ function PerformanceDriver({ config }: { config: GraphicsConfig }) {
 export function GameScene({ world, quality, paint, graphics }: { world: World; quality: Quality; paint: string; graphics?: GraphicsConfig }) {
   const effectiveQuality: Quality = graphics ? legacyQualityFromConfig(graphics) : quality;
   const q = QUALITY[effectiveQuality];
+  // Texture Quality drives surface detail (terrain shading, procedural atlases, model textures);
+  // Terrain Quality drives the close-range ground mesh. Each option now changes only what its label says.
+  const textureQ: Quality = graphics ? textureTierFromConfig(graphics) : effectiveQuality;
+  const terrainQ: Quality = graphics ? graphics.terrainQuality : effectiveQuality;
   const shadowSize = graphics ? SHADOW_MAP_SIZE[graphics.shadowQuality] : (q.shadows ? 1024 : 0);
   const shadowsOn = shadowSize > 0;
   const baseSeg = graphics ? TERRAIN_SEGMENTS[graphics.terrainQuality] : q.seg;
@@ -1257,14 +1275,14 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {graphics && <PerformanceDriver config={graphics} />}
       <Stepper world={world} />
       <Lights world={world} shadows={shadowsOn} shadowSize={shadowSize} post={usePost} reflections={reflections} />
-      <Terrain world={world} seg={terrainSeg} quality={effectiveQuality} detail={world.mission.type !== "apex"} />
+      <Terrain world={world} seg={terrainSeg} quality={terrainQ} texture={textureQ} detail={world.mission.type !== "apex"} />
       <Water world={world} segments={waterSeg} reflections={reflections} />
       {!world.huolie && <Vegetation world={world} count={propCount} />}
       <SafeBoundary name="ecosystem"><Ecosystem world={world} quality={effectiveQuality} fogColor={atm.fog} night={atm.night} /></SafeBoundary>
       {map.id === "city" && <City world={world} />}
-      {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} /></SafeBoundary>}
-      {(map.id === "huolie" || map.id === "jade") && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
-      {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
+      {isHuolieMap(map.id) && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
+      {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}

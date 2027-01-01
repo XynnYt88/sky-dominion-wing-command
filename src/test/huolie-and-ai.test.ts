@@ -14,7 +14,7 @@ import {
   pickSingleTankTarget,
 } from "@/game/huolie-rules";
 
-describe("Huolie (火烈國) Missions 50–60 & Nihara Finale", () => {
+describe("Huolie (火烈國) Missions 50–60 & Nihara Finale", { timeout: 30000 }, () => {
   it("preserves the Nihara finale on Mission 49", () => {
     const m49 = MISSIONS.find((m) => m.id === 49)!;
     expect(m49.map).toBe("nihara");

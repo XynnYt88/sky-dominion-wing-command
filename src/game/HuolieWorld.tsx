@@ -255,17 +255,19 @@ class LodGroup {
 }
 
 // ------------------------------------------------------------------ the world
-export function HuolieWorld({ world, quality }: { world: World; quality: Quality }) {
+export function HuolieWorld({ world, quality, texture }: { world: World; quality: Quality; texture?: Quality }) {
   const spec = world.huolie;
   if (!spec) return null;
-  return <HuolieEnvironment world={world} spec={spec} quality={quality} />;
+  return <HuolieEnvironment world={world} spec={spec} quality={quality} texture={texture ?? quality} />;
 }
 
-function HuolieEnvironment({ world, spec, quality }: { world: World; spec: HuolieSpec; quality: Quality }) {
+function HuolieEnvironment({ world, spec, quality, texture }: { world: World; spec: HuolieSpec; quality: Quality; texture: Quality }) {
   const cfg = QCFG[quality];
+  // texture atlas resolution follows Texture Quality, model counts and distances follow the world detail
+  const texRes = QCFG[texture].tex;
   const camera = useThree((s) => s.camera);
   const time = useMemo(() => ({ value: 0 }), []);
-  const { mats, textures } = useMemo(() => makeMaterials(cfg.tex, time, !!spec.jade), [cfg.tex, time, spec.jade]);
+  const { mats, textures } = useMemo(() => makeMaterials(texRes, time, !!spec.jade), [texRes, time, spec.jade]);
   useEffect(() => () => {
     textures.forEach((t) => t.dispose());
     Object.values(mats).forEach((m) => m.dispose());
