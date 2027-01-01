@@ -33,6 +33,9 @@ import { CaytrueCity } from "./CaytrueCity";
 import { HuolieWorld } from "./HuolieWorld";
 import { JadeWorld } from "./jade/JadeWorld";
 import { TowerDefenseWorld } from "./TowerDefenseWorld";
+import { M62World } from "./m62/M62World";
+import { WATER_HOLE } from "./m62/holes";
+import { isM62 } from "./m62-rules";
 import { inHuolieSettlement } from "./huolie-rules";
 import { inAnyCity, isUrban } from "./caytrue-rules";
 /** Last Mission 40 outro camera shot (hard cut on change). */
@@ -87,6 +90,7 @@ export function atmosphere(world: World) {
   if (weather === "rain") fog = night ? "#121820" : "#7f8c97";
   if (weather === "heavyrain") fog = night ? "#0d1218" : "#66727c";
   if (weather === "storm") fog = night ? "#0a0d12" : "#4b555e";
+  if (world.mission.id === 62 && weather === "clear") fog = "#b6d7e2";
   const density = { clear: 0.00011, fog: 0.00075, rain: 0.00026, heavyrain: 0.00038, storm: 0.00042 }[weather];
   const sunEl = time === "day" ? 0.9 : time === "night" ? -0.3 : 0.12;
   const sunDir = new THREE.Vector3(0.5, sunEl, time === "dawn" ? 1 : -0.6).normalize();
@@ -116,7 +120,7 @@ function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }
   });
   return (
     <>
-      {!a.overcast && !a.night && <Sky distance={45000} sunPosition={a.sunDir.clone().multiplyScalar(100).toArray()} turbidity={a.overcast ? 12 : 6} rayleigh={world.mission.time === "day" ? 1.2 : 3} mieCoefficient={0.006} mieDirectionalG={0.85} />}
+      {!a.overcast && !a.night && !isM62(world.mission.id) && <Sky distance={45000} sunPosition={a.sunDir.clone().multiplyScalar(100).toArray()} turbidity={a.overcast ? 12 : 6} rayleigh={world.mission.time === "day" ? 1.2 : 3} mieCoefficient={0.006} mieDirectionalG={0.85} />}
       {a.night && <Stars radius={5000} depth={500} count={3000} factor={60} fade />}
       <hemisphereLight ref={hemi} args={[a.night ? "#5a6c90" : "#dfeaff", a.night ? "#1a1a20" : "#5a5040", 0.9]} />
       <directionalLight ref={sun} color={a.sunColor} intensity={a.sunI} castShadow={shadows && shadowSize > 0} shadow-mapSize={[Math.max(256, shadowSize), Math.max(256, shadowSize)]} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} shadow-camera-far={2000} />
@@ -141,6 +145,13 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
     m.onBeforeCompile = (s) => {
       s.uniforms["uTime"] = uniforms.uTime;
       s.uniforms["uAmp"] = uniforms.uAmp;
+      s.uniforms["uWaterHole"] = WATER_HOLE;
+      s.vertexShader = "varying vec3 vWorldW;\n" + s.vertexShader.replace("#include <fog_vertex>", "#include <fog_vertex>\n vWorldW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      s.fragmentShader = "uniform vec4 uWaterHole; varying vec3 vWorldW;\n" + s.fragmentShader.replace(
+        "void main() {",
+        `void main() {
+        if (uWaterHole.z > 0.5) { vec2 q = (vWorldW.xz - uWaterHole.xy) / uWaterHole.zw; if (dot(q, q) < 1.0) discard; }`,
+      );
       s.vertexShader = "uniform float uTime; uniform float uAmp;\n" + s.vertexShader
         .replace("#include <beginnormal_vertex>", `
           float px = position.x, py = position.y;
@@ -1285,13 +1296,14 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {isHuolieMap(map.id) && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
-      {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
+      {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} graphics={graphics} /></SafeBoundary>}
+      {isM62(world.mission.id) && <SafeBoundary name="m62-world"><M62World world={world} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}
       {world.mission.id === 23 && <Suspense fallback={null}><EnvironmentModels id="city" size={950} placements={[{ x: 0, y: bastionHeight(0, BASTION.targetZ), z: BASTION.targetZ }]} /></Suspense>}
       {map.id === "volcano" && <Volcano world={world} />}
-      {cloudCount > 0 && <Clouds world={world} count={cloudCount} />}
+      {cloudCount > 0 && !isM62(world.mission.id) && <Clouds world={world} count={cloudCount} />}
       {rainCount > 0 && <SafeBoundary name="precipitation"><Precipitation world={world} count={rainCount} night={atm.night} /></SafeBoundary>}
       <SafeBoundary name="lightning"><Lightning world={world} cloudBase={700} /></SafeBoundary>
       <SafeBoundary name="craters"><Craters world={world} terrainSize={sceneWorldSize(world)} terrainSeg={terrainSeg} max={effectiveQuality === "low" ? 10 : effectiveQuality === "medium" ? 16 : 24} ground={map.mid} sunDir={atm.sunDir} light={atm.night ? 0.35 : atm.overcast ? 0.7 : 1} /></SafeBoundary>

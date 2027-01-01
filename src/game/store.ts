@@ -1,3 +1,4 @@
+import { DEFAULT_SOUNDTRACK, sanitizeSoundtrack, type SoundtrackId } from "./soundtracks";
 import { useSyncExternalStore } from "react";
 import { missionCg } from "./gacha-rules";
 import { DUEL_MISSION_ID } from "./duel-rules";
@@ -41,6 +42,8 @@ export interface Settings {
   voice: boolean;
   subtitles: boolean;
   autoLevel: boolean;
+  /** bundled track for Mission 62 (Mystic Dynasty by default, Gagak Putih as the alternative) */
+  soundtrack: SoundtrackId;
 }
 export interface Result {
   missionId: number;
@@ -78,6 +81,7 @@ export function makeDefaultSettings(): Settings {
     voice: true,
     subtitles: true,
     autoLevel: true,
+    soundtrack: DEFAULT_SOUNDTRACK,
   };
 }
 
@@ -112,6 +116,7 @@ function loadSettings(): Settings {
       graphics: mergedGraphics,
       afterburner: sanitizeAfterburnerSettings(parsed.afterburner),
       quality: legacyQualityFromConfig(mergedGraphics),
+      soundtrack: sanitizeSoundtrack(parsed.soundtrack),
     };
     return merged;
   } catch {
@@ -185,6 +190,7 @@ export function applySettings(next: Settings) {
       volume: clamp01(next.volume),
       sfxVolume: clamp01(next.sfxVolume),
       musicVolume: clamp01(next.musicVolume),
+      soundtrack: sanitizeSoundtrack(next.soundtrack),
     };
   });
 }

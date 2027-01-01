@@ -1,3 +1,4 @@
+import { inM62Clear, isM62 } from "../m62-rules";
 /**
  * Deterministic procedural placement for the Huolie environment (pure, render-free, unit-testable).
  *
@@ -159,6 +160,8 @@ export function scatterChunk(ctx: ScatterCtx, cx: number, cz: number): ChunkScat
     return Math.hypot(a, b) / 4;
   };
   const dens = Math.max(0.3, ctx.density);
+  // Mission 62's lake set piece dresses its own basin (bamboo forest, sakura, grass) in M62World
+  const m62 = isM62(spec.missionId);
   const cell = 12 / Math.sqrt(Math.min(1, dens) * 0.6 + 0.4);
   const n = Math.floor(CHUNK / cell);
   for (let j = 0; j < n; j++)
@@ -166,6 +169,7 @@ export function scatterChunk(ctx: ScatterCtx, cx: number, cz: number): ChunkScat
       const x = x0 + (i + r()) * cell, z = z0 + (j + r()) * cell;
       const pick = r(), sR = r(), yaw = r() * Math.PI * 2, vR = r(), tR = r(), uR = r();
       if (Math.abs(x) > half || Math.abs(z) > half) continue;
+      if (m62 && inM62Clear(x, z, 30)) continue;
       const clear = clearing(spec, x, z);
       if (clear <= 0.02 && uR > 0.08) continue;
       const bam = bambooField(spec, x, z) * clear;
