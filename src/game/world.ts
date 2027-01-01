@@ -24,7 +24,7 @@ import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, ro
 import { CAYTRUE_CITIES, PITCH_X, URBAN_REGIONS, cityCentre, isUrban, roofAt, toWorld, urbanFrame, urbanWorldSize, type CityId, type UrbanFrame } from "./caytrue-rules";
 import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
-import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, shouldPlayJadeIntro, wingPose, type JetPose } from "./jade-cine";
+import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, wingPose, type JetPose } from "./jade-cine";
 import { jadeArchHit, jadeLakePoint } from "./jade-rules";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, type HuolieSpec } from "./huolie-rules";
 
@@ -451,8 +451,8 @@ export class World {
       this.player.speed = 175;
     } else if (this.mission.cine === "tankStreet") this.introLen = 9;
     else if (this.mission.cine === "teaFarmer" && this.huolie?.jade) {
-      // first time: the full ~49 s film; replays and restarts start at the hand-off so it never repeats
-      const full = shouldPlayJadeIntro(typeof localStorage !== "undefined" ? localStorage : null);
+      // the full ~49 s film plays every time (the SKIP button still jumps to the hand-off)
+      const full = true;
       this.jadeIntro = { full, started: false, done: false, ready: !full, wait: 0 };
       this.introLen = JADE_INTRO.len;
       if (!full) this.t = JADE_INTRO.skipTo;
@@ -901,7 +901,9 @@ export class World {
   step(dtRaw: number) {
     if (this.mission.type === "apex" && !this.assetsReady) return;
     const J0 = this.jadeIntro;
-    if (J0 && !J0.ready && (J0.wait += Math.min(dtRaw, 0.1)) < 10) { this.stepJadeCine(0); return; }
+    // hold the film until the tea farmer model has loaded (slow phones), with a 60 s safety net;
+    // once the camera has left the valley (or the intro was skipped) he is no longer needed
+    if (J0 && !J0.ready && this.t < JADE_INTRO.skyCut && (J0.wait += Math.min(dtRaw, 0.1)) < 60) { this.stepJadeCine(0); return; }
     const dt = Math.min(dtRaw, 0.05) * (this.status === "win" ? 0.5 : 1);
     this.t += dt;
     if (this.lightning > 0) this.lightning -= dt * 3;
