@@ -213,16 +213,42 @@ export function buildRecommendedConfig(caps: DeviceCapabilities): GraphicsConfig
   return sanitizeGraphicsConfig(clonePreset(caps.recommendedPreset), caps);
 }
 
+const LEVEL_RANK: Record<string, number> = { low: 0, medium: 1, high: 2, ultra: 3 };
+const RANK_QUALITY: Quality[] = ["low", "medium", "high", "ultra"];
+/** Level3 settings top out at "high": treat their top as the top of the 4-step scale. */
+const rank3 = (v: string) => (v === "high" ? 3 : LEVEL_RANK[v] ?? 2);
+
+/**
+ * Overall world detail (props, vegetation, city/valley models) for the current settings.
+ * Named presets map 1:1. A custom mix never renders above the lowest of its detail settings, so turning any
+ * one of texture, terrain, object or LOD quality down can only make the world lighter, never sharper.
+ */
 export function legacyQualityFromConfig(cfg: GraphicsConfig): Quality {
   if (cfg.preset === "very_low" || cfg.preset === "low") return "low";
   if (cfg.preset === "medium") return "medium";
   if (cfg.preset === "high") return "high";
   if (cfg.preset === "ultra") return "ultra";
-  if (cfg.objectDetail === "low" || cfg.terrainQuality === "low") return "low";
-  if (cfg.objectDetail === "medium" || cfg.terrainQuality === "medium") return "medium";
-  if (cfg.terrainQuality === "ultra") return "ultra";
-  return "high";
+  const r = Math.min(
+    LEVEL_RANK[cfg.textureQuality] ?? 2,
+    LEVEL_RANK[cfg.terrainQuality] ?? 2,
+    rank3(cfg.objectDetail),
+    rank3(cfg.lodQuality),
+  );
+  return RANK_QUALITY[Math.max(0, Math.min(3, r))]!;
 }
+
+/** Texture detail tier for the current settings: always follows the Texture Quality option. */
+export function textureTierFromConfig(cfg: GraphicsConfig): Quality {
+  return cfg.textureQuality;
+}
+
+/** Largest side (px) a loaded model texture keeps at each Texture Quality. */
+export const TEXTURE_MAX_SIZE: Record<GraphicsConfig["textureQuality"], number> = {
+  low: 512,
+  medium: 1024,
+  high: 2048,
+  ultra: 8192,
+};
 
 export function needsCinematicPost(cfg: GraphicsConfig): boolean {
   return (

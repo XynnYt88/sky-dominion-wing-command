@@ -1,5 +1,7 @@
 /**
- * Mystic Jade Valley — the hand-authored environment for Missions 61–80.
+ * Mystic Jade Valley — the hand-authored environment for Mission 61 (the tea-farmer opening).
+ * Missions 62–80 fly over their own generated Jade Frontier sectors (cliffs, rivers, fields, villages):
+ * see FRONTIER_LANDSCAPE in huolie-rules.ts.
  *
  * One fixed map (not randomly generated) organised into connected natural zones: tea terraces around the
  * tea farmer's bamboo house in the south, a bamboo gorge in the west, a sakura valley in the east, the Jade
@@ -15,7 +17,7 @@ import { carveRoad, joinNetwork, layRoad, makeRouteGrid, newHit, roadGraph, Road
 import type { HuolieKarstPeak, HuolieRoad, HuolieSpec, HuolieVillage } from "./huolie-rules";
 
 export const JADE_FIRST = 61;
-export const JADE_LAST = 80;
+export const JADE_LAST = 61;
 export const JADE_WORLD_SIZE = 18000;
 export const JADE_SEED = 6161;
 

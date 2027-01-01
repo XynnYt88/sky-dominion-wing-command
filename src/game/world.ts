@@ -26,7 +26,7 @@ import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
 import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, wingPose, type JetPose } from "./jade-cine";
 import { jadeArchHit, jadeLakePoint } from "./jade-rules";
-import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, type HuolieSpec } from "./huolie-rules";
+import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, riverLakeCentre, type HuolieSpec } from "./huolie-rules";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha" | "tank" | "shell";
@@ -524,6 +524,23 @@ export class World {
         if (this.height(p.x, p.z) < -15) return new THREE.Vector3(p.x, 0, p.z);
       }
     }
+    // Jade Frontier river sectors: warships sail the lake basin and the deep main channel
+    const hs = this.huolie;
+    if (water === true && hs?.landscape === "river") {
+      const lk = riverLakeCentre(hs.seed, hs.riverAmp, hs.riverFreq, hs.riverOffset);
+      for (let i = 0; i < 80; i++) {
+        let x: number, z: number;
+        if (i % 3 === 2) {
+          z = cz + (this.rand() - 0.5) * 2 * r;
+          x = Math.sin(z * hs.riverFreq + hs.seed * 0.01) * hs.riverAmp + hs.riverOffset + (this.rand() - 0.5) * 160;
+        } else {
+          const a = this.rand() * Math.PI * 2, d = Math.sqrt(this.rand()) * lk.r * 0.8;
+          x = lk.x + Math.cos(a) * d;
+          z = lk.z + Math.sin(a) * d;
+        }
+        if (this.height(x, z) < -15) return new THREE.Vector3(x, 0, z);
+      }
+    }
     for (let i = 0; i < 300; i++) {
       const x = (this.rand() - 0.5) * 2 * r;
       const z = cz + (this.rand() - 0.5) * 2 * r;
@@ -651,7 +668,7 @@ export class World {
       this.spawnRedMecha();
     }
     if (this.urban) this.spawnUrbanForces(w);
-    else if (this.huolie?.jade) this.spawnJadeForces(w);
+    else if (this.huolie?.jade || this.huolie?.landscape) this.spawnJadeForces(w);
     if (m.boss && w === m.waves && !this.bossSpawned) {
       this.bossSpawned = true;
       const b = this.makeEnt("boss", "enemy", "CRIMSON FANG", "su57", new THREE.Vector3(0, 900, 2200), new THREE.Vector3(0, 0, -1), 380 + diff * 40, 170);
@@ -4124,7 +4141,7 @@ export class World {
   }
 
   /** Bamboo-forest dive opening cinematic for Huolie (火烈國) Missions 50–60. */
-  // ---------------------------------------------------------------- Mystic Jade Valley (Missions 61–80)
+  // ---------------------------------------------------------------- Mystic Jade Valley (61) & Jade Frontier (62–80)
   /** Tanks on the valley roads and the rogue purple mechas; the Jade Valley has no city streets. */
   spawnJadeForces(w: number) {
     const m = this.mission;

@@ -156,7 +156,7 @@ function makeBaseHeight(kind: MapKind, seed: number, city?: CityId) {
     return lerp(to, h, ss(1, 1.6, d));
   };
   const river = (x: number, z: number, h: number) => lerp(-8, h, ss(40, 160, riverDist(x, z)));
-  // Mystic Jade Valley (Missions 61–80): one hand-authored valley
+  // Mystic Jade Valley (Mission 61): one hand-authored valley
   if (kind === "jade") return makeJadeHeight(jadeSpec(61)!);
   return (x: number, z: number): number => {
     const n = fbm(x / 1100, z / 1100, seed);
@@ -184,7 +184,7 @@ function makeBaseHeight(kind: MapKind, seed: number, city?: CityId) {
         const r = 1 - Math.abs(2 * n - 1);
         return startSea(x, z, (n - 0.42) * 900 + r * 300);
       }
-      case "caytrue": case "nihara": case "idasy": case "huolie":
+      case "caytrue": case "nihara": case "idasy": case "huolie": case "jadeCliffs": case "jadeRiver": case "jadeFields": case "jadeVillage":
         return urbanHeight(frame!, x, z, n);
       case "city": {
         const d = Math.max(Math.abs(x), Math.abs(z)) / 1700;

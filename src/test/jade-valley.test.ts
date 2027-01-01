@@ -6,14 +6,11 @@ import { MISSIONS } from "@/game/data";
 const spec = jadeSpec(61)!;
 const h = makeJadeHeight(spec);
 
-describe("Mystic Jade Valley (Missions 61–80)", () => {
-  it("is one authored map shared by all twenty missions", () => {
-    for (let id = 61; id <= 80; id++) {
-      const s = jadeSpec(id)!;
-      expect(s.jade).toBe(JADE_LAYOUT);
-      expect(s.seed).toBe(spec.seed);
-      expect(MISSIONS.find((m) => m.id === id)!.map).toBe("jade");
-    }
+describe("Mystic Jade Valley (Mission 61)", () => {
+  it("is the authored valley of Mission 61 only; 62–80 fly their own Jade Frontier sectors", () => {
+    expect(spec.jade).toBe(JADE_LAYOUT);
+    expect(MISSIONS.find((m) => m.id === 61)!.map).toBe("jade");
+    for (let id = 62; id <= 80; id++) expect(jadeSpec(id)).toBeNull();
     expect(jadeSpec(60)).toBeNull();
     expect(jadeSpec(81)).toBeNull();
   });

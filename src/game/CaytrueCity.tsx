@@ -335,7 +335,7 @@ function streetsFor(spec: CaytrueCitySpec) {
 }
 
 /** Every city of the mission's region: buildings that collapse, houses, street props and landmarks. */
-export function CaytrueCity({ world, quality }: { world: World; quality: Quality }) {
+export function CaytrueCity({ world, quality, texture }: { world: World; quality: Quality; texture?: Quality }) {
   const urban = world.urban as UrbanState;
   const frame = urban.frame;
   const group = useRef<THREE.Group>(null);
@@ -345,7 +345,8 @@ export function CaytrueCity({ world, quality }: { world: World; quality: Quality
 
   const built = useMemo(() => {
     const ground = CAYTRUE_GRID.ground;
-    const res = quality === "low" ? 256 : 512;
+    const tq = texture ?? quality;
+    const res = tq === "low" ? 256 : 512;
     const box = new THREE.BoxGeometry(1, 1, 1);
     const roofMat = new THREE.MeshStandardMaterial({ map: roofTexture(256), roughness: 0.95 });
     const objects: THREE.Object3D[] = [];
@@ -488,7 +489,7 @@ export function CaytrueCity({ world, quality }: { world: World; quality: Quality
       propMeshes[kind] = { body, trim, slots: idx };
     }
     return { objects, disposables, mats, parts, propMeshes, propSlot };
-  }, [urban, frame, quality]);
+  }, [urban, frame, quality, texture]);
 
   useEffect(() => {
     const g = group.current;
