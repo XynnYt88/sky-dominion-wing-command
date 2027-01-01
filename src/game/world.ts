@@ -4317,7 +4317,10 @@ export class World {
         T.done = true;
         this.cineCam = null;
         this.timeLeft = td.duration;
-        this.trigger("start");
+        // Clear intro chatter so gameplay starts with an unobstructed HUD
+        this.sub = null;
+        this.subs.length = 0;
+        this.fired.add("start");
       }
       return;
     }
@@ -4337,17 +4340,20 @@ export class World {
     };
 
     const lines = TD_RADIO_LINES[td.missionId];
-    if (lines && this.t >= 0.4 && !this.fired.has("td:start")) {
+    if (lines && this.t >= 4.2 && !this.fired.has("td:start")) {
       this.fired.add("td:start");
-      this.sub = { who: "HQ", text: lines.start, until: this.t + 5.2 };
+      this.sub = { who: "HQ", text: lines.start, until: this.t + 3.4 };
     }
-    if (lines && this.t >= TD_INTRO.towerRevealEnd - 0.5 && !this.fired.has("td:warn")) {
+    if (lines && this.t >= TD_INTRO.towerRevealEnd - 0.2 && !this.fired.has("td:warn")) {
       this.fired.add("td:warn");
-      this.sub = { who: "VIPER", text: lines.warning, until: this.t + 4.4 };
+      this.sub = { who: "VIPER", text: lines.warning, until: this.t + 2.8 };
     }
     if (this.t >= TD_INTRO.len) {
       T.done = true;
       this.cineCam = null;
+      this.sub = null;
+      this.subs.length = 0;
+      this.fired.add("start");
       this.status = "play";
       this.timeLeft = td.duration;
       input.throttle = 0.7;

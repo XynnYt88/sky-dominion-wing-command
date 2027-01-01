@@ -1101,3 +1101,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
   font-size: 13px; letter-spacing: 0.18em; backdrop-filter: blur(4px);
 }
 .hud-root .skip-intro:hover { background: oklch(0 0 0 / 0.65); }
+
+/* Tower Defense: integrated amber countdown timer & non-overlapping subtitle placement */
+.hud-timer.td-timer { color: var(--amber); font-family: "Chakra Petch", sans-serif; font-weight: 700; font-size: 20px; letter-spacing: 0.04em; line-height: 1.15; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75); }
+.hud-timer.crit { color: #ff5b52; }
+.subtitle.td-subtitle { bottom: 26px; max-width: 58vw; font-size: 13px; padding: 5px 12px; }
+@media (max-height: 500px) { .subtitle.td-subtitle { bottom: 16px; max-width: 52vw; font-size: 11px; } }

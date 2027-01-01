@@ -451,56 +451,6 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
 
       {!cinematic && !ending && (
         <>
-      {!cinematic && !ending && world.towerDefense && world.defend && (() => {
-        const tHp = Math.max(0, world.defend.hp);
-        const tMax = Math.max(1, world.defend.maxHp);
-        const tPct = Math.round((tHp / tMax) * 100);
-        const barColor = tPct > 55 ? "#48f0ff" : tPct > 28 ? "#ffb838" : "#ff443a";
-        const urgent = world.timeLeft <= 20;
-        return (
-          <div
-            data-testid="tower-defense-hud"
-            style={{
-              position: "fixed",
-              top: 52,
-              left: "50%",
-              transform: "translateX(-50%)",
-              display: "flex",
-              alignItems: "center",
-              gap: 14,
-              padding: "6px 14px",
-              background: "rgba(8, 16, 26, 0.72)",
-              border: `1px solid ${tPct <= 28 ? "rgba(255,68,58,0.8)" : "rgba(72,240,255,0.45)"}`,
-              borderRadius: 6,
-              backdropFilter: "blur(6px)",
-              color: "#eaf6ff",
-              fontFamily: "monospace",
-              zIndex: 25,
-              pointerEvents: "none",
-              minWidth: 280,
-            }}
-          >
-            <div style={{ textAlign: "center", minWidth: 66 }}>
-              <div style={{ fontSize: 9, letterSpacing: 1.4, opacity: 0.75 }}>TIMER</div>
-              <div style={{ fontSize: 18, fontWeight: 700, color: urgent ? "#ff5b52" : "#ffffff", lineHeight: 1.1 }}>
-                {formatTowerTimer(world.timeLeft)}
-              </div>
-            </div>
-            <div style={{ flex: 1, minWidth: 138 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, letterSpacing: 0.8, marginBottom: 3 }}>
-                <span>{world.towerDefense.towerName}</span>
-                <span style={{ color: barColor, fontWeight: 700 }}>{tPct}% ({Math.ceil(tHp)})</span>
-              </div>
-              <div style={{ height: 7, background: "rgba(255,255,255,0.16)", borderRadius: 4, overflow: "hidden" }}>
-                <div style={{ width: `${Math.max(0, Math.min(100, (tHp / tMax) * 100))}%`, height: "100%", background: barColor, transition: "width 120ms linear" }} />
-              </div>
-              <div style={{ fontSize: 9, opacity: 0.72, marginTop: 2, letterSpacing: 1 }}>
-                WAVE {world.wave}/{world.mission.waves} · DEFEND TO 00:00
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
           <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
            <div className="hud-speed"><small>SPEED</small><b>{spd}</b></div>
@@ -509,11 +459,17 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
            <div ref={flightPath} className="flight-path" />
            <div ref={targetMarker} className={`target-data ${world.locked.length ? "locked" : ""}`}><span>{world.locked.length ? "LOCK" : "TGT"}</span><b>{tgt?.name}</b><small>{dist} ft</small></div>
           <div className="hud-left">
-             <div>TIME {world.mission.timeLimit ? `${mm}:${String(ss).padStart(2, "0")}` : `${Math.floor(world.t / 60)}:${String(Math.floor(world.t % 60)).padStart(2, "0")}`}</div>
-             <div>SCORE {world.kills * 100}</div>
+            {!world.mission.timeLimit && <div>TIME {Math.floor(world.t / 60)}:{String(Math.floor(world.t % 60)).padStart(2, "0")}</div>}
+            <div>SCORE {world.kills * 100}</div>
             <div className="hud-obj">{world.objectiveText}</div>
-            {world.mission.timeLimit ? <div className="hud-timer">{mm}:{String(ss).padStart(2, "0")}</div> : null}
-            <div className="hud-small">G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}</div>
+            {world.mission.timeLimit ? (
+              <div className={`hud-timer${world.towerDefense ? " td-timer" : ""}${world.timeLeft <= 20 ? " crit" : ""}`}>
+                {formatTowerTimer(world.timeLeft)}
+              </div>
+            ) : null}
+            <div className="hud-small">
+              {world.towerDefense ? `WAVE ${world.wave}/${world.mission.waves} · ` : ""}G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}
+            </div>
           </div>
           <div className="hud-right">
             <div className="hud-hp"><span>{world.mythicMecha ? "MECHA HP" : "HULL"}</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div>{world.isMythic && <span>{Math.ceil(p.hp)}/{Math.round(p.maxHp)}</span>}</div>
@@ -543,8 +499,8 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
         </>
       )}
 
-      {state.settings.subtitles && world.sub && (
-         <div className="subtitle"><b>{world.sub.who}</b><span> &lt;&lt; {world.sub.text} &gt;&gt;</span></div>
+      {state.settings.subtitles && world.sub && !(intro && world.towerDefense && world.t < 4.0) && (
+         <div className={`subtitle${world.towerDefense ? " td-subtitle" : ""}`}><b>{world.sub.who}</b><span> &lt;&lt; {world.sub.text} &gt;&gt;</span></div>
       )}
 
        <Button variant="ghost" className="pause-btn" onClick={onPause} aria-label="Pause">II</Button>
