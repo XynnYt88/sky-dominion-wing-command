@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { JADE_INTRO } from "./jade-cine";
+import { formatTowerTimer } from "./tower-defense-rules";
 import gsap from "gsap";
 import { input, setTouchGun, setTouchBrake } from "./input";
 import { Button } from "@/components/ui/button";
@@ -424,11 +425,14 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
       {intro && world.jadeIntro && world.t < JADE_INTRO.skipTo && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipJadeIntro()}>SKIP ›</Button>
       )}
+      {intro && world.tdIntro && !world.tdIntro.done && (
+        <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipTowerDefenseIntro()}>SKIP ›</Button>
+      )}
       {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
-          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : world.c2 ? "CLIMB OUT · TALON FLIGHT" : world.jadeIntro ? "MYSTIC JADE VALLEY" : "ENTERING AO"}</div>
+          <div className="intro-kicker">{world.shark && !world.assetsReady ? "PREPARING TIDAL APEX" : world.shark && world.t < world.pre ? "CHAPTER 1 · THE BREACH" : world.takeoff === "carrier" ? "LAUNCHING FROM CVN RESOLUTE" : world.takeoff === "runway" ? "TAKEOFF · FORT KESSLER" : world.c2 ? "CLIMB OUT · TALON FLIGHT" : world.towerDefense ? `TOWER DEFENSE · ${world.towerDefense.siteLabel}` : world.jadeIntro ? "MYSTIC JADE VALLEY" : "ENTERING AO"}</div>
         </div>
       )}
       {world.status === "win" && <div className="cinematic-actions">
@@ -447,6 +451,57 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
 
       {!cinematic && !ending && (
         <>
+      {!cinematic && !ending && world.towerDefense && world.defend && (() => {
+        const tHp = Math.max(0, world.defend.hp);
+        const tMax = Math.max(1, world.defend.maxHp);
+        const tPct = Math.round((tHp / tMax) * 100);
+        const barColor = tPct > 55 ? "#48f0ff" : tPct > 28 ? "#ffb838" : "#ff443a";
+        const urgent = world.timeLeft <= 20;
+        return (
+          <div
+            data-testid="tower-defense-hud"
+            style={{
+              position: "fixed",
+              top: 52,
+              left: "50%",
+              transform: "translateX(-50%)",
+              display: "flex",
+              alignItems: "center",
+              gap: 14,
+              padding: "6px 14px",
+              background: "rgba(8, 16, 26, 0.72)",
+              border: `1px solid ${tPct <= 28 ? "rgba(255,68,58,0.8)" : "rgba(72,240,255,0.45)"}`,
+              borderRadius: 6,
+              backdropFilter: "blur(6px)",
+              color: "#eaf6ff",
+              fontFamily: "monospace",
+              zIndex: 25,
+              pointerEvents: "none",
+              minWidth: 280,
+            }}
+          >
+            <div style={{ textAlign: "center", minWidth: 66 }}>
+              <div style={{ fontSize: 9, letterSpacing: 1.4, opacity: 0.75 }}>TIMER</div>
+              <div style={{ fontSize: 18, fontWeight: 700, color: urgent ? "#ff5b52" : "#ffffff", lineHeight: 1.1 }}>
+                {formatTowerTimer(world.timeLeft)}
+              </div>
+            </div>
+            <div style={{ flex: 1, minWidth: 138 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, letterSpacing: 0.8, marginBottom: 3 }}>
+                <span>{world.towerDefense.towerName}</span>
+                <span style={{ color: barColor, fontWeight: 700 }}>{tPct}% ({Math.ceil(tHp)})</span>
+              </div>
+              <div style={{ height: 7, background: "rgba(255,255,255,0.16)", borderRadius: 4, overflow: "hidden" }}>
+                <div style={{ width: `${Math.max(0, Math.min(100, (tHp / tMax) * 100))}%`, height: "100%", background: barColor, transition: "width 120ms linear" }} />
+              </div>
+              <div style={{ fontSize: 9, opacity: 0.72, marginTop: 2, letterSpacing: 1 }}>
+                WAVE {world.wave}/{world.mission.waves} · DEFEND TO 00:00
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
           <div className="hdg-strip">{ticks}<span className="hdg-caret">▼</span><span className="hdg-val">{String(Math.round(heading)).padStart(3, "0")}</span></div>
            <div className="hud-speed"><small>SPEED</small><b>{spd}</b></div>
            <div className="hud-alt"><small>ALT</small><b>{alt}</b></div>

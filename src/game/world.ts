@@ -27,6 +27,8 @@ import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./ur
 import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, wingPose, type JetPose } from "./jade-cine";
 import { jadeArchHit, jadeLakePoint } from "./jade-rules";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, riverLakeCentre, type HuolieSpec } from "./huolie-rules";
+import { towerDefenseConfig, type TowerDefenseConfig } from "./tower-defense-rules";
+import { TD_INTRO, TD_RADIO_LINES, tdCamera, tdPlayerPose } from "./tower-defense-cine";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha" | "tank" | "shell";
@@ -381,6 +383,8 @@ export class World {
   rand = Math.random;
   escort: Ent | null = null;
   defend: Ent | null = null;
+  towerDefense: TowerDefenseConfig | null = null;
+  tdIntro: { done: boolean } | null = null;
   carrier: Ent | null = null;
   bossSpawned = false;
   totalTargets = 0;
@@ -458,6 +462,20 @@ export class World {
       if (!full) this.t = JADE_INTRO.skipTo;
       this.placeJadeJet(this.player, leadPose(this.t));
     }
+    else if (this.mission.cine === "towerDefense") {
+      const td = towerDefenseConfig(this.mission.id);
+      if (td) {
+        this.towerDefense = td;
+        this.tdIntro = { done: false };
+        this.introLen = TD_INTRO.len;
+        this.timeLeft = td.duration;
+        const p0 = tdPlayerPose(td, 0, (x, z) => this.height(x, z));
+        this.player.pos.set(p0.x, p0.y, p0.z);
+        this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
+        this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+        this.player.speed = p0.speed;
+      }
+    }
     else if (this.mission.cine === "bambooDive" && this.huolie) {
       this.introLen = HUOLIE_INTRO_LEN;
       const p0 = bambooDivePose(this.huolie, 0, 0);
@@ -492,7 +510,8 @@ export class World {
     this.spawnWave(1);
     this.updateObjective();
     // the tea-farmer intro holds the mission briefing until the pilot actually has control
-    if (!this.jadeIntro) this.trigger("start");
+    if (this.tdIntro) { this.stepTowerDefenseCine(0); }
+    else if (!this.jadeIntro) this.trigger("start");
     else this.stepJadeCine(0);
   }
 
@@ -555,7 +574,7 @@ export class World {
   spawnWave(w: number) {
     const m = this.mission;
     const diff = m.diff;
-    const nAir = Math.round(m.air / m.waves) + (w === m.waves ? m.air % m.waves : 0);
+    const nAir = this.towerDefense ? Math.max(2, Math.round(m.air / m.waves) + Math.floor((w - 1) * this.towerDefense.waveEscalation * 0.5)) : (Math.round(m.air / m.waves) + (w === m.waves ? m.air % m.waves : 0));
     const models = ["su27", "j20", "su27", "jet"];
     const enemyModels = diff >= 4 ? ["su27", "j20", "su57"] : models;
     if (this.c2) { if (w === 1) this.spawnC2Bases(); return; }
@@ -653,7 +672,12 @@ export class World {
         }
       }
       if (m.type === "defend") {
-        if (m.map === "arctic") {
+        if (this.towerDefense) {
+          const td = this.towerDefense;
+          const h = Math.max(this.height(td.tower.x, td.tower.z), 0);
+          this.defend = this.makeEnt("tower", "friend", td.towerName, "tower", new THREE.Vector3(td.tower.x, h + 18, td.tower.z), new THREE.Vector3(0, 0, 1), td.towerHp, 0);
+          this.defend.radius = 48;
+        } else if (m.map === "arctic") {
           this.defend = this.carrier!;
           this.defend.hp = this.defend.maxHp = 600;
         } else {
@@ -980,6 +1004,7 @@ export class World {
     this.stepPlayer(dt);
     if (this.huolie && this.mission.cine === "bambooDive") this.stepHuolieCine(dt);
     if (this.jadeIntro) this.stepJadeCine(dt);
+    if (this.towerDefense && this.tdIntro) this.stepTowerDefenseCine(dt);
     if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
     for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
     if (this.urban) this.drainUrbanEvents();
@@ -2898,7 +2923,7 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer")) {
+      if (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense")) {
         // Driven smoothly by stepHuolieCine / stepJadeCine during the scripted intros
         return;
       } else if (this.status === "play" && e.evade > 0) {
@@ -2946,7 +2971,7 @@ export class World {
           const r = Math.random();
           const friends = this.ents.filter((x) => x.team === "friend" && x.alive && x.kind === "air" && !x.isPlayer);
           if (this.escort?.alive && r < 0.45) e.target = this.escort;
-          else if (this.defend?.alive && r < 0.5) e.target = this.defend;
+          else if (this.defend?.alive && r < (this.towerDefense ? this.towerDefense.towerAggro : 0.5)) e.target = this.defend;
           else if (r < (e.kind === "boss" ? 0.95 : 0.65) || !friends.length) e.target = p;
           else e.target = friends[Math.floor(Math.random() * friends.length)] ?? p;
         }
@@ -3520,7 +3545,7 @@ export class World {
         if (this.escort && this.escort.pos.z > 2600) win = true;
         if (this.wave < m.waves && this.timeLeft < (m.timeLimit ?? 150) * (1 - this.wave / m.waves)) { this.wave++; this.spawnWave(this.wave); this.fired.delete("wave"); this.trigger("wave"); }
         break;
-      case "defend": case "survival": win = this.timeLeft <= 0; break;
+      case "defend": case "survival": win = this.timeLeft <= 0 && (!this.defend || this.defend.alive); break;
     }
     if (m.type === "strike") { this.stepStrike(dt); win = false; }
     if (m.type === "apex") {
@@ -4261,6 +4286,73 @@ export class World {
     this.cineCam = { pos: new THREE.Vector3(...shot.pos), look: new THREE.Vector3(...shot.look), fov: shot.fov, exact: true, ...(shot.ground ? { up: new THREE.Vector3(0, 1, 0) } : {}) };
     void dt;
     void farmerAt;
+  }
+
+  skipTowerDefenseIntro() {
+    if (!this.tdIntro || this.status !== "intro") return;
+    const td = this.towerDefense;
+    this.t = TD_INTRO.len;
+    this.status = "play";
+    this.cineCam = null;
+    this.tdIntro.done = true;
+    input.throttle = 0.7;
+    if (td) {
+      const p0 = tdPlayerPose(td, TD_INTRO.len, (x, z) => this.height(x, z));
+      this.player.pos.set(p0.x, p0.y, p0.z);
+      this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
+      this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+      this.player.speed = p0.speed;
+      this.timeLeft = td.duration;
+    }
+    this.trigger("start");
+  }
+
+  /** Missions 62–70 Tower Defense opening: pure timeline driven by tower-defense-cine.ts. */
+  stepTowerDefenseCine(dt: number) {
+    const td = this.towerDefense;
+    const T = this.tdIntro;
+    if (!td || !T) return;
+    if (this.status !== "intro") {
+      if (!T.done) {
+        T.done = true;
+        this.cineCam = null;
+        this.timeLeft = td.duration;
+        this.trigger("start");
+      }
+      return;
+    }
+    const p0 = tdPlayerPose(td, this.t, (x, z) => this.height(x, z));
+    this.player.pos.set(p0.x, p0.y, p0.z);
+    this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
+    this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+    this.player.speed = p0.speed;
+
+    const c = tdCamera(td, this.t, (x, z) => this.height(x, z));
+    this.cineCam = {
+      pos: new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]),
+      look: new THREE.Vector3(c.look[0], c.look[1], c.look[2]),
+      up: new THREE.Vector3(c.up[0], c.up[1], c.up[2]),
+      fov: c.fov,
+      exact: true,
+    };
+
+    const lines = TD_RADIO_LINES[td.missionId];
+    if (lines && this.t >= 0.4 && !this.fired.has("td:start")) {
+      this.fired.add("td:start");
+      this.sub = { who: "HQ", text: lines.start, until: this.t + 5.2 };
+    }
+    if (lines && this.t >= TD_INTRO.towerRevealEnd - 0.5 && !this.fired.has("td:warn")) {
+      this.fired.add("td:warn");
+      this.sub = { who: "VIPER", text: lines.warning, until: this.t + 4.4 };
+    }
+    if (this.t >= TD_INTRO.len) {
+      T.done = true;
+      this.cineCam = null;
+      this.status = "play";
+      this.timeLeft = td.duration;
+      input.throttle = 0.7;
+      this.trigger("start");
+    }
   }
 
   stepHuolieCine(dt: number) {

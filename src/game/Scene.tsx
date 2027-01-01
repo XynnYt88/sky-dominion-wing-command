@@ -32,6 +32,7 @@ import { DuelFx } from "./fx/DuelFx";
 import { CaytrueCity } from "./CaytrueCity";
 import { HuolieWorld } from "./HuolieWorld";
 import { JadeWorld } from "./jade/JadeWorld";
+import { TowerDefenseWorld } from "./TowerDefenseWorld";
 import { inHuolieSettlement } from "./huolie-rules";
 import { inAnyCity, isUrban } from "./caytrue-rules";
 /** Last Mission 40 outro camera shot (hard cut on change). */
@@ -1283,6 +1284,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {isUrban(map.id) && <SafeBoundary name="caytrue-city"><CaytrueCity world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {isHuolieMap(map.id) && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
+      {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
       {world.mission.type === "strike" && <StrikeCity />}
