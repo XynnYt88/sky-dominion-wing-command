@@ -7,7 +7,8 @@
  */
 import { useGLTF } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import * as THREE from "three";
 import type { World } from "../world";
 import type { Quality } from "../data";
@@ -15,7 +16,9 @@ import { MeshBuilder } from "../huolie/mesh-builder";
 import { bambooTexture, rand, rockTextures, roofTextures, timberTextures } from "../huolie/textures";
 import { JADE_LAYOUT, jadeZones, newZoneWeights, type JadeArch } from "../jade-rules";
 import { JADE_INTRO, farmerAt } from "../jade-cine";
-import { FarmerAnimator, applyFarmerPose, findFarmerBones } from "./farmer-rig";
+import { FarmerAnimator, applyFarmerPose, findFarmerBones, solveFarmerArms, type FarmerPose } from "./farmer-rig";
+import { TEA_CREW, crewAt } from "./farmer-crew";
+import { JadeGrass } from "./grass";
 
 export const FARMER_URL = "/models/tea-farmer.glb";
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -272,11 +275,73 @@ function JadeLandmarks({ world, quality }: { world: World; quality: Quality }) {
       ))}
       <primitive object={petals} />
       <Farmer world={world} />
+      <TeaCrew world={world} quality={quality} />
+      <JadeGrass world={world} quality={quality} />
     </group>
   );
 }
 
 // ------------------------------------------------------------------ the tea farmer
+/**
+ * One animated farmer instance: a skeleton-aware clone of the GLB (never the cached scene itself, which would
+ * be shared between mounts and mission restarts), normalised to 1.6 m, with its own mixer.
+ */
+interface FarmerRig {
+  model: THREE.Object3D;
+  bones: ReturnType<typeof findFarmerBones>;
+  hipsRest: THREE.Vector3 | null;
+  anim: FarmerAnimator;
+  owned: THREE.Material[];
+}
+
+function buildFarmerRig(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, walkOffset: number, tint?: THREE.Color): FarmerRig {
+  const model = skeletonClone(gltf.scene);
+  const owned: THREE.Material[] = [];
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    // skinned bounds do not follow the animation; visibility is handled by the owner
+    m.frustumCulled = false;
+    if (tint) {
+      const src = Array.isArray(m.material) ? m.material : [m.material];
+      const cl = src.map((mm) => {
+        const c = mm.clone();
+        if ((c as THREE.MeshStandardMaterial).color) (c as THREE.MeshStandardMaterial).color.multiply(tint);
+        owned.push(c);
+        return c;
+      });
+      m.material = Array.isArray(m.material) ? cl : cl[0]!;
+    }
+  });
+  // normalise to an elderly man's height (~1.6 m) whatever the export scale
+  model.scale.setScalar(1);
+  model.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(model);
+  const h = bb.max.y - bb.min.y;
+  if (h > 0.2 && Math.abs(h - 1.6) > 0.15) model.scale.setScalar(1.6 / h);
+  const bones = findFarmerBones(model);
+  const hipsRest = bones.Hips ? bones.Hips.position.clone() : null;
+  const anim = new FarmerAnimator(model, gltf.animations, walkOffset);
+  return { model, bones, hipsRest, anim, owned };
+}
+
+function disposeFarmerRig(r: FarmerRig) {
+  // stop only: StrictMode re-runs the effect with the same rig, and start() must find its bindings intact
+  r.anim.dispose();
+  r.owned.forEach((m) => m.dispose());
+}
+
+/** Evaluates one frame: mixer → body language → arm IK → finite guard. */
+function poseFarmer(r: FarmerRig, g: THREE.Object3D, dt: number, walk: number, pace: number, pose: FarmerPose) {
+  g.updateMatrixWorld(true);
+  r.anim.update(dt, walk, pace);
+  applyFarmerPose(r.bones, g, pose, r.hipsRest);
+  solveFarmerArms(r.bones, g, pose);
+  r.anim.guard();
+}
+
 function Farmer({ world }: { world: World }) {
   const active = !!world.jadeIntro?.full;
   if (!active) return null;
@@ -290,27 +355,11 @@ function Farmer({ world }: { world: World }) {
 function FarmerModel({ world }: { world: World }) {
   const gltf = useGLTF(FARMER_URL, false);
   const root = useRef<THREE.Group>(null);
-  const rig = useMemo(() => {
-    const model = gltf.scene;
-    model.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
-    });
-    // normalise to an elderly man's height (~1.6 m) whatever the export scale
-    model.scale.setScalar(1);
-    model.updateMatrixWorld(true);
-    const bb = new THREE.Box3().setFromObject(model);
-    const h = bb.max.y - bb.min.y;
-    if (h > 0.2 && Math.abs(h - 1.6) > 0.15) model.scale.setScalar(1.6 / h);
-    const bones = findFarmerBones(model);
-    const hipsRest = bones.Hips ? bones.Hips.position.clone() : null;
-    const anim = new FarmerAnimator(model, gltf.animations);
-    return { model, bones, hipsRest, anim };
-  }, [gltf]);
+  const rig = useMemo(() => buildFarmerRig(gltf, 0), [gltf]);
   useEffect(() => {
     rig.anim.start();
     if (world.jadeIntro) world.jadeIntro.ready = true;
-    return () => rig.anim.dispose();
+    return () => disposeFarmerRig(rig);
   }, [rig, world]);
   useFrame((_, dt) => {
     const g = root.current;
@@ -323,13 +372,88 @@ function FarmerModel({ world }: { world: World }) {
     const st = farmerAt(t);
     g.position.set(st.x, world.height(st.x, st.z), st.z);
     g.rotation.y = st.yaw;
-    g.updateMatrixWorld(true);
-    rig.anim.update(Math.min(dt, 0.05), st.walk, st.pace);
-    applyFarmerPose(rig.bones, g, st.pose, rig.hipsRest);
+    poseFarmer(rig, g, Math.min(dt, 0.05), st.walk, st.pace, st.pose);
   });
   return (
-    <group ref={root}>
+    <group ref={root} visible={false}>
       <primitive object={rig.model} />
+    </group>
+  );
+}
+
+// ------------------------------------------------------------------ tea pickers on the terraces
+const CREW_CENTER = { x: -170, z: -4900 };
+/** the model is fetched only once the camera comes near the farm */
+const CREW_LOAD_DIST = 420;
+const CREW_DRAW_DIST = 240;
+
+function TeaCrew({ world, quality }: { world: World; quality: Quality }) {
+  const camera = useThree((s) => s.camera);
+  const [near, setNear] = useState(false);
+  useFrame(() => {
+    if (near) return;
+    const d = Math.hypot(camera.position.x - CREW_CENTER.x, camera.position.z - CREW_CENTER.z);
+    const agl = camera.position.y - world.height(camera.position.x, camera.position.z);
+    if (d < CREW_LOAD_DIST && agl < 260) setNear(true);
+  });
+  if (!near) return null;
+  return (
+    <Suspense fallback={null}>
+      <TeaCrewModels world={world} quality={quality} />
+    </Suspense>
+  );
+}
+
+const TINTS = ["#ffffff", "#f1ece4", "#e6eef2", "#f6efe2"].map((c) => new THREE.Color(c));
+
+function TeaCrewModels({ world, quality }: { world: World; quality: Quality }) {
+  const gltf = useGLTF(FARMER_URL, false);
+  const camera = useThree((s) => s.camera);
+  const groups = useRef<(THREE.Group | null)[]>([]);
+  const rigs = useMemo(() => TEA_CREW.map((m, i) => buildFarmerRig(gltf, m.seed, TINTS[i % TINTS.length])), [gltf]);
+  useEffect(() => {
+    rigs.forEach((r) => r.anim.start());
+    return () => rigs.forEach(disposeFarmerRig);
+  }, [rigs]);
+  const acc = useMemo(() => TEA_CREW.map(() => 0), []);
+  const frustum = useMemo(() => new THREE.Frustum(), []);
+  const pm = useMemo(() => new THREE.Matrix4(), []);
+  const sphere = useMemo(() => new THREE.Sphere(new THREE.Vector3(), 1.6), []);
+  // mobile: fewer full-rate updates; far pickers animate at a lower rate (pose is clock-driven, so no drift)
+  const nearFull = quality === "low" ? 35 : quality === "medium" ? 55 : 80;
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.1);
+    pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(pm);
+    const t = world.t;
+    TEA_CREW.forEach((m, i) => {
+      const g = groups.current[i];
+      const rig = rigs[i];
+      if (!g || !rig) return;
+      const st = crewAt(m, t);
+      const y = world.height(st.x, st.z);
+      const d = Math.hypot(st.x - camera.position.x, y - camera.position.y, st.z - camera.position.z);
+      sphere.center.set(st.x, y + 0.9, st.z);
+      const show = d < CREW_DRAW_DIST && frustum.intersectsSphere(sphere);
+      g.visible = show;
+      acc[i]! += dt;
+      if (!show) return;
+      const interval = d < nearFull ? 0 : d < nearFull * 2 ? 1 / 30 : 1 / 15;
+      if (acc[i]! < interval) return;
+      const step = acc[i]!;
+      acc[i] = 0;
+      g.position.set(st.x, y, st.z);
+      g.rotation.y = st.yaw;
+      poseFarmer(rig, g, step, st.walk, st.pace, st.pose);
+    });
+  });
+  return (
+    <group name="tea-crew">
+      {rigs.map((r, i) => (
+        <group key={i} ref={(el) => { groups.current[i] = el; }} visible={false}>
+          <primitive object={r.model} />
+        </group>
+      ))}
     </group>
   );
 }

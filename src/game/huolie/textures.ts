@@ -510,27 +510,110 @@ export function roadTextures(res: number): { asphalt: PbrSet; dirt: PbrSet } {
       g.fillStyle = "rgba(15,15,15,0.18)";
       for (const u of [0.3, 0.4, 0.6, 0.7]) g.fillRect(res * u, 0, res * 0.05, res);
     } else {
-      g.fillStyle = "#77684f";
-      g.fillRect(res * sh, 0, res * (1 - 2 * sh), res);
-      speckle(g, res, res, r, res * 40, res / 160, "rgba(60,50,36,0.45)", "rgba(170,155,125,0.4)");
-      speckle(hg, res, res, r, res * 40, res / 140, "rgba(0,0,0,0.45)", "rgba(255,255,255,0.45)");
-      // tyre ruts and a grassy crown
-      for (const u of [0.3, 0.7]) {
-        g.fillStyle = "rgba(60,48,34,0.55)";
-        g.fillRect(res * (u - 0.05), 0, res * 0.1, res);
-        hg.fillStyle = "rgba(0,0,0,0.5)";
-        hg.fillRect(res * (u - 0.05), 0, res * 0.1, res);
-      }
-      for (let i = 0; i < res; i++) {
-        g.fillStyle = `rgba(${70 + r() * 30},${100 + r() * 30},${50},0.5)`;
-        g.fillRect(res * (0.46 + r() * 0.08), r() * res, 1 + r() * 2, 2 + r() * 5);
-      }
-      // puddle stains
-      for (let i = 0; i < 4; i++) {
-        g.fillStyle = "rgba(40,34,26,0.4)";
+      // Country trail: compacted warm soil with darker earthy patches, a ragged grass edge that wanders
+      // in and out, worn foot/wheel lanes, embedded pebbles, sandal prints, fine cracks and fallen leaves.
+      const soil = g.createLinearGradient(0, 0, res, 0);
+      soil.addColorStop(0, "#6d5a40");
+      soil.addColorStop(0.5, "#7e6849");
+      soil.addColorStop(1, "#6a573e");
+      g.fillStyle = soil;
+      g.fillRect(res * sh * 0.5, 0, res * (1 - sh), res);
+      // large soft colour patches: warm ochre ↔ dark damp earth
+      for (let i = 0; i < 40; i++) {
+        const dark = r() < 0.5;
+        g.fillStyle = dark ? `rgba(58,44,30,${0.12 + r() * 0.2})` : `rgba(150,120,80,${0.1 + r() * 0.15})`;
         g.beginPath();
-        g.ellipse(res * (0.3 + r() * 0.4), r() * res, res * 0.06, res * 0.12, 0, 0, Math.PI * 2);
+        g.ellipse(res * (0.15 + r() * 0.7), r() * res, res * (0.04 + r() * 0.12), res * (0.06 + r() * 0.2), r() * 3, 0, Math.PI * 2);
         g.fill();
+      }
+      speckle(g, res, res, r, res * 50, res / 200, "rgba(55,44,30,0.45)", "rgba(175,158,125,0.35)");
+      speckle(hg, res, res, r, res * 40, res / 170, "rgba(0,0,0,0.35)", "rgba(255,255,255,0.35)");
+      // worn lanes (compacted, slightly darker and smoother, pressed lower)
+      for (const u of [0.36, 0.64]) {
+        const lg = g.createLinearGradient(res * (u - 0.08), 0, res * (u + 0.08), 0);
+        lg.addColorStop(0, "rgba(70,56,40,0)");
+        lg.addColorStop(0.5, "rgba(70,56,40,0.35)");
+        lg.addColorStop(1, "rgba(70,56,40,0)");
+        g.fillStyle = lg;
+        g.fillRect(res * (u - 0.08), 0, res * 0.16, res);
+        const hl = hg.createLinearGradient(res * (u - 0.08), 0, res * (u + 0.08), 0);
+        hl.addColorStop(0, "rgba(0,0,0,0)");
+        hl.addColorStop(0.5, "rgba(0,0,0,0.3)");
+        hl.addColorStop(1, "rgba(0,0,0,0)");
+        hg.fillStyle = hl;
+        hg.fillRect(res * (u - 0.08), 0, res * 0.16, res);
+      }
+      // fine drying cracks
+      for (let i = 0; i < 18; i++) {
+        let x = res * (0.2 + r() * 0.6), y = r() * res;
+        g.strokeStyle = "rgba(45,34,22,0.45)";
+        hg.strokeStyle = "rgba(0,0,0,0.7)";
+        g.lineWidth = hg.lineWidth = Math.max(1, res / 700);
+        g.beginPath(); hg.beginPath();
+        g.moveTo(x, y); hg.moveTo(x, y);
+        for (let s2 = 0; s2 < 4; s2++) {
+          x += (r() - 0.5) * res * 0.04;
+          y += (r() - 0.3) * res * 0.03;
+          g.lineTo(x, y); hg.lineTo(x, y);
+        }
+        g.stroke(); hg.stroke();
+      }
+      // sandal prints along the lanes (pairs, alternating feet)
+      for (let i = 0; i < 14; i++) {
+        const u = (i & 1 ? 0.6 : 0.4) + (r() - 0.5) * 0.08, y = r() * res;
+        const w0 = res * 0.018, h0 = res * 0.045;
+        g.fillStyle = "rgba(60,46,32,0.28)";
+        hg.fillStyle = "rgba(0,0,0,0.35)";
+        for (const ctx of [g, hg]) {
+          ctx.beginPath();
+          ctx.ellipse(res * u, y, w0, h0, (r() - 0.5) * 0.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // embedded pebbles with a lit top and a contact shadow
+      for (let i = 0; i < res * 0.9; i++) {
+        const x = res * (sh * 0.5 + r() * (1 - sh)), y = r() * res;
+        const rr = res / 260 * (0.6 + r() * r() * 3.5);
+        const tone = 110 + r() * 80;
+        g.fillStyle = "rgba(35,28,20,0.45)";
+        g.beginPath(); g.ellipse(x + rr * 0.3, y + rr * 0.35, rr * 1.1, rr * 0.9, 0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = `rgb(${tone},${tone * 0.93},${tone * 0.82})`;
+        g.beginPath(); g.ellipse(x, y, rr, rr * 0.8, r() * 3, 0, Math.PI * 2); g.fill();
+        hg.fillStyle = "rgba(255,255,255,0.6)";
+        hg.beginPath(); hg.ellipse(x, y, rr, rr * 0.8, 0, 0, Math.PI * 2); hg.fill();
+      }
+      // fallen leaves and a few blossom petals
+      for (let i = 0; i < 70; i++) {
+        const x = res * (0.1 + r() * 0.8), y = r() * res;
+        const k = r();
+        g.fillStyle = k < 0.15 ? "rgba(236,184,196,0.8)" : k < 0.6 ? `rgba(${140 + r() * 40},${96 + r() * 30},${40},0.7)` : `rgba(${90 + r() * 30},${70 + r() * 20},${36},0.7)`;
+        g.beginPath();
+        g.ellipse(x, y, res * 0.006, res * 0.011, r() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+      // ragged grass edges: the verge wanders in and out, with tufts reaching onto the soil
+      for (const side of [0, 1]) {
+        for (let y = 0; y < res; y += 2) {
+          const wob = Math.sin(y / res * Math.PI * 2 * 3 + side * 2) * 0.025 + Math.sin(y / res * Math.PI * 2 * 11 + side) * 0.012 + (r() - 0.5) * 0.01;
+          const edge = sh * 0.95 + wob;
+          const x0 = side === 0 ? 0 : res * (1 - edge), w = res * edge;
+          const eg = g.createLinearGradient(side === 0 ? 0 : res, 0, side === 0 ? w : res - w, 0);
+          eg.addColorStop(0, "rgba(84,104,52,1)");
+          eg.addColorStop(0.75, "rgba(92,106,56,0.95)");
+          eg.addColorStop(1, "rgba(110,100,66,0)");
+          g.fillStyle = eg;
+          g.fillRect(x0, y, w, 2);
+        }
+        for (let i = 0; i < res * 0.6; i++) {
+          const x = side === 0 ? res * (sh * (0.4 + r() * 0.9)) : res * (1 - sh * (0.4 + r() * 0.9));
+          g.fillStyle = `rgba(${70 + r() * 35},${100 + r() * 35},${44 + r() * 15},0.75)`;
+          g.fillRect(x, r() * res, 1 + r() * 2, 3 + r() * 7);
+        }
+      }
+      // a little grass in the crown between the lanes
+      for (let i = 0; i < res * 0.5; i++) {
+        g.fillStyle = `rgba(${78 + r() * 30},${100 + r() * 30},${50},0.45)`;
+        g.fillRect(res * (0.47 + r() * 0.06), r() * res, 1 + r() * 2, 2 + r() * 5);
       }
     }
     // shoulder gravel relief

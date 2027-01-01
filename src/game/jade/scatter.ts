@@ -162,7 +162,8 @@ export function scatterJadeChunk(ctx: ScatterCtx, cx: number, cz: number): Chunk
       else if (vR < 0.25) { v = 2; s = 1.5 + sR * 3; }
       else if (vR < 0.45 || e < 10) { v = 4; s = 0.5 + sR * 0.9; }
       else { v = vR < 0.72 ? 0 : 1; s = 0.8 + sR * sR * 3.5; }
-      rocks.push(x, y - s * 0.22, z, yaw, s, v, 0.85 + r() * 0.3);
+      // on steep ground the downhill side of a rock would hang in the air: bury it deeper the steeper it is
+      rocks.push(x, y - s * (0.22 + sstep(0.3, 0.9, sl) * 0.7), z, yaw, s, v, 0.85 + r() * 0.3);
     }
   if (!isFinite(minY)) { minY = height(x0 + CHUNK / 2, z0 + CHUNK / 2); maxY = minY; }
   return {
@@ -178,14 +179,22 @@ export function jadeCliffFormations(height: (x: number, z: number) => number) {
   const out: number[] = [];
   const R = JADE_LAYOUT.ring;
   const r = rng(JADE_SEED * 13);
-  for (let k = 0; k < 150; k++) {
+  // stratified buttresses set into the inner face: each block's back is buried in the wall (placed on the
+  // lowest ground under its footprint), so it reads as rock breaking out of the cliff, never floating on it
+  for (let k = 0; k < 300; k++) {
     const a = r() * Math.PI * 2;
-    const rad = R.r - R.width * (0.25 + r() * 0.45);
-    const x = R.x + Math.sin(a) * rad, z = R.z + Math.cos(a) * rad;
-    const y = height(x, z);
-    if (y < 70) continue; // the southern gap and the basin floor
-    const s = 18 + r() * 34;
-    out.push(x, y - s * 0.4, z, -a + (r() - 0.5) * 0.5, s, 3, 0.85 + r() * 0.25);
+    const rad = R.r - R.width * (0.08 + r() * 0.55);
+    const s = 16 + r() * 38;
+    const sa = Math.sin(a), cs = Math.cos(a);
+    const x = R.x + sa * rad, z = R.z + cs * rad;
+    let lo = Infinity;
+    for (const f of [-0.6, -0.2, 0.2, 0.6]) for (const t of [-0.5, 0, 0.5]) {
+      // f: radial (− toward the basin), t: along the wall
+      lo = Math.min(lo, height(x + sa * f * s + cs * t * s, z + cs * f * s - sa * t * s));
+    }
+    if (lo < 70 || !Number.isFinite(lo)) continue; // the southern gap and the basin floor
+    if (height(x - sa * s * 0.6, z - cs * s * 0.6) - lo > s * 0.7) continue; // skip sheer faces: the block would hang off the wall
+    out.push(x + sa * s * 0.25, lo - s * 0.35, z + cs * s * 0.25, -a + Math.PI * 0.5 + (r() - 0.5) * 0.5, s, 7 + (k % 3), 0.85 + r() * 0.25);
   }
   // boulder aprons at the foot of the inner wall
   for (let k = 0; k < 160; k++) {

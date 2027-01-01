@@ -209,12 +209,33 @@ export function jadeRawHeight(x: number, z: number) {
     const R = L.ring;
     const d = Math.hypot(x - R.x, z - R.z);
     const open = ringGapOpen(x, z);
-    const band = (d - R.r) / R.width;
+    // irregular plan: buttresses push the inner face out, eroded bays cut it back (same ring, ±≈45 m)
+    const ang = Math.atan2(x - R.x, z - R.z);
+    const ca = Math.cos(ang) * 6.5, sa = Math.sin(ang) * 6.5;
+    const scallop = (jadeFbm(ca + 11, sa + 3, s + 61, 3) - 0.5) * 0.36 + Math.sin(ang * 23 + jadeFbm(ca, sa, s + 7, 2) * 4) * 0.05;
+    const band = (d - R.r) / R.width + scallop;
     if (Math.abs(band) < 2.2) {
       // asymmetric profile: a near-vertical inner face, a long outer slope
       const prof = band < 0 ? Math.exp(-Math.pow(band * 1.9, 4)) : Math.exp(-Math.pow(band * 0.8, 2));
       const crest = 0.78 + jadeFbm(x / 160, z / 160, s + 29, 3) * 0.44;
-      h += prof * R.height * crest * open;
+      let wall = prof * R.height * crest;
+      if (band < 0.5 && wall > 20) {
+        // sedimentary strata: the face steps in layered bands (ledges every ~34–46 m with steep risers),
+        // each band's thickness and lip wander around the ring
+        const step = 40 + (jadeFbm(ca * 0.7, sa * 0.7, s + 73, 2) - 0.5) * 12;
+        const stepped = terrace(wall, step, 0.32);
+        const k = sstep(20, 90, wall) * (1 - sstep(0.1, 0.5, band));
+        wall = wall * (1 - k * 0.55) + stepped * k * 0.55;
+        // vertical erosion gullies and cracks incised into the face, deeper toward the crest
+        const gully = Math.pow(Math.abs(Math.sin(ang * 61 + jadeFbm(ca * 2, sa * 2, s + 83, 2) * 6)), 7);
+        const crack = Math.pow(Math.abs(Math.sin(ang * 173 + jadeFbm(x / 40, z / 40, s + 91, 2) * 3)), 18);
+        wall -= (gully * 26 + crack * 9) * sstep(40, 260, wall) * (1 - sstep(-0.05, 0.4, band));
+        // rough, uneven rock surface
+        wall += (jadeFbm(x / 38, z / 38, s + 97, 3) - 0.5) * 14 * sstep(20, 120, wall);
+      }
+      // talus apron of fallen rock at the foot of the inner face
+      if (band < 0) wall += Math.exp(-Math.pow((band + 0.62) * 4.2, 2)) * (22 + jadeFbm(x / 60, z / 60, s + 101, 2) * 18);
+      h += Math.max(0, wall) * open;
     }
     // the basin inside is a high, level meadow
     if (d < R.r - R.width * 0.35) {

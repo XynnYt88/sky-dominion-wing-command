@@ -95,7 +95,19 @@ vec4 ecoCell(vec2 q, float col, float row) {
       gl_Position = projectionMatrix * mvPosition;`,
       );
   };
-  m.customProgramCacheKey = () => (opts.atlas ? "eco-plant-atlas" : "eco-plant");
+  m.customProgramCacheKey = () => (opts.atlas ? "eco-plant-atlas" : "eco-plant") + (opts.doubleSide ? "-2s" : "");
+  if (opts.doubleSide) {
+    // Foliage cards carry sky-facing normals for soft meadow shading. DoubleSide would flip them on the back
+    // face (pointing into the ground) and render blades pitch black, so keep one consistent normal on both sides.
+    const inner = m.onBeforeCompile;
+    m.onBeforeCompile = (s, r) => {
+      inner.call(m, s, r);
+      s.fragmentShader = s.fragmentShader.replace(
+        "#include <normal_fragment_begin>",
+        "#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n  normal *= faceDirection;\n#endif",
+      );
+    };
+  }
   return m;
 }
 
