@@ -154,20 +154,82 @@ class Sfx {
   stopLoops() {
     [this.engGain, this.engNoiseGain, this.rainGain, this.windGain, this.lockGain, this.warnGain].forEach((g) => g && (g.gain.value = 0));
   }
-  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number }) {
+  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number; cine?: { engine: number; fly: number; pitch: number; ambience: number } | undefined }) {
     if (!this.ctx || !this.engGain) return;
     const now = this.ctx.currentTime;
+    // cinematic mix: on the ground with the farmer the cockpit engine loop is silent and a distant
+    // fly-by roar (with Doppler) swells as the formation approaches
+    const eng = p.cine ? p.cine.engine : 1;
     this.engOsc!.frequency.setTargetAtTime(55 + p.throttle * 70, now, 0.1);
-    this.engGain.gain.setTargetAtTime(0.05 + p.throttle * 0.06, now, 0.1);
-    this.engNoiseGain!.gain.setTargetAtTime(0.12 + p.throttle * 0.25 + (p.ab ? 0.35 : 0), now, 0.15);
+    this.engGain.gain.setTargetAtTime((0.05 + p.throttle * 0.06) * eng, now, 0.1);
+    this.engNoiseGain!.gain.setTargetAtTime((0.12 + p.throttle * 0.25 + (p.ab ? 0.35 : 0)) * eng, now, 0.15);
     this.engFilter!.frequency.setTargetAtTime(400 + p.throttle * 900 + (p.ab ? 1200 : 0), now, 0.15);
-    this.windGain!.gain.setTargetAtTime(Math.min(0.15, p.speed / 1800), now, 0.2);
+    this.windGain!.gain.setTargetAtTime(Math.min(0.15, p.speed / 1800) * eng, now, 0.2);
+    this.cineMix(p.cine, now);
     this.rainGain!.gain.setTargetAtTime(p.rain * 0.18, now, 0.5);
     const lockOn = p.locked ? 0.05 : p.locking > 0 && Math.sin(p.t * 25) > 0 ? 0.035 : 0;
     this.lockGain!.gain.setTargetAtTime(lockOn, now, 0.01);
     this.lockOsc!.frequency.value = p.locked ? 1500 : 1000;
     const w = p.warn && Math.sin(p.t * 18) > 0 ? 0.06 : 0;
     this.warnGain!.gain.setTargetAtTime(w, now, 0.01);
+  }
+  private fly: { osc: OscillatorNode; oscGain: GainNode; noiseGain: GainNode; filter: BiquadFilterNode; amb: GainNode; ambFilter: BiquadFilterNode } | null = null;
+  /** Fly-by roar + valley breeze used by the Mystic Jade Valley intro; built lazily, silent otherwise. */
+  private cineMix(c: { engine: number; fly: number; pitch: number; ambience: number } | undefined, now: number) {
+    if (!this.ctx) return;
+    if (!c && !this.fly) return;
+    if (!this.fly) {
+      const ctx = this.ctx;
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = 80;
+      const oscGain = ctx.createGain();
+      oscGain.gain.value = 0;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 300;
+      filter.Q.value = 0.7;
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.value = 0;
+      src.connect(filter).connect(noiseGain).connect(this.sfxBus);
+      osc.connect(filter);
+      osc.connect(oscGain).connect(this.sfxBus);
+      // soft breeze through the tea bushes and bamboo
+      const amb = ctx.createGain();
+      amb.gain.value = 0;
+      const ambFilter = ctx.createBiquadFilter();
+      ambFilter.type = "bandpass";
+      ambFilter.frequency.value = 650;
+      ambFilter.Q.value = 0.5;
+      const src2 = ctx.createBufferSource();
+      src2.buffer = this.noise;
+      src2.loop = true;
+      src2.playbackRate.value = 0.5;
+      src2.connect(ambFilter).connect(amb).connect(this.sfxBus);
+      osc.start();
+      src.start();
+      src2.start();
+      this.fly = { osc, oscGain, noiseGain, filter, amb, ambFilter };
+    }
+    const f = this.fly;
+    const fly = c?.fly ?? 0;
+    const pitch = c?.pitch ?? 1;
+    f.osc.frequency.setTargetAtTime(72 * pitch, now, 0.08);
+    f.oscGain.gain.setTargetAtTime(fly * 0.05, now, 0.08);
+    f.noiseGain.gain.setTargetAtTime(fly * 0.95, now, 0.08);
+    f.filter.frequency.setTargetAtTime((250 + fly * 2600) * pitch, now, 0.08);
+    const breeze = (c?.ambience ?? 0) * (0.035 + 0.02 * Math.sin(now * 0.37) * Math.sin(now * 0.11));
+    f.amb.gain.setTargetAtTime(breeze, now, 0.4);
+  }
+  stopSpeech() {
+    try {
+      if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
+    } catch {
+      /* ignore */
+    }
   }
   private burst(dur: number, type: BiquadFilterType, f0: number, f1: number, vol: number, delay = 0) {
     if (!this.ctx) return;

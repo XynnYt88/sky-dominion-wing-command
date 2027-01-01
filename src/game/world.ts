@@ -24,6 +24,8 @@ import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, ro
 import { CAYTRUE_CITIES, PITCH_X, URBAN_REGIONS, cityCentre, isUrban, roofAt, toWorld, urbanFrame, urbanWorldSize, type CityId, type UrbanFrame } from "./caytrue-rules";
 import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
+import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, shouldPlayJadeIntro, wingPose, type JetPose } from "./jade-cine";
+import { jadeArchHit, jadeLakePoint } from "./jade-rules";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, type HuolieSpec } from "./huolie-rules";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
@@ -74,7 +76,7 @@ export interface Ent {
   /** Mission 46: a purple mecha watching the storm arrival — not a target, teleports away. */
   watcher?: boolean;
   /** Ground tank driving an avenue; turret yaw (world) for the renderer. */
-  tank?: { city: CityId; lx: number; lz: number; sgn: number; yaw: number };
+  tank?: { city: CityId; lx: number; lz: number; sgn: number; yaw: number; road?: { path: number; s: number } };
   /** Tank shell: who fired it. */
   shellFrom?: Ent;
   /** Boss shield (Mission 40 GRAUY-36): absorbs hits before the hull. */
@@ -251,7 +253,11 @@ export class World {
   shellCatch: { shell: Ent; tank: Ent; t0: number } | null = null;
   catchReadyAt = 0;
   /** Scripted camera for the urban cinematics (Scene uses it instead of the chase camera). */
-  cineCam: { pos: THREE.Vector3; look: THREE.Vector3; fov: number } | null = null;
+  cineCam: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; exact?: boolean; up?: THREE.Vector3 } | null = null;
+  /** Mission 61 opening cinematic (tea farmer → four-jet flyover → solo hand-off); null when not playing. */
+  /** Mission 61 opening state. `ready` is set by the renderer once the farmer model has loaded; until then (at most
+   *  ~10 s) the clock holds at the first frame so the film never starts without him. */
+  jadeIntro: { full: boolean; started: boolean; done: boolean; ready: boolean; wait: number } | null = null;
   /** 0 = storm, 1 = clear sunset sky (mission 60 victory). */
   skyClear = 0;
   finale: { kind: "win" | "lose"; t0: number; anchor: THREE.Vector3; face: THREE.Vector3; butterfly: THREE.Vector3 | null; shooters: Ent[]; nextShot: number } | null = null;
@@ -444,6 +450,14 @@ export class World {
       this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
       this.player.speed = 175;
     } else if (this.mission.cine === "tankStreet") this.introLen = 9;
+    else if (this.mission.cine === "teaFarmer" && this.huolie?.jade) {
+      // first time: the full ~49 s film; replays and restarts start at the hand-off so it never repeats
+      const full = shouldPlayJadeIntro(typeof localStorage !== "undefined" ? localStorage : null);
+      this.jadeIntro = { full, started: false, done: false, ready: !full, wait: 0 };
+      this.introLen = JADE_INTRO.len;
+      if (!full) this.t = JADE_INTRO.skipTo;
+      this.placeJadeJet(this.player, leadPose(this.t));
+    }
     else if (this.mission.cine === "bambooDive" && this.huolie) {
       this.introLen = HUOLIE_INTRO_LEN;
       const p0 = bambooDivePose(this.huolie, 0, 0);
@@ -477,7 +491,9 @@ export class World {
     }
     this.spawnWave(1);
     this.updateObjective();
-    this.trigger("start");
+    // the tea-farmer intro holds the mission briefing until the pilot actually has control
+    if (!this.jadeIntro) this.trigger("start");
+    else this.stepJadeCine(0);
   }
 
   makeEnt(kind: Kind, team: "enemy" | "friend", name: string, model: string, pos: THREE.Vector3, dir: THREE.Vector3, hp: number, speed: number): Ent {
@@ -501,6 +517,13 @@ export class World {
   }
 
   randomPoint(water: boolean | null, r: number, cz = 0) {
+    // Mystic Jade Valley: the only deep water is Jade Lake
+    if (water === true && this.huolie?.jade) {
+      for (let i = 0; i < 60; i++) {
+        const p = jadeLakePoint(this.rand);
+        if (this.height(p.x, p.z) < -15) return new THREE.Vector3(p.x, 0, p.z);
+      }
+    }
     for (let i = 0; i < 300; i++) {
       const x = (this.rand() - 0.5) * 2 * r;
       const z = cz + (this.rand() - 0.5) * 2 * r;
@@ -628,6 +651,7 @@ export class World {
       this.spawnRedMecha();
     }
     if (this.urban) this.spawnUrbanForces(w);
+    else if (this.huolie?.jade) this.spawnJadeForces(w);
     if (m.boss && w === m.waves && !this.bossSpawned) {
       this.bossSpawned = true;
       const b = this.makeEnt("boss", "enemy", "CRIMSON FANG", "su57", new THREE.Vector3(0, 900, 2200), new THREE.Vector3(0, 0, -1), 380 + diff * 40, 170);
@@ -876,6 +900,8 @@ export class World {
   // ---------------------------------------------------------------- step
   step(dtRaw: number) {
     if (this.mission.type === "apex" && !this.assetsReady) return;
+    const J0 = this.jadeIntro;
+    if (J0 && !J0.ready && (J0.wait += Math.min(dtRaw, 0.1)) < 10) { this.stepJadeCine(0); return; }
     const dt = Math.min(dtRaw, 0.05) * (this.status === "win" ? 0.5 : 1);
     this.t += dt;
     if (this.lightning > 0) this.lightning -= dt * 3;
@@ -934,6 +960,7 @@ export class World {
     if (this.urban && this.stepUrbanCine(dt)) { fx.fire.step(dt); fx.smoke.step(dt); return; }
     this.stepPlayer(dt);
     if (this.huolie && this.mission.cine === "bambooDive") this.stepHuolieCine(dt);
+    if (this.jadeIntro) this.stepJadeCine(dt);
     if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
     for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
     if (this.urban) this.drainUrbanEvents();
@@ -949,7 +976,8 @@ export class World {
     const wasWarn = this.warn;
     this.warn = this.missiles.some((m) => m.alive && m.owner === "enemy" && m.target === this.player);
     if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
-    sfx.update({ throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t });
+    const cine = this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : undefined;
+    sfx.update({ throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
   }
 
   stepPlayer(dt: number) {
@@ -1133,6 +1161,9 @@ export class World {
       if (!intro && pitchIn < MECHA_TAKEOFF_PULL) this.mechaTouchdown();
     } else if (!onDeck && p.pos.y < gh + 3) {
       p.pos.y = gh + 3;
+      this.damage(p, 9999, "crash");
+    } else if (!intro && !this.mythicMecha && this.huolie?.jade && jadeArchHit(this.huolie.jade, this.height, p.pos.x, p.pos.y, p.pos.z)) {
+      // the portal arch and the gorge bridges are solid stone
       this.damage(p, 9999, "crash");
     }
     // effects: wingtip vapor / trails / afterburner / airbrake
@@ -2848,8 +2879,8 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if (this.huolie && this.status === "intro" && this.mission.cine === "bambooDive") {
-        // Driven smoothly by stepHuolieCine during the bamboo-forest dive intro
+      if (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer")) {
+        // Driven smoothly by stepHuolieCine / stepJadeCine during the scripted intros
         return;
       } else if (this.status === "play" && e.evade > 0) {
         // Targeted by ground fire/tank: break hard, climb higher, deploy flares, stay in jet mode
@@ -3874,6 +3905,7 @@ export class World {
 
   stepTank(e: Ent, dt: number) {
     const t = e.tank!;
+    if (t.road) { this.stepRoadTank(e, dt); return; }
     const spec = CAYTRUE_CITIES[t.city];
     const [cx, cz] = cityCentre(this.urbanFrame!, t.city);
     const moving = this.status === "play" || this.status === "intro";
@@ -4090,6 +4122,128 @@ export class World {
   }
 
   /** Bamboo-forest dive opening cinematic for Huolie (火烈國) Missions 50–60. */
+  // ---------------------------------------------------------------- Mystic Jade Valley (Missions 61–80)
+  /** Tanks on the valley roads and the rogue purple mechas; the Jade Valley has no city streets. */
+  spawnJadeForces(w: number) {
+    const m = this.mission;
+    const paths = this.huolie?.roadPaths ?? [];
+    if (w === 1 && m.tanks && paths.length) {
+      for (let i = 0; i < m.tanks; i++) {
+        // spread the column over the network, away from the farm at the south edge of the valley
+        for (let k = 0; k < 24; k++) {
+          const path = Math.floor(this.rand() * paths.length);
+          const P = paths[path]!;
+          const len = P.dist[P.dist.length - 1] ?? 0;
+          if (len < 200) continue;
+          const s = 60 + this.rand() * (len - 120);
+          const at = roadSample(P, s);
+          if (at.z < -4300 || Math.hypot(at.x, at.z) > 4600) continue;
+          const e = this.makeEnt("tank", "enemy", "SYIM TANK", "id", new THREE.Vector3(at.x, at.y, at.z), new THREE.Vector3(at.dx, 0, at.dz), tankHp(m.diff), TANK.speed);
+          e.radius = TANK.radius;
+          e.tank = { city: "jakarta", lx: 0, lz: 0, sgn: this.rand() < 0.5 ? -1 : 1, yaw: Math.atan2(at.dx, at.dz), road: { path, s } };
+          e.fireCd = 3 + this.rand() * TANK.reload;
+          break;
+        }
+      }
+    }
+    if (m.mechas && w === m.waves && !this.bossSpawned) {
+      this.bossSpawned = true;
+      const stats = duelBossStats("grauy36", this.pool("jet").hp, this.pool("mecha").hp);
+      const names = ["ROGUE KAGE", "ROGUE ONI", "ROGUE RAIJIN", "ROGUE YAMI"];
+      for (let i = 0; i < m.mechas; i++) {
+        const a = (i / m.mechas) * Math.PI * 2 + 0.6;
+        const at = new THREE.Vector3(Math.sin(a) * 900, 0, 300 + Math.cos(a) * 900);
+        at.y = Math.max(this.height(at.x, at.z), 0) + 420;
+        const e = this.makeEnt("mecha", "enemy", names[i % names.length]!, DUEL_BOSS.grauy36.model, at, new THREE.Vector3(0, 0, -1), rogueMechaHp(stats.hp, m.diff), RED_MECHA.flySpeed);
+        e.rogue = true; e.radius = RED_MECHA.radius; e.size = RED_MECHA.size; e.mecha = newRedMechaBrain(this.t + i * 1.5); e.target = this.player;
+        this.addTeleport(at, "in", 14, "void");
+      }
+      this.bossBarAt = this.t;
+      this.msg(`⚠ ${m.mechas} PURPLE MECHA${m.mechas > 1 ? "S" : ""} INBOUND`, "warn");
+      this.trigger("boss");
+    }
+  }
+
+  /** A valley tank drives along its road (over the bridges), turning back at the ends of the road. */
+  stepRoadTank(e: Ent, dt: number) {
+    const t = e.tank!;
+    const road = t.road!;
+    const P = this.huolie!.roadPaths[road.path]!;
+    const len = P.dist[P.dist.length - 1] ?? 0;
+    const moving = this.status === "play" || this.status === "intro";
+    if (moving) {
+      road.s += t.sgn * e.speed * dt;
+      if (road.s < 20 || road.s > len - 20) { t.sgn *= -1; road.s = Math.max(20, Math.min(len - 20, road.s)); }
+    }
+    const at = roadSample(P, road.s);
+    e.pos.set(at.x, at.y, at.z);
+    e.dir.set(at.dx * t.sgn, 0, at.dz * t.sgn).normalize();
+    this.orient(e);
+    const tgt = this.tankTarget(e);
+    if (tgt) t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+    if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
+    if (this.status !== "play") return;
+    e.fireCd -= dt;
+    const inFlight = tgt ? this.ents.reduce((n, x) => n + (x.kind === "shell" && x.alive && x.target === tgt ? 1 : 0), 0) : 0;
+    if (e.fireCd <= 0 && tgt && inFlight < 2 && tgt.pos.distanceTo(e.pos) < TANK.range) {
+      e.fireCd = Math.max(3.5, TANK.reload + this.rand() * 4 - this.mission.diff * 0.3);
+      this.fireShell(e, tgt);
+    }
+  }
+
+  placeJadeJet(e: Ent, pose: JetPose) {
+    e.pos.set(pose.x, pose.y, pose.z);
+    e.q.setFromEuler(new THREE.Euler(pose.pitch, pose.yaw, pose.bank, "YXZ"));
+    e.dir.set(0, 0, 1).applyQuaternion(e.q);
+    e.speed = pose.speed;
+    e.bank = pose.bank;
+  }
+
+  /** Skip button: jump straight to the hand-off blend (the last two seconds still play, so nothing jumps). */
+  skipJadeIntro() {
+    if (!this.jadeIntro || this.status !== "intro" || this.t >= JADE_INTRO.skipTo) return;
+    this.t = JADE_INTRO.skipTo;
+    this.subs = [];
+    this.sub = null;
+    sfx.stopSpeech?.();
+    for (const [at] of JADE_CALLS) this.fired.add(`jade:${at}`);
+  }
+
+  /** Mission 61 opening: everything is driven from the pure timeline in jade-cine.ts. */
+  stepJadeCine(dt: number) {
+    const J = this.jadeIntro!;
+    if (J.done) return;
+    if (this.status !== "intro") {
+      // hand-off: gameplay camera, HUD and the mission briefing take over from here
+      J.done = true;
+      this.cineCam = null;
+      markJadeIntroSeen(typeof localStorage !== "undefined" ? localStorage : null);
+      this.trigger("start");
+      return;
+    }
+    J.started = true;
+    const t = this.t;
+    const p = this.player;
+    this.placeJadeJet(p, leadPose(t));
+    this.throttle = t > JADE_INTRO.accelStart ? 1 : 0.8;
+    this.ab = t > JADE_INTRO.accelStart && t < JADE_INTRO.len;
+    const wings = this.ents.filter((e) => e.wing && e.alive);
+    wings.forEach((w, i) => this.placeJadeJet(w, wingPose(t, i)));
+    for (const [at, who, text, dur] of JADE_CALLS) {
+      const key = `jade:${at}`;
+      if (t >= at && !this.fired.has(key)) { this.fired.add(key); this.say(who, text, dur); }
+    }
+    // the exact gameplay chase placement for the jet's pose, so the final blend lands on it
+    const pu = tv.set(0, 1, 0).applyQuaternion(p.q);
+    const far = this.cam === "far";
+    const chasePos = p.pos.clone().addScaledVector(p.dir, -(far ? CHASE.farDistance : CHASE.distance)).addScaledVector(pu, far ? CHASE.farHeight : CHASE.height);
+    const chaseLook = p.pos.clone().addScaledVector(p.dir, CHASE.look).addScaledVector(pu, CHASE.lookUp);
+    const shot = jadeCamera(t, this.height, { pos: [chasePos.x, chasePos.y, chasePos.z], look: [chaseLook.x, chaseLook.y, chaseLook.z] });
+    this.cineCam = { pos: new THREE.Vector3(...shot.pos), look: new THREE.Vector3(...shot.look), fov: shot.fov, exact: true, ...(shot.ground ? { up: new THREE.Vector3(0, 1, 0) } : {}) };
+    void dt;
+    void farmerAt;
+  }
+
   stepHuolieCine(dt: number) {
     const spec = this.huolie;
     if (!spec || this.status !== "intro") {
@@ -4299,4 +4453,18 @@ export class World {
     this.trigger("fail");
     this.msg(`MISSION FAILED · ${reason}`, "warn");
   }
+}
+
+/** Position and heading on a road path at arc length s (linear between the 8 m samples). */
+function roadSample(P: { pts: Float32Array; dist: Float32Array }, s: number) {
+  const d = P.dist;
+  const n = d.length;
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (d[mid]! <= s) lo = mid; else hi = mid; }
+  const span = Math.max(1e-3, d[hi]! - d[lo]!);
+  const k = Math.max(0, Math.min(1, (s - d[lo]!) / span));
+  const ax = P.pts[lo * 3]!, ay = P.pts[lo * 3 + 1]!, az = P.pts[lo * 3 + 2]!;
+  const bx = P.pts[hi * 3]!, by = P.pts[hi * 3 + 1]!, bz = P.pts[hi * 3 + 2]!;
+  const L = Math.hypot(bx - ax, bz - az) || 1;
+  return { x: ax + (bx - ax) * k, y: ay + (by - ay) * k, z: az + (bz - az) * k, dx: (bx - ax) / L, dz: (bz - az) / L };
 }

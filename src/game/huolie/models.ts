@@ -11,7 +11,7 @@ import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { MeshBuilder } from "./mesh-builder";
 import { rand } from "./textures";
 
-export type Slot = "bark" | "leaf" | "canopy" | "bamboo" | "rock" | "plaster" | "timber" | "roof" | "glass" | "stone" | "concrete" | "metal" | "red";
+export type Slot = "bark" | "leaf" | "blossom" | "canopy" | "bamboo" | "rock" | "plaster" | "timber" | "roof" | "glass" | "stone" | "concrete" | "metal" | "red";
 export type ModelParts = Partial<Record<Slot, THREE.BufferGeometry>>;
 export interface Model {
   hi: ModelParts;

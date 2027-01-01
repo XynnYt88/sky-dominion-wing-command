@@ -28,6 +28,10 @@ export interface ChunkScatter {
   bamboo: Float32Array;
   shrubs: Float32Array;
   rocks: Float32Array;
+  /** Mystic Jade Valley only: cherry blossom, mangrove and tea-hedge instances (same stride) */
+  sakura?: Float32Array;
+  mangrove?: Float32Array;
+  tea?: Float32Array;
   minY: number;
   maxY: number;
 }

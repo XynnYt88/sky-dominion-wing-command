@@ -577,3 +577,125 @@ export function runwayTextures(res: number): PbrSet {
   g.fillRect(res * 0.57, 0, res * 0.1, res);
   return { map: tex(c), normalMap: normalFrom(hc, 1.6) };
 }
+
+/**
+ * Mystic Jade Valley leaf-card atlas, same 2×2 layout as `foliageAtlas`:
+ * 0 pink cherry-blossom spray, 1 white/pale blossom spray, 2 glossy mangrove leaves, 3 small tea leaves.
+ * Each cell gets its own average-colour backdrop so mipmaps fade to the right hue (pink stays pink).
+ */
+export function jadeAtlas(res: number) {
+  const r = rand(6161);
+  const c = canvas(res);
+  const g = c.getContext("2d")!;
+  g.clearRect(0, 0, res, res);
+  const cell = res / 2;
+  const clip = (ox: number, oy: number, fn: () => void) => {
+    g.save();
+    g.beginPath();
+    g.rect(ox, oy, cell, cell);
+    g.clip();
+    fn();
+    g.restore();
+  };
+  const petal = (x: number, y: number, rad: number, ang: number, col: string) => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(ang);
+    g.fillStyle = col;
+    g.beginPath();
+    g.ellipse(0, -rad * 0.55, rad * 0.42, rad * 0.6, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  };
+  const flower = (x: number, y: number, rad: number, hue: number, sat: number, light: number) => {
+    const a0 = r() * 6.28;
+    for (let p = 0; p < 5; p++) petal(x, y, rad, a0 + (p / 5) * Math.PI * 2, `hsl(${hue + (r() - 0.5) * 8},${sat}%,${light + (r() - 0.5) * 8}%)`);
+    g.fillStyle = `hsl(${hue - 10},${sat + 10}%,${Math.max(20, light - 30)}%)`;
+    g.beginPath();
+    g.arc(x, y, rad * 0.18, 0, Math.PI * 2);
+    g.fill();
+  };
+  const leaf = (x: number, y: number, len: number, wid: number, ang: number, col: string, vein = "rgba(20,40,10,0.35)") => {
+    g.save();
+    g.translate(x, y);
+    g.rotate(ang);
+    g.fillStyle = col;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.quadraticCurveTo(wid, len * 0.45, 0, len);
+    g.quadraticCurveTo(-wid, len * 0.45, 0, 0);
+    g.fill();
+    g.strokeStyle = vein;
+    g.lineWidth = Math.max(1, wid * 0.12);
+    g.beginPath();
+    g.moveTo(0, len * 0.05);
+    g.lineTo(0, len * 0.92);
+    g.stroke();
+    g.restore();
+  };
+  // 0/1 blossom sprays: dark twigs, dense five-petal flowers clustered along them
+  for (let k = 0; k < 2; k++) {
+    const ox = k * cell;
+    clip(ox, 0, () => {
+      for (let t = 0; t < 7; t++) {
+        const a = -Math.PI / 2 + (r() - 0.5) * 2.3;
+        const L = cell * (0.32 + r() * 0.16);
+        const bx = ox + cell / 2, by = cell * 0.95;
+        g.strokeStyle = "#3a2622";
+        g.lineWidth = Math.max(1, cell * 0.012);
+        g.beginPath();
+        g.moveTo(bx, by);
+        g.lineTo(bx + Math.cos(a) * L, by + Math.sin(a) * L);
+        g.stroke();
+        for (let l = 0; l < 16; l++) {
+          const f = 0.2 + r() * 0.85;
+          const px = bx + Math.cos(a) * L * f + (r() - 0.5) * cell * 0.09, py = by + Math.sin(a) * L * f + (r() - 0.5) * cell * 0.09;
+          if (k === 0) flower(px, py, cell * (0.032 + r() * 0.018), 340 + r() * 14, 62 + r() * 18, 76 + r() * 10);
+          else flower(px, py, cell * (0.03 + r() * 0.018), 350, 30 + r() * 25, 88 + r() * 7);
+        }
+        // a few young leaves between the flowers
+        for (let l = 0; l < 3; l++) {
+          const f = 0.3 + r() * 0.6;
+          leaf(bx + Math.cos(a) * L * f, by + Math.sin(a) * L * f, cell * 0.06, cell * 0.025, a + Math.PI / 2 + (r() - 0.5) * 2, `hsl(${90 + r() * 20},35%,${32 + r() * 10}%)`);
+        }
+      }
+    });
+  }
+  // 2 mangrove: thick glossy elliptic leaves in opposite pairs
+  clip(0, cell, () => {
+    for (let t = 0; t < 8; t++) {
+      const bx = cell * (0.15 + r() * 0.7), by = cell + cell * (0.15 + r() * 0.6);
+      const a = (r() - 0.5) * 1.4;
+      for (let l = 0; l < 5; l++) {
+        const px = bx + Math.sin(a) * l * cell * 0.05, py = by - Math.cos(a) * l * cell * 0.05;
+        for (const s of [-1, 1]) leaf(px, py, cell * (0.13 + r() * 0.05), cell * (0.05 + r() * 0.015), a + s * (1.1 + r() * 0.3), `hsl(${100 + r() * 25},${38 + r() * 18}%,${18 + r() * 12}%)`, "rgba(200,220,150,0.25)");
+      }
+    }
+  });
+  // 3 tea: small serrated-looking bright leaves densely packed (young flush lighter)
+  clip(cell, cell, () => {
+    for (let l = 0; l < 150; l++) {
+      const young = r() < 0.3;
+      leaf(cell + r() * cell, cell + r() * cell, cell * (0.07 + r() * 0.04), cell * (0.03 + r() * 0.012), r() * 6.28, young ? `hsl(${78 + r() * 12},${55 + r() * 15}%,${40 + r() * 10}%)` : `hsl(${100 + r() * 18},${45 + r() * 15}%,${20 + r() * 10}%)`);
+    }
+  });
+  const tmp = canvas(res);
+  const tg = tmp.getContext("2d")!;
+  tg.drawImage(c, 0, 0);
+  tg.globalCompositeOperation = "source-in";
+  tg.fillStyle = "#fff";
+  tg.fillRect(0, 0, res, res);
+  const mask = canvas(res);
+  const mg = mask.getContext("2d")!;
+  mg.fillStyle = "#000";
+  mg.fillRect(0, 0, res, res);
+  mg.drawImage(tmp, 0, 0);
+  g.globalCompositeOperation = "destination-over";
+  const back = ["hsl(345,55%,80%)", "hsl(350,30%,90%)", "hsl(110,40%,22%)", "hsl(92,45%,30%)"];
+  back.forEach((col, i) => {
+    g.fillStyle = col;
+    g.fillRect((i % 2) * cell, i < 2 ? 0 : cell, cell, cell);
+  });
+  g.globalCompositeOperation = "source-over";
+  return { map: tex(c, true, false), alpha: tex(mask, false, false) };
+}
