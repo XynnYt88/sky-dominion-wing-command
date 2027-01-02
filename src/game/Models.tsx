@@ -10,6 +10,7 @@ import { SafeBoundary } from "./SafeBoundary";
 import { applyPaintWear } from "./fx/paint-wear";
 import { useRef } from "react";
 import { WARSHIP_SPECS, getWarshipGeometries, getWarshipMaterials, pickWarshipClass, type WarshipClass } from "./vehicles/warship-geometry";
+import { getSamGeometries, getSamMaterials } from "./vehicles/sam-geometry";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
 type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; onFail?: () => void; world?: World; fallback?: ReactNode };
@@ -157,33 +158,52 @@ export function Warship({ enemy, variant, seed = 0 }: { enemy: boolean; variant?
         <boxGeometry args={[spec.beam * 0.86, 0.25, spec.length * 0.72]} />
       </mesh>
 
-      {/* Stepped main deckhouse superstructure */}
-      <mesh material={superM} position={[0, deckY + spec.superHeight * 0.28, -2]} castShadow receiveShadow>
-        <boxGeometry args={[spec.superWidth, spec.superHeight * 0.56, spec.superLength]} />
-      </mesh>
-      <mesh material={superM} position={[0, deckY + spec.superHeight * 0.68, 2]} castShadow>
-        <boxGeometry args={[spec.superWidth * 0.84, spec.superHeight * 0.42, spec.superLength * 0.64]} />
-      </mesh>
+      {/* Tapered tumblehome main deckhouse superstructure (sloped naval stealth walls) */}
+      <mesh geometry={geos.superLower} material={superM} position={[0, deckY + spec.superHeight * 0.29, -2]} castShadow receiveShadow />
+      <mesh geometry={geos.superUpper} material={superM} position={[0, deckY + spec.superHeight * 0.71, 2]} castShadow receiveShadow />
 
-      {/* Phased-array Aegis radar panels on forward superstructure faces */}
+      {/* Twin-tone SATCOM radomes on superstructure shoulders */}
+      {[-1, 1].map((s) => (
+        <mesh key={`satcom-${s}`} material={mats.white} position={[s * spec.superWidth * 0.36, deckY + spec.superHeight * 0.95, -5.5]} castShadow>
+          <sphereGeometry args={[0.92, 12, 10]} />
+        </mesh>
+      ))}
+
+      {/* Angled Harpoon anti-ship missile canister clusters amidships */}
+      {[-1, 1].map((s) => (
+        <group key={`harpoon-${s}`} position={[s * spec.superWidth * 0.56, deckY + 1.4, -2]} rotation={[0.42, 0, 0]}>
+          {[-0.42, 0.42].map((ox) => (
+            <mesh key={ox} material={mats.white} position={[ox, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <cylinderGeometry args={[0.32, 0.34, 4.2, 8]} />
+            </mesh>
+          ))}
+        </group>
+      ))}
+
+      {/* Subtle deck safety railings along port & starboard amidships */}
+      {[-1, 1].map((s) => (
+        <mesh key={`rail-${s}`} material={mats.rail} position={[s * (hb * 0.88), deckY + 0.65, -spec.bowLength * 0.2]}>
+          <boxGeometry args={[0.14, 0.85, spec.length * 0.62]} />
+        </mesh>
+      ))}
+
+      {/* Phased-array Aegis SPY-1 radar panels on forward superstructure faces */}
       {spec.phasedArray && (
         <>
-          <mesh material={mats.dark} position={[0, deckY + spec.superHeight * 0.66, 2 + spec.superLength * 0.325]}>
-            <boxGeometry args={[spec.superWidth * 0.42, spec.superHeight * 0.24, 0.28]} />
+          <mesh material={mats.phased} position={[0, deckY + spec.superHeight * 0.68, 2 + spec.superLength * 0.328]}>
+            <boxGeometry args={[spec.superWidth * 0.44, spec.superHeight * 0.24, 0.32]} />
           </mesh>
           {[-1, 1].map((side) => (
-            <mesh key={`pa-${side}`} material={mats.dark} position={[side * spec.superWidth * 0.425, deckY + spec.superHeight * 0.66, 4]}>
-              <boxGeometry args={[0.28, spec.superHeight * 0.24, spec.superLength * 0.16]} />
+            <mesh key={`pa-${side}`} material={mats.phased} position={[side * spec.superWidth * 0.39, deckY + spec.superHeight * 0.68, 4]}>
+              <boxGeometry args={[0.32, spec.superHeight * 0.24, spec.superLength * 0.18]} />
             </mesh>
           ))}
         </>
       )}
 
-      {/* Command bridge with wings and glazed windows */}
-      <group position={[0, deckY + spec.superHeight * 0.92, 6]}>
-        <mesh material={superM} castShadow>
-          <boxGeometry args={[spec.superWidth * 0.74, spec.bridgeHeight * 0.72, spec.superLength * 0.3]} />
-        </mesh>
+      {/* Sloped command bridge with wings and glazed wrap-around windows */}
+      <group position={[0, deckY + spec.superHeight * 0.94, 6]}>
+        <mesh geometry={geos.bridge} material={superM} castShadow receiveShadow />
         {/* Bridge wings */}
         <mesh material={superM} position={[0, 0.35, 1.2]} castShadow>
           <boxGeometry args={[spec.superWidth * 1.12, 0.85, 2.8]} />
@@ -229,16 +249,14 @@ export function Warship({ enemy, variant, seed = 0 }: { enemy: boolean; variant?
         ))}
       </group>
 
-      {/* Angled exhaust funnels with soot caps */}
+      {/* Canted chamfered exhaust funnels with recessed dark soot cowlings */}
       {Array.from({ length: spec.funnels }).map((_, i) => {
         const fz = spec.funnels === 1 ? -6 : i === 0 ? -3 : -11.5;
         return (
-          <group key={`funnel-${i}`} position={[0, deckY + spec.superHeight * 0.86, fz]} rotation={[-0.14, 0, 0]}>
-            <mesh material={superM} castShadow>
-              <boxGeometry args={[spec.superWidth * 0.42, 5.4, 4.6]} />
-            </mesh>
+          <group key={`funnel-${i}`} position={[0, deckY + spec.superHeight * 0.88, fz]} rotation={[-0.16, 0, 0]}>
+            <mesh geometry={geos.funnel} material={superM} castShadow />
             <mesh material={mats.dark} position={[0, 2.95, 0]}>
-              <boxGeometry args={[spec.superWidth * 0.44, 0.9, 4.8]} />
+              <cylinderGeometry args={[spec.superWidth * 0.16, spec.superWidth * 0.18, 0.85, 8]} />
             </mesh>
           </group>
         );
@@ -390,20 +408,112 @@ export function Carrier() {
 }
 
 export function SamSite() {
+  const geos = useMemo(() => getSamGeometries(), []);
+  const mats = useMemo(() => getSamMaterials(), []);
+  const launcherYaw = useRef<THREE.Group>(null);
+  const launcherPitch = useRef<THREE.Group>(null);
+  const dishRef = useRef<THREE.Group>(null);
+  const searchBarRef = useRef<THREE.Group>(null);
+  const beaconRef = useRef<THREE.Mesh>(null);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    if (launcherYaw.current) launcherYaw.current.rotation.y = Math.sin(t * 0.35) * 0.55;
+    if (launcherPitch.current) launcherPitch.current.rotation.x = -0.58 + Math.sin(t * 0.45) * 0.08;
+    if (dishRef.current) dishRef.current.rotation.y = t * 1.15;
+    if (searchBarRef.current) searchBarRef.current.rotation.y = -t * 1.9;
+    if (beaconRef.current) {
+      const m = beaconRef.current.material as THREE.MeshStandardMaterial;
+      m.emissiveIntensity = Math.sin(t * 5.0) > 0.25 ? 2.2 : 0.25;
+    }
+  });
+
   return (
     <group>
-      <mesh material={darkMat} position={[0, 2, 0]} castShadow>
-        <boxGeometry args={[10, 4, 14]} />
-      </mesh>
-      <mesh material={hullMat} position={[0, 6, 0]} rotation={[-0.6, 0, 0]}>
-        <boxGeometry args={[6, 3, 12]} />
-      </mesh>
-      <mesh material={darkMat} position={[14, 4, 4]}>
-        <cylinderGeometry args={[3, 3, 8, 8]} />
-      </mesh>
-      <mesh material={hullMat} position={[14, 10, 4]} rotation={[0.3, 0, 0]}>
-        <boxGeometry args={[7, 5, 0.6]} />
-      </mesh>
+      {/* Octagonal concrete blast revetment pad with hazard markings */}
+      <mesh geometry={geos.pad} material={mats.pad} position={[0, 0, 0]} receiveShadow />
+
+      {/* Mobile armored TEL chassis with chamfered armor plates */}
+      <mesh geometry={geos.chassis} material={mats.armor} castShadow receiveShadow />
+
+      {/* 4 deployed hydraulic outrigger stabilizing jacks */}
+      {[[-5.8, -4.6], [5.8, -4.6], [-5.8, 4.6], [5.8, 4.6]].map(([ox, oz], i) => (
+        <group key={`jack-${i}`} position={[ox, 0.9, oz]}>
+          <mesh material={mats.armorDark} rotation={[0, 0, ox > 0 ? -0.45 : 0.45]}>
+            <cylinderGeometry args={[0.35, 0.42, 2.2, 8]} />
+          </mesh>
+          <mesh material={mats.hazard} position={[ox > 0 ? 0.55 : -0.55, -0.55, 0]}>
+            <cylinderGeometry args={[0.95, 1.05, 0.35, 8]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Rotating armored turret pedestal & elevated quad ribbed missile canisters */}
+      <group ref={launcherYaw} position={[0, 3.1, 0]}>
+        <mesh material={mats.armorDark} position={[0, 0.7, 0]} castShadow>
+          <cylinderGeometry args={[3.4, 3.9, 1.4, 12]} />
+        </mesh>
+        {/* Trunnion cheek arms */}
+        {[-2.8, 2.8].map((tx) => (
+          <mesh key={`trun-${tx}`} material={mats.armor} position={[tx, 2.0, -0.6]} castShadow>
+            <cylinderGeometry args={[0.7, 1.15, 2.8, 8]} />
+          </mesh>
+        ))}
+        {/* Elevating 2x2 quad missile canister pod */}
+        <group ref={launcherPitch} position={[0, 2.8, 0]} rotation={[-0.58, 0, 0]}>
+          {/* Structural steel cradle collars */}
+          {[-3.0, 0, 3.0].map((cz) => (
+            <mesh key={`collar-${cz}`} material={mats.steel} position={[0, 0, cz]}>
+              <cylinderGeometry args={[3.05, 3.05, 0.45, 6]} />
+            </mesh>
+          ))}
+          {[[-1.35, 1.2], [1.35, 1.2], [-1.35, -1.1], [1.35, -1.1]].map(([cx, cy], i) => (
+            <group key={`tube-${i}`} position={[cx, cy, 0]}>
+              <mesh geometry={geos.canister} material={mats.canister} rotation={[Math.PI / 2, 0, 0]} castShadow />
+              {/* Beveled red warhead launch cover cap */}
+              <mesh material={mats.capRed} position={[0, 0, 5.8]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[0.96, 1.14, 0.45, 12]} />
+              </mesh>
+              {/* Rear exhaust blast ring */}
+              <mesh material={mats.armorDark} position={[0, 0, -5.8]} rotation={[Math.PI / 2, 0, 0]}>
+                <cylinderGeometry args={[1.18, 1.0, 0.55, 12]} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+        {/* Amber warning beacon */}
+        <mesh ref={beaconRef} material={mats.beacon} position={[3.0, 1.85, 2.2]}>
+          <sphereGeometry args={[0.38, 8, 8]} />
+        </mesh>
+      </group>
+
+      {/* Offset radar trailer unit with concrete pad, mast, parabolic tracking dish & search bar */}
+      <group position={[14, 0, 4]}>
+        <mesh geometry={geos.radarPad} material={mats.pad} receiveShadow />
+        <mesh material={mats.armor} position={[0, 2.2, 0]} castShadow>
+          <cylinderGeometry args={[3.1, 3.6, 3.8, 10]} />
+        </mesh>
+        {/* Armored radar equipment mast */}
+        <mesh material={mats.armorDark} position={[0, 6.2, 0]} castShadow>
+          <cylinderGeometry args={[0.95, 1.55, 5.4, 8]} />
+        </mesh>
+        {/* Continuously rotating parabolic tracking dish */}
+        <group ref={dishRef} position={[0, 9.6, 0]}>
+          <group rotation={[Math.PI * 0.42, 0, 0]}>
+            <mesh geometry={geos.dish} material={mats.radarMesh} castShadow />
+            {/* Feed horn receiver tripod */}
+            <mesh material={mats.steel} position={[0, 5.2, 0]}>
+              <cylinderGeometry args={[0.25, 0.42, 2.2, 8]} />
+            </mesh>
+          </group>
+        </group>
+        {/* Secondary rotating bar search radar */}
+        <group ref={searchBarRef} position={[0, 7.6, 2.1]}>
+          <mesh material={mats.steel}>
+            <boxGeometry args={[4.4, 0.5, 0.5]} />
+          </mesh>
+        </group>
+      </group>
     </group>
   );
 }
