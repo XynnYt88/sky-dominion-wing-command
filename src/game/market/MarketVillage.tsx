@@ -1,11 +1,13 @@
 /**
  * Mission 71 opening set: a small village market (meat stall + produce tables on a packed-earth plaza,
- * courtyard houses), two tea-plantation patches under the flight line, a dragonfly, and the five-person cast
- * (mother, son, girl, meat seller, tea farmer) driven by the pure blocking in market-cine.ts.
+ * courtyard houses), two tea-plantation patches under the flight line, wildflowers swaying in the breeze, a
+ * butterfly, and the five-person cast (mother, son, girl, meat seller, tea farmer) driven by the pure blocking
+ * in market-cine.ts.
  *
- * The cast are skinned GLBs (skeleton-aware clones, never the cached scene) animated with their own walk/run
- * clip blended with procedural layers from the tea-farmer rig: head look, surprise, talking, pointing and
- * reaching. Nothing here is mounted outside the Mission 71 intro, and it hides itself at the hand-off.
+ * The cast are skinned GLBs (skeleton-aware clones, never the cached scene) animated by market/cast-rig.ts:
+ * natural stance, speed-matched walk/run (the children walk with the mother's retargeted Walking clip),
+ * stepping turns, distributed look-at, pointing IK, delight and surprise, and feet kept on the ground.
+ * Nothing here is mounted outside the Mission 71 intro, and it hides itself at the hand-off.
  */
 import { Suspense, useEffect, useMemo, useRef } from "react";
 import { useGLTF } from "@react-three/drei";
@@ -14,8 +16,11 @@ import { clone as skeletonClone } from "three/examples/jsm/utils/SkeletonUtils.j
 import * as THREE from "three";
 import type { World } from "../world";
 import type { Quality } from "../data";
-import { FarmerAnimator, applyFarmerPose, findFarmerBones, type FarmerBones, type FarmerPose } from "../jade/farmer-rig";
-import { CAST_HEIGHT, M71, PLAZA_R, SET, TEA_PATCHES, castAt, dragonfly, groundY, toWorld, yawOf, type CastId, type CastPose, type MarketPlan } from "../market-cine";
+import { CAST_HEIGHT, FLOWERS, M71, PLAZA_R, SET, TEA_PATCHES, butterfly, castAt, groundY, toWorld, yawOf, type CastId, type MarketPlan } from "../market-cine";
+import {
+  CastAnimator, applyCastArms, applyCastBody, cleanClip, findCastBones, fixHeadWeights, groundCorrection, guardPose, lowestFoot, poseStance, restOf, retargetClip, snapshotClip,
+  type CastBones, type CastLayers, type RestMap,
+} from "./cast-rig";
 import { FARMER_URL } from "../jade/JadeWorld";
 
 const URL: Record<CastId, string> = {
@@ -27,8 +32,8 @@ const URL: Record<CastId, string> = {
 };
 const STALL_URL = "/models/market/meat-stall.glb";
 const HOUSE_URL = "/models/market/courtyard-house.glb";
-/** clip speed (m/s at timeScale 1) of each model's locomotion clip, so feet don't slide */
-const CLIP_SPEED: Record<CastId, number> = { mother: 1.15, boy: 2.6, girl: 2.6, seller: 1.15, farmer: 1.15 };
+/** Children run when they hurry; adults only ever walk in this film. */
+const CAN_RUN: Record<CastId, boolean> = { mother: false, boy: true, girl: true, seller: false, farmer: false };
 
 export const PLAZA_LIFT = 0;
 const active = (w: World) => !!w.marketIntro && !w.marketIntro.done && w.status === "intro";
@@ -44,7 +49,8 @@ export function MarketVillage({ world, quality }: { world: World; quality: Quali
       <Pebbles world={world} plan={plan} />
       <ProduceTables world={world} plan={plan} />
       <TeaRows world={world} plan={plan} quality={quality} />
-      <Dragonfly world={world} plan={plan} />
+      <Flowers world={world} plan={plan} />
+      <Butterfly world={world} plan={plan} />
       <Suspense fallback={null}>
         <MarketModels world={world} plan={plan} />
       </Suspense>
@@ -274,37 +280,130 @@ function TeaRows({ world, plan, quality }: { world: World; plan: MarketPlan; qua
   return <primitive object={mesh} />;
 }
 
-// ------------------------------------------------------------------ dragonfly
-function Dragonfly({ world, plan }: { world: World; plan: MarketPlan }) {
+// ------------------------------------------------------------------ wildflowers (sway in the breeze)
+/** Shared wind clock for the flowers' vertex sway (one uniform, updated once per frame). */
+function windMaterial(color: string, time: { value: number }, bendExpr: string) {
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms['uWind'] = time;
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uWind;")
+      .replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 wp = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        #else
+          vec3 wp = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        #endif
+        float bend = ${bendExpr};
+        float gust = sin(uWind * 1.7 + wp.x * 0.9 + wp.z * 0.6) * 0.6 + sin(uWind * 3.1 + wp.z * 1.3) * 0.25;
+        transformed.x += gust * bend * 0.035;
+        transformed.z += cos(uWind * 1.3 + wp.x * 0.7) * 0.35 * bend * 0.035;`,
+      );
+  };
+  return m;
+}
+
+function Flowers({ world, plan }: { world: World; plan: MarketPlan }) {
+  const wind = useMemo(() => ({ value: 0 }), []);
+  const meshes = useMemo(() => {
+    const r = rng(7171);
+    const spots: { x: number; y: number; z: number; h: number; c: number }[] = [];
+    const cols = ["#f4f1e6", "#f2c94c", "#e8758a", "#b48be0"];
+    for (const f of FLOWERS) {
+      const n = 7 + Math.floor(r() * 5);
+      for (let i = 0; i < n; i++) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.32;
+        const [x, z] = toWorld(plan, f.u + Math.cos(a) * d, f.v + Math.sin(a) * d);
+        // the central bloom is the one the butterfly lands on: exactly at the clump centre and height
+        const centre = i === 0;
+        const [cx, cz] = centre ? toWorld(plan, f.u, f.v) : [x, z];
+        spots.push({ x: cx, y: groundY(plan, world.height, cx, cz), z: cz, h: centre ? f.h : f.h * (0.7 + r() * 0.35), c: Math.floor(r() * cols.length) });
+      }
+    }
+    const stemG = new THREE.CylinderGeometry(0.004, 0.006, 1, 4, 3);
+    stemG.translate(0, 0.5, 0);
+    const headG = new THREE.IcosahedronGeometry(0.028, 0);
+    headG.scale(1, 0.45, 1);
+    const leafG = new THREE.ConeGeometry(0.018, 0.14, 3, 2);
+    leafG.translate(0, 0.07, 0);
+    const stems = new THREE.InstancedMesh(stemG, windMaterial("#4f7a2e", wind, "clamp(position.y, 0.0, 1.0) * clamp(position.y, 0.0, 1.0)"), spots.length);
+    const heads = new THREE.InstancedMesh(headG, windMaterial("#ffffff", wind, "1.0"), spots.length);
+    const leaves = new THREE.InstancedMesh(leafG, windMaterial("#5b8a34", wind, "clamp(position.y / 0.14, 0.0, 1.0) * 0.3"), spots.length * 2);
+    const o = new THREE.Object3D(), c = new THREE.Color();
+    spots.forEach((p, i) => {
+      o.position.set(p.x, p.y, p.z); o.rotation.set(0, r() * 6.28, 0); o.scale.set(1, p.h, 1); o.updateMatrix();
+      stems.setMatrixAt(i, o.matrix);
+      // the head sits on the (unscaled) stem tip; its sway is evaluated at its own height in the shader
+      o.position.set(p.x, p.y + p.h, p.z); o.scale.set(1, 1, 1); o.updateMatrix();
+      heads.setMatrixAt(i, o.matrix);
+      heads.setColorAt(i, c.set(cols[p.c]!));
+      for (let k = 0; k < 2; k++) {
+        o.position.set(p.x, p.y, p.z); o.rotation.set((r() - 0.5) * 0.6, r() * 6.28, (r() - 0.5) * 0.6); o.scale.set(1, 0.7 + r() * 0.4, 0.5); o.updateMatrix();
+        leaves.setMatrixAt(i * 2 + k, o.matrix);
+      }
+    });
+    for (const m of [stems, heads, leaves]) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; }
+    return [stems, heads, leaves];
+  }, [world, plan, wind]);
+  useFrame(() => { wind.value = world.t; });
+  useEffect(() => () => meshes.forEach((m) => { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); }), [meshes]);
+  return <>{meshes.map((m, i) => <primitive key={i} object={m} />)}</>;
+}
+
+// ------------------------------------------------------------------ butterfly
+function wingTexture() {
+  return canvasTex(128, (g, s) => {
+    g.clearRect(0, 0, s, s);
+    // a swallowtail-ish wing: warm orange with black veins and a white-spotted black border
+    g.fillStyle = "#e9892a";
+    g.beginPath(); g.moveTo(2, s / 2); g.bezierCurveTo(s * 0.3, -s * 0.1, s * 1.05, s * 0.05, s * 0.98, s * 0.45); g.bezierCurveTo(s * 0.9, s * 0.8, s * 0.35, s * 1.05, 2, s / 2); g.fill();
+    g.strokeStyle = "#1c130c"; g.lineWidth = s * 0.07; g.stroke();
+    g.lineWidth = s * 0.018;
+    for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(4, s / 2); g.lineTo(s * (0.55 + i * 0.07), s * (0.12 + i * 0.15)); g.stroke(); }
+    g.fillStyle = "#fbf4e4";
+    for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(s * (0.62 + Math.sin(i * 0.7) * 0.3), s * (0.2 + i * 0.075), s * 0.018, 0, 7); g.fill(); }
+  });
+}
+function Butterfly({ world, plan }: { world: World; plan: MarketPlan }) {
   const ref = useRef<THREE.Group>(null);
-  const wings = useRef<THREE.Mesh[]>([]);
+  const wings = useRef<(THREE.Group | null)[]>([]);
+  const phase = useRef(0);
   const parts = useMemo(() => {
-    const body = new THREE.MeshStandardMaterial({ color: "#1f6f8a", metalness: 0.5, roughness: 0.3, emissive: "#05202a" });
-    const wing = new THREE.MeshStandardMaterial({ color: "#dff3ff", transparent: true, opacity: 0.35, side: THREE.DoubleSide, roughness: 0.2, metalness: 0.2, depthWrite: false });
-    return { body, wing };
+    const body = new THREE.MeshStandardMaterial({ color: "#1b140e", roughness: 0.6 });
+    const map = wingTexture();
+    const wing = new THREE.MeshStandardMaterial({ map, transparent: true, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.7 });
+    const fore = new THREE.PlaneGeometry(0.05, 0.04); fore.translate(0.025, 0, 0.006);
+    const hind = new THREE.PlaneGeometry(0.036, 0.032); hind.translate(0.018, 0, -0.014);
+    return { body, wing, map, fore, hind };
   }, []);
-  useFrame(() => {
+  useEffect(() => () => { parts.body.dispose(); parts.wing.dispose(); parts.map.dispose(); parts.fore.dispose(); parts.hind.dispose(); }, [parts]);
+  useFrame((_, dtRaw) => {
     const g = ref.current;
     if (!g) return;
     const t = world.t;
-    const d = dragonfly(t);
-    g.visible = d.visible && t < M71.s3 + 2;
+    const b = butterfly(t);
+    g.visible = b.visible && t < M71.s3 + 2;
     if (!g.visible) return;
-    const [x, z] = toWorld(plan, d.u, d.v);
-    g.position.set(x, groundY(plan, world.height, x, z) + d.h, z);
-    g.rotation.y = yawOf(plan, Math.cos(d.yaw), Math.sin(d.yaw));
-    const flap = Math.sin(t * 95) * 0.55;
-    wings.current.forEach((w, i) => { w.rotation.z = (i % 2 ? -1 : 1) * (0.15 + flap * (i < 2 ? 1 : 0.8)); });
+    const [x, z] = toWorld(plan, b.u, b.v);
+    g.position.set(x, groundY(plan, world.height, x, z) + b.h, z);
+    g.rotation.set(0, yawOf(plan, Math.cos(b.yaw), Math.sin(b.yaw)), 0);
+    // body pitches up slightly in flight; on the flower it sits level
+    g.rotateX(-0.25 * (1 - b.landed));
+    phase.current += Math.min(0.05, dtRaw) * b.flap * Math.PI * 2;
+    // flying: full strokes; perched: wings mostly closed upward, slowly opening
+    const stroke = Math.sin(phase.current);
+    const open = b.landed > 0.5 ? 1.25 - (0.5 + 0.5 * stroke) * 0.9 : 0.35 + stroke * 0.95;
+    wings.current.forEach((w, i) => { if (w) w.rotation.z = (i % 2 ? -1 : 1) * open; });
   });
   return (
-    <group ref={ref} visible={false} scale={1}>
-      <mesh material={parts.body} rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.02]}><cylinderGeometry args={[0.004, 0.0025, 0.07, 6]} /></mesh>
-      <mesh material={parts.body} position={[0, 0, 0.02]}><sphereGeometry args={[0.008, 8, 6]} /></mesh>
+    <group ref={ref} visible={false}>
+      <mesh material={parts.body} rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.0028, 0.0022, 0.03, 6]} /></mesh>
+      <mesh material={parts.body} position={[0, 0.001, 0.017]}><sphereGeometry args={[0.0035, 8, 6]} /></mesh>
       {[0, 1, 2, 3].map((i) => (
-        <group key={i} position={[0, 0.004, i < 2 ? 0.012 : 0.0]}>
-          <mesh ref={(m) => { if (m) wings.current[i] = m; }} material={parts.wing} position={[(i % 2 ? -1 : 1) * 0.024, 0, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-            <planeGeometry args={[0.046, 0.011]} />
-          </mesh>
+        <group key={i} ref={(el) => { wings.current[i] = el; }}>
+          <mesh material={parts.wing} geometry={i < 2 ? parts.fore : parts.hind} rotation={[-Math.PI / 2, 0, 0]} scale={[i % 2 ? -1 : 1, 1, 1]} />
         </group>
       ))}
     </group>
@@ -312,14 +411,28 @@ function Dragonfly({ world, plan }: { world: World; plan: MarketPlan }) {
 }
 
 // ------------------------------------------------------------------ cast + stall + houses
-interface Rig { model: THREE.Object3D; bones: FarmerBones; hipsRest: THREE.Vector3 | null; anim: FarmerAnimator }
-function buildRig(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, h: number, offset: number): Rig {
+interface Rig {
+  model: THREE.Object3D;
+  bones: CastBones;
+  anim: CastAnimator;
+  /** lowest foot joint height above the character's origin in the stance */
+  footRest: number;
+  /** armature units per metre (for hip offsets) */
+  upm: number;
+}
+function buildRig(id: CastId, gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, h: number, phase: number, donor: { clip: THREE.AnimationClip; rest: RestMap } | null): Rig {
   const model = skeletonClone(gltf.scene);
   model.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+    // sharper skin/cloth texels at oblique angles (cheap; textures are 1k)
+    for (const mat of (Array.isArray(m.material) ? m.material : [m.material]) as THREE.MeshStandardMaterial[]) {
+      for (const tex of [mat.map, mat.normalMap, mat.roughnessMap]) if (tex && tex.anisotropy < 8) { tex.anisotropy = 8; tex.needsUpdate = true; }
+    }
   });
+  // faces bound to the neck bone are what squashed them whenever the head turned
+  fixHeadWeights(model);
   model.scale.setScalar(1);
   model.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(model);
@@ -328,9 +441,30 @@ function buildRig(gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip
   model.updateMatrixWorld(true);
   const bb2 = new THREE.Box3().setFromObject(model);
   model.position.y = -bb2.min.y;
-  const bones = findFarmerBones(model);
-  return { model, bones, hipsRest: bones.Hips ? bones.Hips.position.clone() : null, anim: new FarmerAnimator(model, gltf.animations, offset) };
+  model.updateMatrixWorld(true);
+  const bones = findCastBones(model);
+  const rest = restOf(model);
+  const names = new Map<string, string>();
+  model.traverse((o) => { if ((o as THREE.Bone).isBone) names.set(o.name.replace(/^mixamorig:?/i, ""), o.name); });
+  const own = (re: RegExp) => gltf.animations.find((c) => re.test(c.name) && c.tracks.length) ?? null;
+  const ownWalk = own(/walk/i), ownRun = own(/run/i);
+  const walk = ownWalk ? cleanClip(ownWalk) : donor ? retargetClip(donor.clip, donor.rest, rest, names) : null;
+  const run = CAN_RUN[id] && ownRun ? cleanClip(ownRun) : null;
+  // natural stance from the bind pose (not an average of locomotion frames)
+  poseStance(model, bones);
+  const stance = snapshotClip(model, `${id}-stance`);
+  model.updateMatrixWorld(true);
+  const footRest = lowestFoot(bones);
+  const hips = bones.Hips;
+  const hipWorld = hips ? hips.getWorldPosition(new THREE.Vector3()).y : h * 0.52;
+  const ws = hips?.parent ? hips.parent.getWorldScale(new THREE.Vector3()).y : 1;
+  // stride per cycle (two steps) scales with leg length; the run stride comes from the children's run clip
+  const walkStride = 1.37 * hipWorld;
+  const runStride = run ? run.duration * 2.6 * (hipWorld / 0.62) : walkStride;
+  const anim = new CastAnimator(model, stance, walk, run, walkStride, runStride, phase);
+  return { model, bones, anim, footRest: Number.isFinite(footRest) ? footRest : 0, upm: ws > 1e-6 ? 1 / ws : 1 };
 }
+
 function staticModel(gltf: { scene: THREE.Object3D }, width: number) {
   const m = gltf.scene.clone(true);
   m.traverse((o) => { const x = o as THREE.Mesh; if (x.isMesh) { x.castShadow = true; x.receiveShadow = true; } });
@@ -346,33 +480,6 @@ function staticModel(gltf: { scene: THREE.Object3D }, width: number) {
   return m;
 }
 
-const _aq = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _goal = new THREE.Vector3();
-/** Rotates `bone` (world-space delta, weighted) so bone→child points along `dir`. */
-function aimAlong(bone: THREE.Bone | undefined, child: THREE.Bone | undefined, dir: THREE.Vector3, w: number) {
-  if (!bone || !child || !bone.parent || w <= 0) return;
-  bone.updateWorldMatrix(true, true);
-  bone.getWorldPosition(_a);
-  child.getWorldPosition(_b);
-  _c.subVectors(_b, _a).normalize();
-  _aq.setFromUnitVectors(_c, _d.copy(dir).normalize());
-  _aq.slerp(new THREE.Quaternion(), 1 - w);
-  bone.parent.getWorldQuaternion(_pq);
-  const inv = _pq.clone().invert();
-  const local = _pq.clone().premultiply(_aq).premultiply(inv);
-  bone.quaternion.premultiply(local).normalize();
-  bone.updateWorldMatrix(false, true);
-}
-
-function poseOf(c: CastPose, t: number, seed: number): FarmerPose {
-  // talking: the head rides the syllables of the recorded line (these models have no jaw or face morphs)
-  const nod = c.talk * (0.05 + 0.04 * Math.sin(t * 17 + seed));
-  return {
-    seat: 0, sandal: 0, sandalPhase: 0, pick: 0, pickPhase: 0, pickMotion: 0,
-    look: c.look, surprise: c.surprise, headYaw: c.headYaw, headPitch: c.headPitch + nod - c.talk * 0.03,
-    idleT: t + seed * 10, seed,
-  } as FarmerPose;
-}
-
 function MarketModels({ world, plan }: { world: World; plan: MarketPlan }) {
   const g = {
     mother: useGLTF(URL.mother, false), boy: useGLTF(URL.boy, false), girl: useGLTF(URL.girl, false),
@@ -382,7 +489,10 @@ function MarketModels({ world, plan }: { world: World; plan: MarketPlan }) {
   const houseG = useGLTF(HOUSE_URL, false);
   const rigs = useMemo(() => {
     const out = {} as Record<CastId, Rig>;
-    (Object.keys(g) as CastId[]).forEach((id, i) => { out[id] = buildRig(g[id], CAST_HEIGHT[id], i * 0.37); });
+    // the mother's Walking clip is the donor for rigs that ship only a run cycle (the children)
+    const donorWalk = g.mother.animations.find((c) => /walk/i.test(c.name)) ?? null;
+    const donor = donorWalk ? { clip: donorWalk, rest: restOf(g.mother.scene) } : null;
+    (Object.keys(g) as CastId[]).forEach((id, i) => { out[id] = buildRig(id, g[id], CAST_HEIGHT[id], i * 0.37, donor); });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [g.mother, g.boy, g.girl, g.seller, g.farmer]);
@@ -415,12 +525,16 @@ function MarketModels({ world, plan }: { world: World; plan: MarketPlan }) {
     if (world.marketIntro) world.marketIntro.ready = true;
     return () => { for (const r of Object.values(rigs)) r.anim.dispose(); };
   }, [rigs, world]);
+  const goal = useMemo(() => ({ point: new THREE.Vector3(), reach: new THREE.Vector3() }), []);
   useFrame((_, dtRaw) => {
     if (!active(world)) return;
     const t = world.t;
     const dt = Math.min(0.05, dtRaw);
     const onGround = t < M71.s8 + 0.2;
     const cast = castAt(plan, t, world.height);
+    const fly = butterfly(t);
+    const [fx, fz] = toWorld(plan, fly.u, fly.v);
+    const flyW = new THREE.Vector3(fx, groundY(plan, world.height, fx, fz) + fly.h, fz);
     (Object.keys(rigs) as CastId[]).forEach((id, i) => {
       const grp = groups.current[id];
       if (!grp) return;
@@ -428,31 +542,31 @@ function MarketModels({ world, plan }: { world: World; plan: MarketPlan }) {
       if (!onGround) return;
       const c = cast[id], r = rigs[id];
       const [x, z] = toWorld(plan, c.u, c.v);
-      grp.position.set(x, groundY(plan, world.height, x, z), z);
+      const gy = groundY(plan, world.height, x, z);
+      grp.position.set(x, gy, z);
       grp.rotation.y = yawOf(plan, Math.cos(c.face), Math.sin(c.face));
-      r.anim.update(dt, c.walk, Math.min(2.2, c.pace * (CLIP_SPEED[id] > 2 ? 1 : 1)));
-      applyFarmerPose(r.bones, grp, poseOf(c, t, i * 0.31), r.hipsRest);
       grp.updateMatrixWorld(true);
-      // pointing (the boy) and reaching for the dragonfly (the children)
-      if (c.point > 0 || c.reach > 0) {
-        const hand = r.bones.RightHand, fore = r.bones.RightForeArm, arm = r.bones.RightArm;
-        if (c.point > 0) {
-          const s = castSky(world, plan, c);
-          aimAlong(arm, fore, s, c.point);
-          aimAlong(fore, hand, s, c.point);
-        } else if (hand && arm) {
-          const d = dragonfly(t);
-          const [dx, dz] = toWorld(plan, d.u, d.v);
-          _goal.set(dx, groundY(plan, world.height, dx, dz) + d.h, dz);
-          arm.getWorldPosition(_a);
-          const dir = _goal.clone().sub(_a);
-          aimAlong(arm, fore, dir, c.reach * 0.6);
-          aimAlong(fore, hand, dir, c.reach * 0.6);
-        }
+      r.anim.update(dt, { speed: c.speed, turn: c.turn });
+      grp.updateMatrixWorld(true);
+      let pointGoal: THREE.Vector3 | null = null;
+      if (c.point > 0) {
+        if (c.pointAt === "sky") { const p = world.player.pos; pointGoal = goal.point.set(p.x, p.y, p.z); }
+        else pointGoal = goal.point.copy(flyW);
       }
-      r.anim.guard();
+      const L: CastLayers = {
+        lookYaw: c.headYaw, lookPitch: c.headPitch, lookUp: c.look, talk: c.talk, idleT: t + i * 3.1, seed: i * 0.31,
+        surprise: c.surprise, happy: c.happy, point: c.point, pointGoal, reach: c.reach, reachGoal: c.reach > 0 ? goal.reach.copy(flyW) : null, walk: c.walk,
+      };
+      applyCastBody(r.bones, grp, L, r.upm);
+      applyCastArms(r.bones, grp, L);
+      grp.updateMatrixWorld(true);
+      // keep the supporting foot on the ground (not while running, which has a real flight phase)
+      const k = 1 - Math.min(1, Math.max(0, (c.speed - 1.3) / 0.6));
+      if (k > 0) { grp.position.y = gy + groundCorrection(r.bones, gy, r.footRest) * k; grp.updateMatrixWorld(true); }
+      guardPose(r.model, () => r.anim.start());
     });
   });
+
   return (
     <>
       <primitive object={set} />
@@ -464,10 +578,3 @@ function MarketModels({ world, plan }: { world: World; plan: MarketPlan }) {
     </>
   );
 }
-
-function castSky(world: World, plan: MarketPlan, c: CastPose) {
-  const p = world.player.pos;
-  const [x, z] = toWorld(plan, c.u, c.v);
-  return new THREE.Vector3(p.x - x, p.y - (world.height(x, z) + 1.0), p.z - z);
-}
-
