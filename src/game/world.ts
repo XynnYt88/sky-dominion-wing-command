@@ -4591,9 +4591,17 @@ export class World {
     void dt;
   }
 
+  private safeCarrierAlt(x: number, y: number, z: number, onDeck: boolean): number {
+    if (onDeck) return y;
+    const here = Math.max(0, this.height(x, z));
+    const ahead = Math.max(0, this.height(x, z + 380));
+    return Math.max(y, Math.max(here, ahead) + 150);
+  }
+
   placeCarrierFormation(ct: number) {
     const pPose = carrierPlayerPose(ct);
-    this.player.pos.set(pPose.x, pPose.y, pPose.z);
+    const py = this.safeCarrierAlt(pPose.x, pPose.y, pPose.z, pPose.onDeck);
+    this.player.pos.set(pPose.x, py, pPose.z);
     this.player.q.setFromEuler(new THREE.Euler(pPose.pitch, pPose.yaw, pPose.bank, "YXZ"));
     this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
     this.player.speed = pPose.speed;
@@ -4602,13 +4610,14 @@ export class World {
     for (const e of this.ents) {
       if (e.team !== "friend" || !e.wing || !e.alive) continue;
       const wPose = carrierWingPose(wi, ct);
-      e.pos.set(wPose.x, wPose.y, wPose.z);
+      const wy = this.safeCarrierAlt(wPose.x, wPose.y, wPose.z, wPose.onDeck);
+      e.pos.set(wPose.x, wy, wPose.z);
       e.q.setFromEuler(new THREE.Euler(wPose.pitch, wPose.yaw, wPose.bank, "YXZ"));
       e.dir.set(0, 0, 1).applyQuaternion(e.q);
       e.speed = wPose.speed;
       wi++;
     }
-    return pPose;
+    return { ...pPose, y: py };
   }
 
   stepCarrierCine(dt: number) {
@@ -4641,14 +4650,18 @@ export class World {
     }
 
     const cam = carrierCameraPose(ct);
+    const rawPose = carrierPlayerPose(ct);
+    const liftY = pPose.y - rawPose.y;
     this.cineCam = {
-      pos: new THREE.Vector3(cam.px, cam.py, cam.pz),
-      look: new THREE.Vector3(cam.lx, cam.ly, cam.lz),
+      pos: new THREE.Vector3(cam.px, cam.py + liftY, cam.pz),
+      look: new THREE.Vector3(cam.lx, cam.ly + (cam.lz > START_Z + 40 ? liftY : liftY * 0.15), cam.lz),
       fov: cam.fov,
       exact: cam.exact,
     };
 
     if (ct >= CARRIER_CINE.len) {
+      this.player.q.setFromEuler(new THREE.Euler(-0.08, 0, 0, "YXZ"));
+      this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
       this.carrierCine.done = true;
       this.cineCam = null;
       this.status = "play";
@@ -4662,6 +4675,8 @@ export class World {
     if (!this.carrierCine || this.status !== "intro") return;
     this.t = this.pre + CARRIER_CINE.len;
     this.placeCarrierFormation(CARRIER_CINE.len);
+    this.player.q.setFromEuler(new THREE.Euler(-0.08, 0, 0, "YXZ"));
+    this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
     this.carrierCine.done = true;
     this.cineCam = null;
     this.status = "play";

@@ -8,7 +8,7 @@ export interface JetCinePose {
   x: number;
   y: number;
   z: number;
-  pitch: number; // +upnose in game convention (pitch X rotation negated? We match world.ts Euler YXZ: negative pitch = nose up)
+  pitch: number; // +upnose in game convention (world.ts Euler YXZ: negative pitch = nose up)
   yaw: number;
   bank: number;
   speed: number;
@@ -37,7 +37,7 @@ export const CARRIER_CINE = {
   s5End: 15.8,  // Scene 5: Squadron 1, 2, 3 sequential takeoff
   s6End: 18.8,  // Scene 6: Front camera view with aircraft carrier visible in background
   len: 22.0,    // Scene 7: Player flies into camera, fills screen, seamless transition into play
-  deckY: 13.0,
+  deckY: 11.4,  // Seated cleanly on USS Nimitz GLB flight deck (y ≈ 10.5 m) with landing gear clearance
   deckStartZ: START_Z - 58,
   bowZ: START_Z + 96,
   // Sequential wingman deck launch times (never simultaneous)
@@ -102,22 +102,25 @@ export function carrierPlayerPose(t: number): JetCinePose {
   }
 
   // Airborne climb from t = 8.1 through end of Scene 7 (22.0)
+  // Keep horizontal climb-out compact (~580 m ahead of the bow) so:
+  //   1) CVN Resolute stays BIG and clearly visible behind the jet in Scene 6, AND
+  //   2) the jet stays well clear of distant mountains/volcanoes (e.g. Mount Ashkar on Mission 7).
   const airT = t - rollEnd;
-  const z = bowZ + airT * 112 + Math.pow(airT, 1.15) * 6;
-  const climbPitch = -lerp(0.14, 0.26, smooth(airT / 2.2)) * (1 - 0.55 * smooth((t - 15.0) / 5.5));
-  const y = deckY + Math.pow(Math.max(0, airT), 1.35) * 14.5;
+  const z = bowZ + airT * 40 + Math.pow(airT, 1.06) * 2.2;
+  const climbPitch = -lerp(0.16, 0.28, smooth(airT / 2.2)) * (1 - 0.55 * smooth((t - 15.0) / 5.5));
+  const y = deckY + Math.pow(Math.max(0, airT), 1.32) * 14.0;
   // Gentle banking arc during Scene 4/6 so the pass feels alive, settling straight for gameplay hand-off
   const bankFade = 1 - smooth((t - 18.6) / 2.0);
   const bank = Math.sin(clamp01((airT - 1.2) / 5.0) * Math.PI) * 0.14 * bankFade;
   const gear = 1 - smooth((airT - 0.6) / 1.4);
   return {
-    x: Math.sin(clamp01((airT - 1.0) / 7.0) * Math.PI) * 14 * bankFade,
-    y: Math.min(y, 520),
+    x: Math.sin(clamp01((airT - 1.0) / 7.0) * Math.PI) * 12 * bankFade,
+    y: Math.min(y, 460),
     z,
     pitch: climbPitch,
     yaw: 0,
     bank,
-    speed: Math.min(185, lerp(148, 178, smooth(airT / 4.0))),
+    speed: Math.min(172, lerp(148, 166, smooth(airT / 4.0))),
     onDeck: false,
     thrust: 1.0,
     gear,
@@ -147,7 +150,7 @@ export function carrierWingPose(index: number, t: number): JetCinePose {
     const turnAngle = lerp(-0.55, 0.35, u);
     const arcX = -26 + Math.sin(u * Math.PI * 0.92) * 32;
     const arcZ = START_Z + 18 + Math.cos(u * Math.PI * 0.75) * 44;
-    const arcY = deckY + 26 + Math.sin(u * Math.PI) * 14;
+    const arcY = deckY + 24 + Math.sin(u * Math.PI) * 14;
     if (t < CARRIER_CINE.s1End + 1.0) {
       return {
         x: arcX,
@@ -167,7 +170,6 @@ export function carrierWingPose(index: number, t: number): JetCinePose {
   // Waiting on deck before their staggered launch slot
   if (t < launchT) {
     const preSpool = smooth((t - (launchT - 1.4)) / 1.4);
-    // Squadron 1 rolls back to catapult taxi position before launch
     const startX = index === 0 ? -9.5 : slot.x;
     const startZ = index === 0 ? START_Z - 72 : slot.z;
     return {
@@ -206,23 +208,23 @@ export function carrierWingPose(index: number, t: number): JetCinePose {
     };
   }
 
-  // Airborne sequential climb with unique echelon formation offsets & banking
+  // Airborne sequential climb with compact echelon formation spacing & banking
   const airT = elapsed - rollDur;
-  const echelonX = [-36, 36, 0][Math.min(index, 2)]!;
-  const echelonY = [10, 8, 22][Math.min(index, 2)]!;
+  const echelonX = [-32, 32, 0][Math.min(index, 2)]!;
+  const echelonY = [10, 8, 20][Math.min(index, 2)]!;
   const bankSign = index === 0 ? 1 : index === 1 ? -1 : 0.45;
   const bankAmt = Math.sin(clamp01(airT / 2.8) * Math.PI) * 0.34 * bankSign;
-  const climbY = deckY + Math.pow(airT, 1.32) * (14.5 + index * 1.4) + echelonY * smooth(airT / 3.5);
+  const climbY = deckY + Math.pow(airT, 1.28) * (13.5 + index * 1.3) + echelonY * smooth(airT / 3.5);
   const spreadX = lerp(startX * 0.4, echelonX, smooth(airT / 3.2));
-  const z = bowZ + airT * (108 + (2 - index) * 4);
+  const z = bowZ + airT * (38 + (2 - index) * 3);
   return {
     x: spreadX,
-    y: Math.min(climbY, 540),
+    y: Math.min(climbY, 470),
     z,
     pitch: -lerp(0.18, 0.24, smooth(airT / 2.0)) * (1 - 0.4 * smooth(airT / 6.0)),
     yaw: bankSign * Math.sin(clamp01(airT / 2.5) * Math.PI) * 0.14,
     bank: bankAmt,
-    speed: Math.min(182, lerp(145, 174, smooth(airT / 3.0))),
+    speed: Math.min(170, lerp(145, 162, smooth(airT / 3.0))),
     onDeck: false,
     thrust: 1.0,
     gear: 1 - smooth((airT - 0.5) / 1.3),
@@ -238,30 +240,30 @@ export function carrierCameraPose(t: number): CamCinePose {
   if (scene === 1) {
     // Scene 1: Wide orbiting establishing shot framing the carrier deck & full squadron formation
     const u = smooth(t / CARRIER_CINE.s1End);
-    const angle = lerp(-0.85, -0.32, u);
-    const radius = lerp(112, 92, u);
+    const angle = lerp(-0.78, -0.28, u);
+    const radius = lerp(104, 86, u);
     return {
       px: Math.sin(angle) * radius,
-      py: deckY + lerp(32, 24, u),
+      py: deckY + lerp(30, 22, u),
       pz: START_Z - 38 + Math.cos(angle) * radius,
       lx: 0,
       ly: deckY + 8,
       lz: START_Z - 48,
-      fov: lerp(58, 52, u),
+      fov: lerp(56, 50, u),
       exact: true,
     };
   }
 
   if (scene === 2) {
-    // Scene 2: Front-facing cinematic angle of the player's actual selected jet, carrier clearly behind
+    // Scene 2: Front-facing hero angle of the player's actual selected jet, carrier clearly behind
     const u = smooth((t - CARRIER_CINE.s1End) / (CARRIER_CINE.s2End - CARRIER_CINE.s1End));
     return {
-      px: lerp(14, 5.5, u),
-      py: deckY + lerp(5.2, 3.6, u),
-      pz: player.z + lerp(38, 22, u),
+      px: lerp(12, 4.8, u),
+      py: deckY + lerp(6.0, 4.4, u),
+      pz: player.z + lerp(30, 19, u),
       lx: player.x,
-      ly: player.y + 1.2,
-      lz: player.z - 25, // carrier deck & island anchored behind the jet
+      ly: player.y + 1.4,
+      lz: player.z - 28,
       fov: lerp(46, 40, u),
       exact: true,
     };
@@ -271,9 +273,9 @@ export function carrierCameraPose(t: number): CamCinePose {
     // Scene 3: Low deck-edge tracking shot watching the player accelerate & leave the bow ramp
     const u = smooth((t - CARRIER_CINE.s2End) / (CARRIER_CINE.s3End - CARRIER_CINE.s2End));
     return {
-      px: lerp(28, 34, u),
-      py: deckY + lerp(5, 14, u),
-      pz: lerp(player.z + 24, player.z - 18, u),
+      px: lerp(26, 32, u),
+      py: deckY + lerp(6, 14, u),
+      pz: lerp(player.z + 22, player.z - 16, u),
       lx: player.x,
       ly: player.y + 2,
       lz: player.z + 18,
@@ -286,13 +288,13 @@ export function carrierCameraPose(t: number): CamCinePose {
     // Scene 4: Stationary camera at a fixed bow-side spot, rotating smoothly to track the climbing jet + cinematic zoom
     const u = smooth((t - CARRIER_CINE.s3End) / (CARRIER_CINE.s4End - CARRIER_CINE.s3End));
     return {
-      px: 52,
+      px: 48,
       py: deckY + 22,
-      pz: CARRIER_CINE.bowZ + 62,
+      pz: CARRIER_CINE.bowZ + 52,
       lx: player.x,
       ly: player.y + 1.5,
       lz: player.z,
-      fov: lerp(58, 38, u), // deliberate cinematic zoom
+      fov: lerp(58, 36, u), // deliberate cinematic zoom
       exact: true,
     };
   }
@@ -300,30 +302,30 @@ export function carrierCameraPose(t: number): CamCinePose {
   if (scene === 5) {
     // Scene 5: Deck-to-air vantage showcasing staggered launches of Squadrons 1, 2, 3
     const u = smooth((t - CARRIER_CINE.s4End) / (CARRIER_CINE.s5End - CARRIER_CINE.s4End));
-    const focusZ = lerp(START_Z - 20, CARRIER_CINE.bowZ + 140, u);
+    const focusZ = lerp(START_Z - 20, CARRIER_CINE.bowZ + 110, u);
     return {
-      px: lerp(-46, -34, u),
-      py: deckY + lerp(28, 42, u),
+      px: lerp(-44, -32, u),
+      py: deckY + lerp(28, 40, u),
       pz: lerp(START_Z - 4, CARRIER_CINE.bowZ + 18, u),
       lx: 0,
-      ly: deckY + lerp(12, 36, u),
+      ly: deckY + lerp(12, 34, u),
       lz: focusZ,
-      fov: lerp(56, 60, u),
+      fov: lerp(56, 58, u),
       exact: true,
     };
   }
 
   if (scene === 6) {
-    // Scene 6: Front-facing camera ahead of climbing player jet, CVN Resolute + launching squadron visible behind
+    // Scene 6: Hero front-facing camera ahead of climbing player jet, CVN Resolute & launching squadron BIG behind
     const u = smooth((t - CARRIER_CINE.s5End) / (CARRIER_CINE.s6End - CARRIER_CINE.s5End));
     return {
-      px: player.x + lerp(12, 8, u),
-      py: player.y + lerp(3.5, 2.0, u),
-      pz: player.z + lerp(34, 28, u),
-      lx: player.x * 0.6,
-      ly: player.y - 6,
-      lz: player.z - 220, // pull gaze back through the player jet to the carrier & trailing squadron
-      fov: lerp(52, 48, u),
+      px: player.x + lerp(9, 6, u),
+      py: player.y + lerp(2.2, 1.4, u),
+      pz: player.z + lerp(24, 19, u),
+      lx: player.x * 0.5,
+      ly: player.y - 4,
+      lz: START_Z - 10, // frame player jet directly in front of the carrier & climbing wingmen
+      fov: lerp(54, 50, u),
       exact: true,
     };
   }
@@ -334,26 +336,27 @@ export function carrierCameraPose(t: number): CamCinePose {
   if (el < passAt) {
     const u = easeIn(el / passAt);
     return {
-      px: lerp(player.x + 8, player.x, u),
-      py: lerp(player.y + 2.0, player.y + 0.3, u),
-      pz: lerp(player.z + 28, player.z + 1.8, u), // passes extremely close so jet hull fills screen
+      px: lerp(player.x + 6, player.x, u),
+      py: lerp(player.y + 1.4, player.y + 0.3, u),
+      pz: lerp(player.z + 19, player.z + 1.8, u), // passes extremely close so jet hull fills screen
       lx: player.x,
-      ly: player.y + 0.2,
-      lz: player.z - 120 * (1 - u),
-      fov: lerp(48, 66, u),
+      ly: player.y,
+      lz: player.z - 25,
+      fov: lerp(50, 62, u),
       exact: true,
     };
   }
-  // Immediately after the aircraft covers the camera, blend seamlessly out into gameplay chase view
+
+  // Post-pass settle behind the jet directly into gameplay chase camera
   const u = smooth((el - passAt) / (CARRIER_CINE.len - CARRIER_CINE.s6End - passAt));
   return {
     px: player.x,
-    py: player.y + lerp(2.2, 6.2, u),
-    pz: player.z - lerp(12, 22, u),
+    py: lerp(player.y + 0.3, player.y + 6.5, u),
+    pz: lerp(player.z + 1.8, player.z - 20, u),
     lx: player.x,
-    ly: player.y + 2,
-    lz: player.z + 40,
-    fov: lerp(74, 70, u),
+    ly: player.y + 1.4,
+    lz: player.z + 45,
+    fov: lerp(62, 60, u),
     exact: true,
   };
 }
