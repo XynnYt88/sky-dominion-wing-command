@@ -20,6 +20,8 @@ export interface ScatterCtx {
   roads: RoadIndex;
   /** 0.4 .. 1.1 quality density */
   density: number;
+  /** optional extra keep-out (e.g. the Missions 64–80 sugarcane plantation and its sight line) */
+  clear?: ((x: number, z: number) => boolean) | undefined;
 }
 
 export interface ChunkScatter {
@@ -170,6 +172,7 @@ export function scatterChunk(ctx: ScatterCtx, cx: number, cz: number): ChunkScat
       const pick = r(), sR = r(), yaw = r() * Math.PI * 2, vR = r(), tR = r(), uR = r();
       if (Math.abs(x) > half || Math.abs(z) > half) continue;
       if (m62 && inM62Clear(x, z, 30)) continue;
+      if (ctx.clear?.(x, z)) continue;
       const clear = clearing(spec, x, z);
       if (clear <= 0.02 && uR > 0.08) continue;
       const bam = bambooField(spec, x, z) * clear;

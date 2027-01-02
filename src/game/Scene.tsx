@@ -34,6 +34,7 @@ import { HuolieWorld } from "./HuolieWorld";
 import { JadeWorld } from "./jade/JadeWorld";
 import { TowerDefenseWorld } from "./TowerDefenseWorld";
 import { M62World } from "./m62/M62World";
+import { SugarcaneField } from "./sugarcane/SugarcaneField";
 import { WATER_HOLE } from "./m62/holes";
 import { isM62 } from "./m62-rules";
 import { inHuolieSettlement } from "./huolie-rules";
@@ -1297,6 +1298,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {isHuolieMap(map.id) && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} graphics={graphics} /></SafeBoundary>}
+      {world.caneIntro && <SafeBoundary name="sugarcane-field"><SugarcaneField world={world} plan={world.caneIntro.plan} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} fogColor={atm.fog} /></SafeBoundary>}
       {isM62(world.mission.id) && <SafeBoundary name="m62-world"><M62World world={world} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}

@@ -1107,3 +1107,24 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 .hud-timer.crit { color: #ff5b52; }
 .subtitle.td-subtitle { bottom: 26px; max-width: 58vw; font-size: 13px; padding: 5px 12px; }
 @media (max-height: 500px) { .subtitle.td-subtitle { bottom: 16px; max-width: 52vw; font-size: 11px; } }
+
+/* Mysterious pilot identification (A-M): thin line, small green node, tiny dark blurred portrait */
+.pilot-ident { position: relative; margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none; color: #9fffd0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.08em; z-index: 3; }
+.pilot-ident .pid-node { width: 7px; height: 7px; border-radius: 50%; background: #3dff9a; box-shadow: 0 0 6px #3dff9a, 0 0 12px rgba(61,255,154,.5); margin-left: 2px; animation: pid-pulse 2.4s ease-in-out infinite; }
+.pilot-ident .pid-line { width: 1px; height: 34px; margin-left: 5px; background: linear-gradient(#3dff9a, rgba(70,230,255,.55) 70%, transparent); }
+.pilot-ident .pid-body { display: flex; gap: 7px; align-items: center; margin-left: 5px; padding-left: 7px; border-left: 1px solid rgba(70,230,255,.35); }
+.pilot-ident .pid-portrait { position: relative; width: 30px; height: 36px; overflow: hidden; border: 1px solid rgba(61,255,154,.35); }
+.pilot-ident .pid-portrait svg { display: block; filter: blur(1.6px) brightness(.55) contrast(1.2); }
+.pilot-ident .pid-portrait.clear svg { filter: none; }
+.pilot-ident .pid-portrait::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.15), rgba(0,0,0,.75)); }
+.pilot-ident .pid-sweep { position: absolute; left: 0; right: 0; height: 6px; background: linear-gradient(transparent, rgba(110,255,220,.55), transparent); animation: pid-scan 2.8s linear infinite; z-index: 1; }
+.pilot-ident .pid-text { display: flex; flex-direction: column; line-height: 1.25; }
+.pilot-ident .pid-text small { font-size: 8px; color: #7fe9ff; opacity: .85; }
+.pilot-ident .pid-text b { font-size: 11px; font-weight: 600; color: #b8ffd9; text-shadow: 0 0 6px rgba(61,255,154,.55); }
+.pilot-ident .pid-rec { color: #5fbf95 !important; }
+.pilot-ident.scan-in { position: absolute; left: 24px; bottom: 18%; animation: pid-in .8s ease-out both; }
+@keyframes pid-scan { 0% { top: -6px; } 100% { top: 36px; } }
+@keyframes pid-pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes pid-in { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+@media (max-height: 420px) { .pilot-ident:not(.scan-in) { margin-top: 4px; transform: scale(.85); transform-origin: top left; } }
+@media (prefers-reduced-motion: reduce) { .pilot-ident .pid-sweep, .pilot-ident .pid-node { animation: none; } }

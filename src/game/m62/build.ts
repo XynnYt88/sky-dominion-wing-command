@@ -48,6 +48,8 @@ import {
   windMaterial,
   type M62Uniforms,
 } from "./materials";
+import { PlanarReflector } from "./reflection";
+import { buildPondLife, buildUpperRiver, type StreamPath } from "./water-life";
 
 /** ground mesh reaches this elliptical lake distance; the regular terrain is cut out inside HOLE_E */
 export const GROUND_E = 2.45;
@@ -80,6 +82,11 @@ export interface M62Set {
   shaftAxis: THREE.Vector3;
   grass: THREE.ShaderMaterial | null;
   particles: THREE.ShaderMaterial[];
+  /** the lake surface and its planar reflection (null when reflections are off) */
+  lake: THREE.Mesh | null;
+  reflector: PlanarReflector | null;
+  /** objects left out of the reflection pass */
+  reflHide: THREE.Object3D[];
   dispose: () => void;
 }
 
@@ -104,6 +111,8 @@ export function buildM62(
   const trackM = <T extends THREE.Material>(m: T) => (mats.push(m), m);
   const rand = mulberry32(6201);
 
+  // falls spray zone (x, z, top height, radius): filled in once the waterfall is laid out
+  const spray = new THREE.Vector4(0, 0, 0, 0);
   // ---------------------------------------------------------------- ground grid (shared by everything)
   const half = Math.max(L.rx, L.rz) * GROUND_E + 24;
   const seg = b.groundSeg;
@@ -206,7 +215,14 @@ export function buildM62(
     g.computeVertexNormals();
     g.computeBoundingSphere();
     const mat = trackM(
-      groundMaterial(u, opts.tier > 0, new THREE.Vector4(L.x, L.z, L.rx, L.rz), HOLE_E, GROUND_E),
+      groundMaterial(
+        u,
+        opts.tier > 0,
+        new THREE.Vector4(L.x, L.z, L.rx, L.rz),
+        HOLE_E,
+        GROUND_E,
+        spray,
+      ),
     );
     const mesh = new THREE.Mesh(g, mat);
     mesh.receiveShadow = b.shadows;
@@ -249,6 +265,7 @@ export function buildM62(
   }
   const impact = new THREE.Vector3(fallRows[fallRows.length - 1]!.p.x + 6, M62.waterY, L.z);
   const fallW = fallRows[fallRows.length - 1]!.w;
+  spray.set(impact.x - 10, L.z, yTop + 4, fallW * 1.1);
 
   const ribbon = (
     rows: Row[],
@@ -309,27 +326,46 @@ export function buildM62(
     m.name = `m62-waterfall-${layer}`;
     root.add(m);
   }
-  // plateau stream feeding the lip: water only ever descends toward the falls
+  // plateau river feeding the lip: it meanders between rocks and steps down in small cascades; water
+  // only ever descends toward the falls and always sits above the ground it runs over
+  const streamPath: StreamPath = { pts: [] };
   {
     const rows: Row[] = [];
-    const len = 220;
-    const n = 30;
+    const len = 240;
+    const n = opts.tier === 0 ? 30 : 44;
     let yPrev = yTop;
-    const pts: { x: number; y: number }[] = [];
+    const pts: { x: number; y: number; z: number; step: boolean }[] = [];
     for (let k = 0; k < n; k++) {
-      const x = crest.x - 6 - (k / (n - 1)) * len;
-      const y = Math.max(height(x, L.z) + 1.3, yPrev);
+      const s = k / (n - 1);
+      const x = crest.x - 6 - s * len;
+      // meander grows with distance from the lip, so the river meets the fall head-on
+      const z =
+        L.z + Math.sin(s * 7.5 + 0.6) * 16 * smoothstep(0.05, 0.35, s) + Math.sin(s * 17) * 3 * s;
+      const cascade = k > 3 && k % 7 === 0;
+      const y = Math.max(height(x, z) + 1.3, yPrev + (cascade ? 1.4 : 0.06));
       yPrev = y;
-      pts.push({ x, y });
+      pts.push({ x, y, z, step: cascade });
     }
     pts.reverse();
     let v = 0;
     pts.forEach((p, k) => {
-      if (k > 0) v += Math.hypot(p.x - pts[k - 1]!.x, p.y - pts[k - 1]!.y) / 4;
-      rows.push({ p: new THREE.Vector3(p.x, p.y, L.z), w: 20 + (k / (n - 1)) * 42, v, fall: 0 });
+      if (k > 0)
+        v +=
+          Math.hypot(p.x - pts[k - 1]!.x, p.y - pts[k - 1]!.y, p.z - pts[k - 1]!.z) /
+          (p.step || pts[k - 1]!.step ? 7 : 4);
+      const w = 20 + (k / (n - 1)) * 42;
+      rows.push({ p: new THREE.Vector3(p.x, p.y, p.z), w, v, fall: p.step ? 0.85 : 0 });
+      streamPath.pts.push({ x: p.x, y: p.y, z: p.z, w });
     });
     const m = new THREE.Mesh(
-      ribbon(rows, new THREE.Vector3(0, 1, 0), 0.4, new THREE.Vector3(), 1, 8),
+      ribbon(
+        rows,
+        new THREE.Vector3(0, 1, 0),
+        0.4,
+        new THREE.Vector3(),
+        1,
+        opts.tier === 0 ? 8 : 12,
+      ),
       trackM(fallMaterial(u, 3)),
     );
     m.renderOrder = 2;
@@ -338,6 +374,8 @@ export function buildM62(
   }
 
   // ---------------------------------------------------------------- lake
+  let reflector: PlanarReflector | null = null;
+  let lakeMesh: THREE.Mesh | null = null;
   {
     const ls = step * (opts.tier === 0 ? 3 : 2);
     const rx = L.rx * 1.35,
@@ -371,13 +409,18 @@ export function buildM62(
     g.setAttribute("aShore", new THREE.Float32BufferAttribute(S, 1));
     g.setIndex(I);
     g.computeBoundingSphere();
+    reflector =
+      b.reflSize > 0 && b.water > 0
+        ? new PlanarReflector(M62.waterY, b.reflSize, b.reflEvery)
+        : null;
     const m = new THREE.Mesh(
       g,
-      trackM(lakeMaterial(u, b.water, new THREE.Vector2(impact.x, impact.z))),
+      trackM(lakeMaterial(u, b.water, new THREE.Vector2(impact.x, impact.z), reflector?.uniforms)),
     );
     m.renderOrder = 1;
     m.name = "m62-lake";
     root.add(m);
+    lakeMesh = m;
   }
 
   // ---------------------------------------------------------------- particles (GPU-animated)
@@ -609,6 +652,7 @@ export function buildM62(
         }),
         u,
         `rock-${kind}`,
+        { spray },
       );
     matCache.set(key, m);
     mats.push(m);
@@ -844,7 +888,11 @@ export function buildM62(
         const y = hs(x, z);
         if (y >= target) {
           if (cliffArc(x, z) < 0.25 || y < 6) break;
-          if (Math.hypot(x - opts.cam2.x, z - opts.cam2.z) < 70 || Math.hypot(x - opts.cam1.x, z - opts.cam1.z) < 70) break;
+          if (
+            Math.hypot(x - opts.cam2.x, z - opts.cam2.z) < 70 ||
+            Math.hypot(x - opts.cam1.x, z - opts.cam1.z) < 70
+          )
+            break;
           const k = rand() < 0.5 ? 0 : 1;
           const s = lv === 1.0 ? 9 + rand() * 14 : 18 + rand() * 24;
           outItems[k]!.push(
@@ -1007,7 +1055,53 @@ export function buildM62(
     root.add(m);
   }
 
+  // ---------------------------------------------------------------- rocky mountain river + pond life
+  {
+    const river = buildUpperRiver({
+      u,
+      path: streamPath,
+      height: hs,
+      rockNormal: rockT.normalMap ?? null,
+      rand,
+      tier: opts.tier,
+      lip: new THREE.Vector3(crest.x, yTop, L.z),
+      fallW,
+    });
+    geos.push(...river.geos);
+    mats.push(...river.mats);
+    root.add(river.group);
+    const life = buildPondLife({
+      u,
+      rand,
+      tier: b.life,
+      waterY: M62.waterY,
+      depth: (x, z) => M62.waterY - hs(x, z),
+      lake: { x: L.x, z: L.z, rx: L.rx, rz: L.rz },
+      blocked,
+      impact,
+      rockNormal: rockT.normalMap ?? null,
+    });
+    geos.push(...life.geos);
+    mats.push(...life.mats);
+    root.add(life.group);
+  }
+
+  const reflHide: THREE.Object3D[] = [];
+  if (lakeMesh) reflHide.push(lakeMesh);
+  root.traverse((o) => {
+    if (
+      o instanceof THREE.Points ||
+      o.name === "m62-fish" ||
+      o.name === "m62-sunken-rocks" ||
+      o.name === "m62-grass"
+    )
+      reflHide.push(o);
+  });
+
   return {
+    lake: lakeMesh,
+    reflector,
+    reflHide,
     root,
     lods,
     sky,
@@ -1016,6 +1110,7 @@ export function buildM62(
     grass,
     particles,
     dispose: () => {
+      reflector?.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       texs.forEach((t) => t.dispose());

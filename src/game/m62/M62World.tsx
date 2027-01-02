@@ -42,6 +42,7 @@ export function M62World({
   const tier: 0 | 1 | 2 = budget.foliage >= 1 ? 2 : budget.foliage >= 0.6 ? 1 : 0;
   const key = JSON.stringify(budget);
   const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
 
   const set = useMemo(() => {
     const u = makeUniforms(sunDir, true);
@@ -95,6 +96,17 @@ export function M62World({
       for (const l of set.lods) l.update(camera.position, frustum, sphere);
       lastPos.copy(camera.position);
       lastDir.copy(camDir);
+    }
+
+    // planar lake reflection: only while the lake is near and on screen
+    if (set.reflector && set.lake) {
+      camera.updateMatrixWorld();
+      projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projView);
+      const bs = set.lake.geometry.boundingSphere;
+      const near = camera.position.distanceTo(bs ? bs.center : set.lake.position) < 3200;
+      const onScreen = bs ? frustum.intersectsSphere(bs) : true;
+      set.reflector.update(gl, scene, camera, set.reflHide, near && onScreen);
     }
 
     // god-ray shafts turn about their sun axis to face the camera

@@ -37,6 +37,7 @@ uniform float uBloom;
 uniform float uAo;
 uniform float uSsr;
 uniform float uDof;
+uniform float uCineDof; uniform float uFocus;
 uniform float uHeat;
 uniform float uLensFlare;
 uniform float uColorGrade;
@@ -114,6 +115,22 @@ void main(){
         acc += texture2D(tColor, suv).rgb; wsum += 1.0;
       }
       col = acc / wsum;
+    }
+  }
+
+  // Cinematic depth of field (authored shots): focus follows the subject, 8-tap disc bokeh
+  if (uHasDepth > 0.5 && uCineDof > 0.001) {
+    float fd = sky ? 1e5 : dist;
+    float coc = clamp(abs(fd - uFocus) / (fd * 0.55 + uFocus * 0.35 + 1.5), 0.0, 1.0) * uCineDof;
+    if (coc > 0.02) {
+      vec2 r = uTexel * 7.0 * coc;
+      vec3 acc = col; float ws = 1.0;
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7854 + 0.39;
+        vec2 suv = clamp(uv + vec2(cos(a), sin(a)) * r * (i < 4 ? 1.0 : 0.55), 0.001, 0.999);
+        acc += texture2D(tColor, suv).rgb; ws += 1.0;
+      }
+      col = mix(col, acc / ws, smoothstep(0.02, 0.35, coc));
     }
   }
 
@@ -283,6 +300,8 @@ export function CinematicPost({
         uAo: { value: 0 },
         uSsr: { value: 0 },
         uDof: { value: 0 },
+        uCineDof: { value: 0 },
+        uFocus: { value: 1000 },
         uHeat: { value: 0 },
         uLensFlare: { value: 0 },
         uColorGrade: { value: 0 },
@@ -375,6 +394,11 @@ export function CinematicPost({
     u["uAo"]!.value = config.ambientOcclusion === "high" ? 1.0 : config.ambientOcclusion === "low" ? 0.5 : 0;
     u["uSsr"]!.value = config.screenSpaceReflections === "high" ? 1.0 : config.screenSpaceReflections === "low" ? 0.45 : 0;
     u["uDof"]!.value = config.depthOfField ? 1 : 0;
+    // authored cinematic focus (e.g. the Missions 64–80 sugarcane flyby); off on Low post budgets
+    const cc = world.cineCam;
+    const cdof = world.status === "intro" && cc && cc.dof ? cc.dof * (config.depthOfField || config.fxQuality !== "low" ? 1 : 0) : 0;
+    u["uCineDof"]!.value = THREE.MathUtils.lerp(u["uCineDof"]!.value as number, cdof, Math.min(1, dt * 6));
+    if (cc?.focus) u["uFocus"]!.value = THREE.MathUtils.lerp(u["uFocus"]!.value as number, cc.focus, Math.min(1, dt * 8));
     u["uHeat"]!.value = config.heatDistortion && world.ab ? 1 : 0;
     u["uColorGrade"]!.value = config.colorGrading ? 1 : 0;
     u["uStylize"]!.value = world.mission.id === 62 ? 1 : 0;

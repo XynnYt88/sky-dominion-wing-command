@@ -30,6 +30,7 @@ import { jadeArchHit, jadeLakePoint } from "./jade-rules";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, riverLakeCentre, type HuolieSpec } from "./huolie-rules";
 import { towerDefenseConfig, type TowerDefenseConfig } from "./tower-defense-rules";
 import { TD_INTRO, TD_RADIO_LINES, tdCamera, tdPlayerPose } from "./tower-defense-cine";
+import { CANE_INTRO, caneAudioMix, caneCamera, caneJetPose, isCaneIntroMission, planCaneIntro, type CaneHandoff, type CanePlan } from "./sugarcane-cine";
 
 /** "mecha" = an enemy mecha on foot / in flight (Mission 40: MYTHIC-GYHU 34 vs the player's GRAUY-36). */
 export type Kind = "air" | "boss" | "bomber" | "ship" | "carrier" | "sam" | "transport" | "tower" | "shark" | "mecha" | "tank" | "shell";
@@ -256,7 +257,7 @@ export class World {
   shellCatch: { shell: Ent; tank: Ent; t0: number } | null = null;
   catchReadyAt = 0;
   /** Scripted camera for the urban cinematics (Scene uses it instead of the chase camera). */
-  cineCam: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; exact?: boolean; up?: THREE.Vector3 } | null = null;
+  cineCam: { pos: THREE.Vector3; look: THREE.Vector3; fov: number; exact?: boolean; up?: THREE.Vector3; focus?: number; dof?: number } | null = null;
   /** Mission 61 opening cinematic (tea farmer → four-jet flyover → solo hand-off); null when not playing. */
   /** Mission 61 opening state. `ready` is set by the renderer once the farmer model has loaded; until then (at most
    *  ~10 s) the clock holds at the first frame so the film never starts without him. */
@@ -386,6 +387,8 @@ export class World {
   defend: Ent | null = null;
   towerDefense: TowerDefenseConfig | null = null;
   tdIntro: { done: boolean } | null = null;
+  /** Missions 64–80 sugarcane-plantation flyby opening (replaces the older per-series intros) */
+  caneIntro: { plan: CanePlan; done: boolean } | null = null;
   carrier: Ent | null = null;
   bossSpawned = false;
   totalTargets = 0;
@@ -485,6 +488,23 @@ export class World {
       this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
       this.player.speed = p0.speed;
     }
+    // Missions 64–80: the sugarcane-plantation flyby replaces the old opening. The hand-off pose is exactly
+    // where each mission already started gameplay, so objectives, spawns and progression are unchanged.
+    if (isCaneIntroMission(this.mission.id) && !this.c2 && !this.takeoff) {
+      let h: CaneHandoff;
+      if (this.towerDefense) {
+        const e = tdPlayerPose(this.towerDefense, TD_INTRO.len, (x, z) => this.height(x, z));
+        h = { x: e.x, y: e.y, z: e.z, yaw: e.yaw, pitch: e.pitch, speed: e.speed };
+      } else {
+        const p = this.player;
+        h = { x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: Math.atan2(p.dir.x, p.dir.z), pitch: -Math.asin(Math.max(-1, Math.min(1, p.dir.y))), speed: Math.max(p.speed, 120) };
+      }
+      this.tdIntro = null;
+      this.caneIntro = { plan: planCaneIntro(this.mission.id, h, (x, z) => this.height(x, z), 0), done: false };
+      this.introLen = CANE_INTRO.len;
+      if (this.towerDefense) this.timeLeft = this.towerDefense.duration;
+      this.placeCaneJet(0);
+    }
     Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
 
     if (missionId === 23) { this.player.pos.set(0, 650, BASTION.startZ); this.player.speed = 160; this.wingOrder = "cover"; }
@@ -518,7 +538,8 @@ export class World {
     this.spawnWave(1);
     this.updateObjective();
     // the tea-farmer intro holds the mission briefing until the pilot actually has control
-    if (this.tdIntro) { this.stepTowerDefenseCine(0); }
+    if (this.caneIntro) { this.parkCaneWingmen(); this.stepCaneCine(0); }
+    else if (this.tdIntro) { this.stepTowerDefenseCine(0); }
     else if (!this.jadeIntro) this.trigger("start");
     else this.stepJadeCine(0);
   }
@@ -1013,6 +1034,7 @@ export class World {
     if (this.huolie && this.mission.cine === "bambooDive") this.stepHuolieCine(dt);
     if (this.jadeIntro) this.stepJadeCine(dt);
     if (this.towerDefense && this.tdIntro) this.stepTowerDefenseCine(dt);
+    if (this.caneIntro) this.stepCaneCine(dt);
     if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
     for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
     if (this.urban) this.drainUrbanEvents();
@@ -1029,8 +1051,9 @@ export class World {
     this.warn = this.missiles.some((m) => m.alive && m.owner === "enemy" && m.target === this.player);
     if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
     const m62a = this.towerDefense && isM62(this.towerDefense.missionId) ? this.m62Audio() : null;
-    const cine = this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : m62a?.cine;
-    sfx.update({ water: m62a?.water ?? 0, throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
+    const caneMix = this.caneIntro && this.status === "intro" && this.cineCam ? caneAudioMix(this.caneIntro.plan, this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : null;
+    const cine = caneMix ?? (this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : m62a?.cine);
+    sfx.update({ water: m62a?.water ?? 0, forest: caneMix?.forest ?? m62a?.forest ?? 0, throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
   }
 
   stepPlayer(dt: number) {
@@ -2932,7 +2955,7 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense")) {
+      if ((this.caneIntro && this.status === "intro") || (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense"))) {
         // Driven smoothly by stepHuolieCine / stepJadeCine during the scripted intros
         return;
       } else if (this.status === "play" && e.evade > 0) {
@@ -4350,15 +4373,98 @@ export class World {
   }
 
   /** Mission 62 cinematic sound: fly-by roar from the nearest jet and the waterfall's roar by distance. */
-  m62Audio(): { cine?: { engine: number; fly: number; pitch: number; ambience: number }; water: number } {
+  m62Audio(): { cine?: { engine: number; fly: number; pitch: number; ambience: number }; water: number; forest: number } {
     const crest = m62Spots(this.height).crest;
     if (this.status === "intro" && this.cineCam) {
       const jets = [this.player.pos, ...this.m62Squadron().map((e) => e.pos)];
       const mix = m62AudioMix(this.t, this.cineCam.pos, jets, crest);
-      return { cine: { engine: mix.engine, fly: mix.fly, pitch: 1 + mix.flyPan * 0.04, ambience: mix.breeze }, water: mix.water };
+      return { cine: { engine: mix.engine, fly: mix.fly, pitch: 1 + mix.flyPan * 0.04, ambience: mix.breeze }, water: mix.water, forest: 0.45 * (1 - mix.fly) };
     }
     const d = Math.hypot(this.player.pos.x - (crest.x + 30), this.player.pos.z - crest.z) + Math.max(0, this.player.pos.y - 200) * 0.6;
-    return { water: Math.max(0, 1 - d / 1400) ** 1.6 * 0.7 };
+    // river + waterfall bed, and the bamboo forest's birds when flying (or walking) low over the basin
+    const agl = this.player.pos.y - Math.max(0, this.height(this.player.pos.x, this.player.pos.z));
+    return { water: Math.max(0, 1 - d / 1400) ** 1.6 * 0.7, forest: Math.max(0, 1 - Math.max(0, agl - 30) / 260) * 0.5 };
+  }
+
+  /** Places the player jet on the flyby path (the existing selected aircraft model, nothing substituted). */
+  private placeCaneJet(t: number) {
+    const C = this.caneIntro;
+    if (!C) return;
+    const pose = caneJetPose(C.plan, t, this.height);
+    const p = this.player;
+    p.pos.set(pose.x, pose.y, pose.z);
+    p.q.setFromEuler(new THREE.Euler(pose.pitch, pose.yaw, pose.bank, "YXZ"));
+    p.dir.set(0, 0, 1).applyQuaternion(p.q);
+    p.bank = pose.bank;
+    p.speed = pose.speed;
+  }
+
+  /** Only the player's jet appears in the flyby: wingmen wait out of sight and join at the hand-off. */
+  private parkCaneWingmen() {
+    const C = this.caneIntro;
+    if (!C) return;
+    const k = C.plan.keys[0]!.p;
+    for (const e of this.ents) if (e.team === "friend" && e.wing && e.formation) e.pos.set(k[0] - C.plan.dir.x * 400 + e.formation.x * 3, k[1] - 150, k[2] - C.plan.dir.z * 400);
+  }
+
+  /** The exact gameplay chase placement for the current player pose (same formula as the Scene camera). */
+  private chasePlacement(): { pos: [number, number, number]; look: [number, number, number] } {
+    const p = this.player;
+    const pu = new THREE.Vector3(0, 1, 0).applyQuaternion(p.q);
+    const far = this.cam === "far";
+    const pos = p.pos.clone().addScaledVector(p.dir, -(far ? CHASE.farDistance : CHASE.distance)).addScaledVector(pu, far ? CHASE.farHeight : CHASE.height);
+    const look = p.pos.clone().addScaledVector(p.dir, CHASE.look).addScaledVector(pu, CHASE.lookUp);
+    return { pos: [pos.x, pos.y, pos.z], look: [look.x, look.y, look.z] };
+  }
+
+  /** Hand-off: the jet keeps its real position, attitude and velocity; wingmen slot in; HUD and controls go live. */
+  private finishCaneIntro() {
+    const C = this.caneIntro;
+    if (!C || C.done) return;
+    C.done = true;
+    this.placeCaneJet(CANE_INTRO.len);
+    const p = this.player;
+    for (const e of this.ents) {
+      if (e.team !== "friend" || !e.wing || !e.formation || !e.alive) continue;
+      e.pos.copy(e.formation).applyQuaternion(p.q).add(p.pos);
+      e.q.copy(p.q);
+      e.dir.copy(p.dir);
+      e.speed = p.speed;
+    }
+    this.cineCam = null;
+    this.sub = null;
+    this.subs.length = 0;
+    this.status = "play";
+    this.throttle = Math.max(this.throttle, 0.7);
+    input.throttle = 0.7;
+    if (this.towerDefense) this.timeLeft = this.towerDefense.duration;
+    this.trigger("start");
+  }
+
+  skipCaneIntro() {
+    if (!this.caneIntro || this.caneIntro.done || this.status !== "intro") return;
+    this.t = CANE_INTRO.len;
+    this.finishCaneIntro();
+  }
+
+  /** Missions 64–80 sugarcane flyby: stationary lens, rotation-only tracking, seamless chase hand-off. */
+  stepCaneCine(dt: number) {
+    const C = this.caneIntro;
+    if (!C || C.done) return;
+    if (this.status !== "intro" || this.t >= CANE_INTRO.len) { this.finishCaneIntro(); return; }
+    this.placeCaneJet(this.t);
+    const chase = this.chasePlacement();
+    const s = caneCamera(C.plan, this.t, chase);
+    this.cineCam = {
+      pos: new THREE.Vector3(s.pos[0], s.pos[1], s.pos[2]),
+      look: new THREE.Vector3(s.look[0], s.look[1], s.look[2]),
+      up: new THREE.Vector3(0, 1, 0),
+      fov: s.fov,
+      exact: true,
+      focus: s.focus,
+      dof: s.dof,
+    };
+    void dt;
   }
 
   skipTowerDefenseIntro() {

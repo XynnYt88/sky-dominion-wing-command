@@ -6,14 +6,18 @@
  */
 import * as THREE from "three";
 
+/** Lake surface height (mirrors M62.waterY in m62-rules; a test keeps them equal). */
+export const M62_WATER_Y = 0;
+
 export const PALETTE = {
   skyTop: new THREE.Color("#4f9be0"),
   skyHorizon: new THREE.Color("#cfe9f2"),
   sunGlow: new THREE.Color("#fff1c9"),
   haze: new THREE.Color("#b9dbe6"),
   fog: new THREE.Color("#bfe0e6"),
-  waterShallow: new THREE.Color("#5fd6c8"),
-  waterDeep: new THREE.Color("#1d6d86"),
+  // in-scatter colours of the water volume (the bed and reflections supply the rest)
+  waterShallow: new THREE.Color("#3a9486"),
+  waterDeep: new THREE.Color("#0f4556"),
   waterBank: new THREE.Color("#3f7f4a"),
   foam: new THREE.Color("#f4fbfb"),
   fallLit: new THREE.Color("#e9fbff"),
@@ -84,6 +88,48 @@ function patchHeightFog(sh: THREE.WebGLProgramParametersWithUniforms, u: M62Unif
     sh.fragmentShader.replace("#include <fog_fragment>", "#include <fog_fragment>\n" + HFOG_APPLY);
 }
 
+/**
+ * Wet and underwater surface response shared by the basin ground and rocks: a darkened, glossy wet band
+ * at the waterline (and in the falls' spray), and below the surface depth-based absorption tint plus
+ * animated caustics — so the water's bed is lit like a real water volume.
+ */
+function patchUnderwater(
+  sh: THREE.WebGLProgramParametersWithUniforms,
+  u: M62Uniforms,
+  spray?: THREE.Vector4,
+) {
+  sh.uniforms["uUwT"] = u.uTime;
+  sh.uniforms["uUwSun"] = u.uSunDir;
+  sh.uniforms["uSpray"] = { value: spray ?? new THREE.Vector4(0, 0, 0, 0) };
+  const hasNoise = sh.fragmentShader.includes("float m62n(");
+  // declarations go right before main(): after any noise helpers an earlier patch already added
+  const decl = "uniform float uUwT; uniform vec3 uUwSun; uniform vec4 uSpray;\n" + (hasNoise ? "" : NOISE_GLSL) + CAUSTICS_GLSL;
+  sh.fragmentShader = sh.fragmentShader
+      .replace("void main() {", decl + "void main() {")
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+      float m62Wet;
+      {
+        float y = vM62W.y - ${M62_WATER_Y.toFixed(2)};
+        float spr = uSpray.w > 0.0 ? exp(-pow(length(vM62W.xz - uSpray.xy) / uSpray.w, 2.0)) * smoothstep(uSpray.z, uSpray.z - 60.0, vM62W.y - 0.0) : 0.0;
+        m62Wet = max(1.0 - smoothstep(0.0, 1.1, y), spr);
+        diffuseColor.rgb *= mix(1.0, 0.6, m62Wet * 0.85);
+        if (y < 0.0) {
+          float dd = -y;
+          diffuseColor.rgb *= exp(-vec3(0.34, 0.085, 0.06) * dd * 1.4);
+          float c = m62caus(vM62W.xz, uUwT) * exp(-dd * 0.18) * max(uUwSun.y, 0.05);
+          diffuseColor.rgb *= 1.0 + c * 2.2;
+        }
+      }`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor, 0.18, m62Wet * 0.9);`,
+      );
+}
+
 /** Ground: vertex-coloured stylized terrain with procedural breakup, rock strata and moss, plus height fog. */
 export function groundMaterial(
   u: M62Uniforms,
@@ -91,6 +137,7 @@ export function groundMaterial(
   edge: THREE.Vector4,
   inner: number,
   outer: number,
+  spray?: THREE.Vector4,
 ) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0 });
   m.onBeforeCompile = (sh) => {
@@ -139,11 +186,11 @@ export function groundMaterial(
         float ledge = smoothstep(0.55, 0.3, steep) * smoothstep(30.0, 60.0, vM62W.y) * smoothstep(0.35, 0.65, m62n(wp * 0.05 + 9.0));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.55, 0.22), ledge * 0.55);
         // wet darkening right at the waterline
-        diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(-0.4, 1.4, vM62W.y));
       }`,
       );
+    patchUnderwater(sh, u, spray);
   };
-  m.customProgramCacheKey = () => `m62-ground-${detail}`;
+  m.customProgramCacheKey = () => `m62-ground-${detail}-uw`;
   return m;
 }
 
@@ -195,12 +242,18 @@ export function windMaterial(
 }
 
 /** Any standard material that should share the set piece's height fog (rocks, outcrops). */
-export function fogged<T extends THREE.MeshStandardMaterial>(m: T, u: M62Uniforms, key: string): T {
+export function fogged<T extends THREE.MeshStandardMaterial>(
+  m: T,
+  u: M62Uniforms,
+  key: string,
+  wet?: { spray?: THREE.Vector4 },
+): T {
   m.onBeforeCompile = (sh) => {
     patchWorldPos(sh);
     patchHeightFog(sh, u);
+    if (wet) patchUnderwater(sh, u, wet.spray);
   };
-  m.customProgramCacheKey = () => `m62-fogged-${key}`;
+  m.customProgramCacheKey = () => `m62-fogged-${key}${wet ? "-wet" : ""}`;
   return m;
 }
 
@@ -221,14 +274,56 @@ function shaderMat(
   });
 }
 
+/** Animated water caustics: two drifting layers of ridged noise, min-combined into bright filaments. */
+export const CAUSTICS_GLSL = /* glsl */ `
+  // self-contained value noise, so the caustics never depend on where another patch put m62n()
+  float m62cn(vec2 p) {
+    vec2 i = floor(p), f = fract(p); vec2 w = f * f * (3.0 - 2.0 * f);
+    float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+    float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+    float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    float d = fract(sin(dot(i + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+    return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+  }
+  float m62caus(vec2 p, float t) {
+    vec2 q = p * 0.55;
+    float a = 1.0 - abs(m62cn(q + vec2(t * 0.35, t * 0.21)) * 2.0 - 1.0);
+    float b = 1.0 - abs(m62cn(q * 1.37 + vec2(-t * 0.27, t * 0.33) + 17.0) * 2.0 - 1.0);
+    return pow(min(a, b), 5.0) * 1.6 + pow(a * b, 8.0) * 0.8;
+  }`;
+
+/** Shared reflection source for the lake: a mirrored-camera render target, or none (sky Fresnel). */
+export interface LakeReflection {
+  tex: { value: THREE.Texture | null };
+  matrix: { value: THREE.Matrix4 };
+  on: { value: number };
+}
+
 /**
- * Lake water. `detail`: 2 = layered normals, impact ripple rings, sun glints and sky/bank reflections;
- * 1 = simplified reflections; 0 = lightweight flat shading with a foam edge.
+ * Lake water, a true volume rather than a tinted plane. `detail`:
+ * 2 = Gerstner-style wave displacement, layered normal + roughness maps, analytic refraction of the view
+ *     ray onto the terrain-shaped bed (ripple-distorted), Beer–Lambert absorption by real depth, caustics,
+ *     underwater in-scatter, planar reflections (when a reflection target is supplied), glints, foam;
+ * 1 = same model with fewer layers and sky/bank reflections;
+ * 0 = lightweight: depth colour, sky Fresnel and a foam edge.
+ * Depth (`aDepth`) is water height minus the sampled terrain, so the water follows the basin exactly and
+ * is discarded wherever the ground rises above it — it never cuts through rocks or banks.
  */
-export function lakeMaterial(u: M62Uniforms, detail: 0 | 1 | 2, impact: THREE.Vector2) {
+export function lakeMaterial(
+  u: M62Uniforms,
+  detail: 0 | 1 | 2,
+  impact: THREE.Vector2,
+  refl?: LakeReflection,
+) {
+  const R = refl ?? {
+    tex: { value: null },
+    matrix: { value: new THREE.Matrix4() },
+    on: { value: 0 },
+  };
   return shaderMat({
     transparent: true,
     depthWrite: true,
+    defines: { DETAIL: detail },
     uniforms: {
       uTime: u.uTime,
       uSunDir: u.uSunDir,
@@ -242,18 +337,37 @@ export function lakeMaterial(u: M62Uniforms, detail: 0 | 1 | 2, impact: THREE.Ve
       uSkyTop: { value: PALETTE.skyTop },
       uSkyHor: { value: PALETTE.skyHorizon },
       uFoam: { value: PALETTE.foam },
+      uRefl: R.tex,
+      uReflMat: R.matrix,
+      uReflOn: R.on,
     },
     vertexShader: /* glsl */ `
       attribute float aDepth;
       attribute float aShore;
-      varying vec3 vM62W; varying float vDepth; varying float vShore;
-      uniform float uTime;
+      varying vec3 vM62W; varying float vDepth; varying float vShore; varying vec4 vReflUv; varying vec2 vWaveG;
+      uniform float uTime; uniform mat4 uReflMat;
       ${SHADER_FOG_V}
+      // directional Gerstner-like swell: height + analytic slope
+      void wave(vec2 p, vec2 d, float k, float a, float sp, inout float h, inout vec2 g) {
+        float ph = dot(d, p) * k - uTime * sp;
+        h += a * sin(ph); g += d * (a * k * cos(ph));
+      }
       void main() {
         vec3 p = position;
-        ${detail > 0 ? "p.y += (sin(p.x * 0.05 + uTime * 1.1) + sin(p.z * 0.07 - uTime * 0.9)) * 0.08 * smoothstep(0.5, 4.0, aDepth);" : ""}
+        float h = 0.0; vec2 g = vec2(0.0);
+        #if DETAIL > 0
+          float amp = smoothstep(0.3, 5.0, aDepth) * (1.0 - aShore * 0.6);
+          wave(p.xz, normalize(vec2(1.0, 0.35)), 0.055, 0.09 * amp, 1.15, h, g);
+          wave(p.xz, normalize(vec2(-0.4, 1.0)), 0.083, 0.06 * amp, 1.4, h, g);
+          #if DETAIL > 1
+            wave(p.xz, normalize(vec2(0.8, -0.6)), 0.19, 0.025 * amp, 2.1, h, g);
+          #endif
+          p.y += h;
+        #endif
+        vWaveG = g;
         vec4 wp = modelMatrix * vec4(p, 1.0);
         vM62W = wp.xyz; vDepth = aDepth; vShore = aShore;
+        vReflUv = uReflMat * vec4(wp.xyz, 1.0);
         vec4 mvPosition = viewMatrix * wp;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -261,48 +375,111 @@ export function lakeMaterial(u: M62Uniforms, detail: 0 | 1 | 2, impact: THREE.Ve
     fragmentShader: /* glsl */ `
       uniform float uTime; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec2 uImpact;
       uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uBank; uniform vec3 uSkyTop; uniform vec3 uSkyHor; uniform vec3 uFoam;
+      uniform sampler2D uRefl; uniform float uReflOn;
       ${HFOG_PARS}
-      varying float vDepth; varying float vShore;
+      varying float vDepth; varying float vShore; varying vec4 vReflUv; varying vec2 vWaveG;
       ${SHADER_FOG_F}
       ${NOISE_GLSL}
+      ${CAUSTICS_GLSL}
       vec2 grad(vec2 p, float s) { float e = 0.6; return vec2(m62n(p + vec2(e, 0.0)) - m62n(p - vec2(e, 0.0)), m62n(p + vec2(0.0, e)) - m62n(p - vec2(0.0, e))) * s; }
+      // procedural riverbed: sand, pebbles and darker stones
+      vec3 bedColor(vec2 p) {
+        float n = m62n(p * 0.08), pb = m62n(p * 0.9), st = smoothstep(0.55, 0.75, m62n(p * 0.22 + 4.0));
+        vec3 sand = vec3(0.56, 0.5, 0.36) * (0.85 + pb * 0.3);
+        vec3 stone = vec3(0.3, 0.31, 0.27) * (0.8 + n * 0.4);
+        vec3 moss = vec3(0.22, 0.32, 0.16);
+        return mix(mix(sand, stone, st), moss, smoothstep(0.6, 0.8, n) * 0.5);
+      }
       void main() {
-        if (vDepth < -0.6) discard;
+        if (vDepth < 0.0) discard; // never draw the surface over dry bank
         vec2 wp = vM62W.xz;
         vec2 toI = wp - uImpact; float di = length(toI);
-        vec2 g = grad(wp * 0.045 + vec2(uTime * 0.05, uTime * 0.03), 0.9);
-        ${detail >= 1 ? "g += grad(wp * 0.16 - vec2(uTime * 0.11, -uTime * 0.07), 0.45);" : ""}
-        ${
-          detail >= 2
-            ? `
-          g += grad(wp * 0.6 + vec2(uTime * 0.35, uTime * 0.21), 0.18);
-          // ripple rings spreading from the waterfall impact
+        // ---- normal map (layered procedural ripples + swell slope) and roughness map
+        vec2 g = vWaveG * 0.45 + grad(wp * 0.045 + vec2(uTime * 0.05, uTime * 0.03), 0.32);
+        #if DETAIL >= 1
+          g += grad(wp * 0.16 - vec2(uTime * 0.11, -uTime * 0.07), 0.3);
+          g += grad(wp * 0.38 + vec2(uTime * 0.19, uTime * 0.13), 0.16);
+        #endif
+        float rough = 0.06 + 0.2 * smoothstep(0.35, 0.75, m62n(wp * 0.02 + uTime * 0.01));
+        #if DETAIL >= 2
+          g += grad(wp * 0.6 + vec2(uTime * 0.35, uTime * 0.21), 0.18 * (0.5 + rough * 3.0));
           float ring = sin(di * 0.32 - uTime * 3.2) * exp(-di * 0.006);
           g += (toI / max(di, 1.0)) * ring * 0.35;
-        `
-            : ""
-        }
-        // flow pushes away from the plunge pool
+        #endif
         g += (toI / max(di, 1.0)) * exp(-di * 0.01) * 0.2 * sin(uTime * 2.0 + di * 0.1);
+        rough = clamp(rough + exp(-di * 0.015) * 0.3, 0.02, 0.6);
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
         vec3 v = normalize(cameraPosition - vM62W);
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.85 + 0.08;
-        float deep = smoothstep(0.5, 14.0, vDepth);
-        vec3 body = mix(uShallow, uDeep, deep);
-        // light scattered in the water is brighter toward the sun
-        body *= 0.82 + 0.3 * max(dot(n, uSunDir), 0.0);
+        float ndv = max(dot(n, v), 0.0);
+        // Schlick Fresnel for water (F0 ≈ 0.02), softened by roughness
+        float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+        fres = min(mix(fres, 0.1, rough * 0.5), 0.72); // water never turns into a white mirror
+        float d = max(vDepth, 0.0);
+
+        // ---- reflection: planar mirror target, else analytic sky + bank
         vec3 r = reflect(-v, n);
         vec3 sky = mix(uSkyHor, uSkyTop, clamp(r.y * 1.6, 0.0, 1.0));
-        ${detail >= 1 ? "sky = mix(sky, uBank * 0.9, smoothstep(0.55, 1.0, vShore) * 0.75);" : ""}
-        vec3 col = mix(body, sky, fres);
-        ${detail >= 2 ? "float spec = pow(max(dot(r, uSunDir), 0.0), 320.0) * 3.5; col += uSunColor * spec; float glint = step(0.985, m62n(wp * 1.3 + uTime * 0.6)) * pow(max(dot(r, uSunDir), 0.0), 24.0); col += uSunColor * glint * 1.5;" : "col += uSunColor * pow(max(dot(r, uSunDir), 0.0), 90.0) * 0.8;"}
-        // shoreline foam and churn below the falls
-        float edge = 1.0 - smoothstep(0.0, 1.6, vDepth);
+        // low reflected rays see the far banks, forest and hazy mountains rather than open sky
+        sky = mix(uBank * 0.55 + uSkyHor * 0.18, sky, smoothstep(0.02, 0.22, r.y));
+        sky *= 0.82;
+        #if DETAIL >= 1
+          sky = mix(sky, uBank * 0.9, smoothstep(0.55, 1.0, vShore) * 0.75);
+        #endif
+        vec3 reflCol = sky;
+        #if DETAIL >= 1
+        if (uReflOn > 0.5) {
+          vec2 ruv = vReflUv.xy / max(vReflUv.w, 1e-4);
+          vec2 off = n.xz * (0.03 + rough * 0.06);
+          vec3 pr = texture2D(uRefl, ruv + off).rgb;
+          #if DETAIL >= 2
+            pr = (pr + texture2D(uRefl, ruv + off + vec2(rough * 0.012, 0.0)).rgb + texture2D(uRefl, ruv + off - vec2(0.0, rough * 0.012)).rgb) / 3.0;
+          #endif
+          reflCol = mix(sky, pr, 0.9);
+        }
+        #endif
+
+        // ---- volume: refract the view ray to the bed, Beer–Lambert absorption, caustics, in-scatter
+        vec3 col;
+        float trans;
+        #if DETAIL >= 1
+          vec3 rd = refract(-v, n, 1.0 / 1.333);
+          float path = d / max(-rd.y, 0.25);
+          vec2 bedP = wp + rd.xz * path;
+          vec3 absorb = vec3(0.34, 0.085, 0.06);
+          vec3 T = exp(-absorb * (path + d));
+          float sunIn = max(uSunDir.y, 0.05);
+          float caus = m62caus(bedP, uTime) * exp(-d * 0.16) * sunIn;
+          vec3 bed = bedColor(bedP) * (0.55 + 0.45 * sunIn) * (1.0 + caus * 1.8 * uSunColor);
+          vec3 scatter = mix(uShallow, uDeep, smoothstep(0.5, 14.0, d)) * (0.8 + 0.35 * max(dot(n, uSunDir), 0.0));
+          // light shafts under the surface toward the sun
+          float shaft = pow(max(dot(rd, normalize(uSunDir * vec3(1.0, -1.0, 1.0))), 0.0), 6.0) * (1.0 - T.g) * 0.35;
+          vec3 body = bed * T + scatter * (1.0 - T) + uSunColor * shaft;
+          trans = T.g;
+        #else
+          float deep0 = smoothstep(0.5, 14.0, d);
+          vec3 body = mix(uShallow, uDeep, deep0) * (0.82 + 0.3 * max(dot(n, uSunDir), 0.0));
+          trans = 1.0 - deep0;
+        #endif
+        col = mix(body, reflCol, fres);
+
+        // ---- sun specular (roughness-driven) and glints
+        float specPow = mix(600.0, 60.0, rough);
+        col += uSunColor * pow(max(dot(r, uSunDir), 0.0), specPow) * (3.5 - rough * 4.0);
+        #if DETAIL >= 2
+          float glint = step(0.985, m62n(wp * 1.3 + uTime * 0.6)) * pow(max(dot(r, uSunDir), 0.0), 24.0);
+          col += uSunColor * glint * 1.5;
+        #endif
+
+        // ---- foam: shoreline lapping, plunge-pool churn, drifting flow lines
+        float edge = 1.0 - smoothstep(0.0, 0.45, d);
         float foamN = m62n(wp * 0.35 + vec2(uTime * 0.2, 0.0));
+        float lap = 0.5 + 0.5 * sin(d * 4.0 - uTime * 1.8);
         float churn = exp(-di * 0.022) * (0.55 + 0.45 * m62n(wp * 0.12 - toI / max(di, 1.0) * uTime * 2.0));
-        float foam = clamp(edge * smoothstep(0.35, 0.75, foamN + edge * 0.4) + churn * smoothstep(0.3, 0.7, foamN + churn * 0.5), 0.0, 1.0);
-        col = mix(col, uFoam, foam * 0.85);
-        float alpha = mix(0.72, 0.96, deep) + foam * 0.2;
+        float lines = exp(-di * 0.008) * smoothstep(0.62, 0.8, m62n(vec2(dot(toI, toI) * 0.00004 - uTime * 0.05, atan(toI.y, toI.x) * 3.0)));
+        float foam = clamp(edge * smoothstep(0.35, 0.75, foamN + edge * 0.4 * lap) + churn * smoothstep(0.3, 0.7, foamN + churn * 0.5) + lines * 0.5, 0.0, 1.0);
+        col = mix(col, uFoam * (0.85 + 0.15 * max(uSunDir.y, 0.0)), foam * 0.7);
+        // clear in the shallows (the real caustic-lit banks show through), dense when deep
+        float alpha = (mix(0.55, 1.0, 1.0 - trans) + fres * 0.4 + foam * 0.3) * smoothstep(0.0, 0.25, d);
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
