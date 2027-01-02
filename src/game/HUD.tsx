@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { JADE_INTRO } from "./jade-cine";
+import { CANE_INTRO } from "./sugarcane-cine";
+import { designation, pilotIdent } from "./pilot-identity";
 import { formatTowerTimer } from "./tower-defense-rules";
 import gsap from "gsap";
 import { input, setTouchGun, setTouchBrake } from "./input";
@@ -369,6 +371,40 @@ function TouchControls({ world }: { world: World }) {
   );
 }
 
+/**
+ * Minimal mysterious pilot identification: one thin vertical line running down from a small glowing green
+ * node, the aircraft designation, the identifier "A-M" and a tiny portrait kept in darkness and blur,
+ * with a slow scan sweep. Season 1 never shows more than "A-M" (see pilot-identity.ts).
+ */
+function PilotIdent({ acName, scan = false }: { acName: string; scan?: boolean }) {
+  const id = pilotIdent();
+  return (
+    <div className={`pilot-ident ${scan ? "scan-in" : ""}`} aria-label={`Pilot ${id.label}, ${designation(acName)}`} data-testid="pilot-ident">
+      <div className="pid-node" />
+      <div className="pid-line" />
+      <div className="pid-body">
+        <div className={`pid-portrait ${id.portraitClear ? "clear" : ""}`} aria-hidden>
+          <svg viewBox="0 0 40 48" width="30" height="36">
+            <defs>
+              <radialGradient id="pidShade" cx="40%" cy="30%" r="80%"><stop offset="0" stopColor="#3b5a52" /><stop offset="0.6" stopColor="#0b1513" /><stop offset="1" stopColor="#000" /></radialGradient>
+            </defs>
+            <rect width="40" height="48" fill="#020605" />
+            <path d="M8 48 C8 36 13 31 20 31 C27 31 32 36 32 48 Z" fill="url(#pidShade)" />
+            <path d="M11 20 C11 10 29 10 29 20 L29 25 C29 30 25 32 20 32 C15 32 11 30 11 25 Z" fill="url(#pidShade)" />
+            <path d="M13 19 L27 19 L26 23 L14 23 Z" fill="#1e4a3a" opacity="0.55" />
+          </svg>
+          <span className="pid-sweep" />
+        </div>
+        <div className="pid-text">
+          <small>{designation(acName)}</small>
+          <b>PILOT {id.label}</b>
+          <small className="pid-rec">{id.record}</small>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordingUrl, recordingError, onContinue }: { world: World; onPause: () => void; onRecord: () => void; onStopRecord: () => void; recording: boolean; recordingUrl: string | null; recordingError: string; onContinue: () => void }) {
   const aim = useRef<HTMLDivElement>(null);
   const flightPath = useRef<HTMLDivElement>(null);
@@ -425,10 +461,14 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
       {intro && world.jadeIntro && world.t < JADE_INTRO.skipTo && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipJadeIntro()}>SKIP ›</Button>
       )}
+      {intro && world.caneIntro && !world.caneIntro.done && (
+        <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipCaneIntro()}>SKIP ›</Button>
+      )}
+      {intro && world.caneIntro && world.t > CANE_INTRO.pass + 1.2 && <PilotIdent acName={world.ac.name} scan />}
       {intro && world.tdIntro && !world.tdIntro.done && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipTowerDefenseIntro()}>SKIP ›</Button>
       )}
-      {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (
+      {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (!world.caneIntro || world.t < CANE_INTRO.emerge + 1.5) && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>
@@ -470,6 +510,7 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
             <div className="hud-small">
               {world.towerDefense ? `WAVE ${world.wave}/${world.mission.waves} · ` : ""}G {world.g.toFixed(1)} · KILLS {world.kills} · WING: {world.wingOrder.toUpperCase()}
             </div>
+            <PilotIdent acName={world.ac.name} />
           </div>
           <div className="hud-right">
             <div className="hud-hp"><span>{world.mythicMecha ? "MECHA HP" : "HULL"}</span><div className="bar"><div style={{ width: `${hpPct * 100}%` }} className={hpPct < 0.3 ? "crit" : ""} /></div>{world.isMythic && <span>{Math.ceil(p.hp)}/{Math.round(p.maxHp)}</span>}</div>

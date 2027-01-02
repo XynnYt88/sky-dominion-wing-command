@@ -556,6 +556,11 @@ export interface M62Budget {
   clouds: boolean;
   shadows: boolean;
   texRes: number;
+  /** real planar reflections on the lake: mirror-camera render target size (0 = off) and update interval */
+  reflSize: number;
+  reflEvery: number;
+  /** pond life and river rock detail tier */
+  life: 0 | 1 | 2;
 }
 
 /** Maps the game's graphics settings onto the set piece's effects (every off switch removes the system). */
@@ -597,5 +602,9 @@ export function m62Budget(cfg: GraphicsConfig | null | undefined, quality: Quali
     clouds: cfg ? cfg.cloudQuality !== "off" : true,
     shadows: cfg ? cfg.shadowQuality !== "off" : tier > 0,
     texRes: tier === 0 ? 256 : 512,
+    // planar reflections only when the player asked for high reflections and the water isn't on Low
+    reflSize: (cfg ? cfg.reflections === "high" : tier === 2) && waterTier > 0 ? (ultra ? 768 : waterTier === 2 ? 512 : 384) : 0,
+    reflEvery: waterTier === 2 ? 1 : 2,
+    life: tier as 0 | 1 | 2,
   };
 }

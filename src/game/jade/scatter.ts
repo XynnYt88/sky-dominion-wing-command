@@ -84,6 +84,7 @@ export function scatterJadeChunk(ctx: ScatterCtx, cx: number, cz: number): Chunk
       const x = x0 + (i + r()) * cell, z = z0 + (j + r()) * cell;
       const pick = r(), sR = r(), yaw = r() * Math.PI * 2, vR = r(), tR = r(), uR = r();
       if (Math.abs(x) > half || Math.abs(z) > half) continue;
+      if (ctx.clear?.(x, z)) continue;
       jadeZones(x, z, w);
       if (w.tea > 0.3 || farmClear(x, z)) continue; // tea rows are laid separately
       const clear = 1 - w.open * 0.93;

@@ -276,9 +276,9 @@ class Sfx {
     this.warnOsc.start();
   }
   stopLoops() {
-    [this.engGain, this.engNoiseGain, this.rainGain, this.windGain, this.lockGain, this.warnGain, this.water?.g, this.water?.rumble].forEach((g) => g && (g.gain.value = 0));
+    [this.engGain, this.engNoiseGain, this.rainGain, this.windGain, this.lockGain, this.warnGain, this.water?.g, this.water?.rumble, this.forest?.bed, this.forest?.rustle].forEach((g) => g && (g.gain.value = 0));
   }
-  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number; cine?: { engine: number; fly: number; pitch: number; ambience: number } | undefined; water?: number }) {
+  update(p: { throttle: number; ab: boolean; speed: number; rain: number; locking: number; locked: boolean; warn: boolean; t: number; cine?: { engine: number; fly: number; pitch: number; ambience: number; rustle?: number } | undefined; water?: number; forest?: number }) {
     if (!this.ctx || !this.engGain) return;
     const now = this.ctx.currentTime;
     // cinematic mix: on the ground with the farmer the cockpit engine loop is silent and a distant
@@ -291,6 +291,7 @@ class Sfx {
     this.windGain!.gain.setTargetAtTime(Math.min(0.15, p.speed / 1800) * eng, now, 0.2);
     this.cineMix(p.cine, now);
     this.waterMix(p.water ?? 0, now);
+    this.forestMix(p.forest ?? 0, p.cine?.rustle ?? 0, now);
     this.rainGain!.gain.setTargetAtTime(p.rain * 0.18, now, 0.5);
     const lockOn = p.locked ? 0.05 : p.locking > 0 && Math.sin(p.t * 25) > 0 ? 0.035 : 0;
     this.lockGain!.gain.setTargetAtTime(lockOn, now, 0.01);
@@ -348,6 +349,49 @@ class Sfx {
     f.filter.frequency.setTargetAtTime((250 + fly * 2600) * pitch, now, 0.08);
     const breeze = (c?.ambience ?? 0) * (0.035 + 0.02 * Math.sin(now * 0.37) * Math.sin(now * 0.11));
     f.amb.gain.setTargetAtTime(breeze, now, 0.4);
+  }
+  private forest: { bed: GainNode; rustle: GainNode; rustleF: BiquadFilterNode; nextChirp: number } | null = null;
+  /**
+   * Environmental bed for forests and plantations: a soft leaf hiss, leaf rustle that bursts when a jet's
+   * wash sweeps the canopy, and sparse synthesized birdsong. Built lazily; silent (and cheap) at level 0.
+   */
+  private forestMix(level: number, rustle: number, now: number) {
+    if (!this.ctx) return;
+    if (!this.forest) {
+      if (level <= 0 && rustle <= 0) return;
+      const bed = this.loopNoise("bandpass", 2400);
+      bed.f.Q.value = 0.6;
+      const rs = this.loopNoise("highpass", 3200);
+      this.forest = { bed: bed.g, rustle: rs.g, rustleF: rs.f, nextChirp: now + 1.5 };
+    }
+    const f = this.forest;
+    const sway = 0.6 + 0.4 * Math.sin(now * 0.31) * Math.sin(now * 0.173);
+    f.bed.gain.setTargetAtTime(level * 0.018 * sway, now, 0.6);
+    f.rustle.gain.setTargetAtTime(rustle * 0.22, now, 0.06);
+    f.rustleF.frequency.setTargetAtTime(2600 + rustle * 2200, now, 0.1);
+    if (level > 0.15 && now > f.nextChirp) {
+      f.nextChirp = now + 1.2 + Math.random() * 3.5;
+      this.chirp(now, level);
+    }
+  }
+  private chirp(now: number, level: number) {
+    const ctx = this.ctx!;
+    const n = 2 + Math.floor(Math.random() * 3);
+    const base = 2600 + Math.random() * 1600;
+    for (let i = 0; i < n; i++) {
+      const t0 = now + i * (0.09 + Math.random() * 0.05);
+      const o = ctx.createOscillator();
+      o.type = "sine";
+      o.frequency.setValueAtTime(base, t0);
+      o.frequency.exponentialRampToValueAtTime(base * (1.25 + Math.random() * 0.3), t0 + 0.06);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(0.012 * level, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08);
+      o.connect(g).connect(this.sfxBus);
+      o.start(t0);
+      o.stop(t0 + 0.1);
+    }
   }
   stopSpeech() {
     try {

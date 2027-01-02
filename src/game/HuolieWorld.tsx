@@ -20,6 +20,7 @@ import {
   roadTextures, roofTextures, runwayTextures, timberTextures,
 } from "./huolie/textures";
 import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockModel, rubbleModel, ruinModel, shrub, tankModel, type Model, type Slot } from "./huolie/models";
+import { inCaneClearing } from "./sugarcane-cine";
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
 import { jadeAtlas } from "./huolie/textures";
@@ -399,7 +400,11 @@ function HuolieEnvironment({ world, spec, quality, texture }: { world: World; sp
   // hills and valley walls hide whole chunks of forest when flying low; visual only
   const occlusion = useMemo(() => new TerrainOcclusion(world.height), [world.height]);
   const scatter = spec.jade ? scatterJadeChunk : scatterChunk;
-  const ctx: ScatterCtx = useMemo(() => ({ spec, height: world.height, roads, density: cfg.density }), [spec, world.height, roads, cfg.density]);
+  const canePlan = world.caneIntro?.plan;
+  const ctx: ScatterCtx = useMemo(
+    () => ({ spec, height: world.height, roads, density: cfg.density, clear: canePlan ? (x: number, z: number) => inCaneClearing(canePlan, x, z) : undefined }),
+    [spec, world.height, roads, cfg.density, canePlan],
+  );
   useEffect(() => {
     stream.current.cache.clear();
     stream.current.dirty = true;
