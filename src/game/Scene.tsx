@@ -35,6 +35,7 @@ import { HuolieWorld } from "./HuolieWorld";
 import { JadeWorld } from "./jade/JadeWorld";
 import { TowerDefenseWorld } from "./TowerDefenseWorld";
 import { M62World } from "./m62/M62World";
+import { RiverLife } from "./frontier/RiverLife";
 import { SugarcaneField } from "./sugarcane/SugarcaneField";
 import { MarketVillage } from "./market/MarketVillage";
 import { M71 } from "./market-cine";
@@ -142,12 +143,60 @@ function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }
 // ------------------------------------------------------------------ terrain (TerrainLod.tsx)
 export { terrainSplatMaterial };
 
+/** Tiling ripple normal map (50 m per tile), built once in code: layered wavelets + fine noise. */
+let rippleNormals: THREE.DataTexture | null = null;
+function rippleNormalMap() {
+  if (rippleNormals) return rippleNormals;
+  const N = 256;
+  const hgt = new Float32Array(N * N);
+  const r = rng(913);
+  const waves = Array.from({ length: 9 }, (_, i) => ({ kx: Math.round((r() - 0.5) * (4 + i * 3)), kz: Math.round((r() - 0.5) * (4 + i * 3)) || 1, ph: r() * Math.PI * 2, a: 1 / (1 + i * 0.7) }));
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let v = 0;
+    for (const w of waves) v += Math.sin(((x * w.kx + y * w.kz) / N) * Math.PI * 2 + w.ph) * w.a;
+    hgt[y * N + x] = v;
+  }
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const hx = hgt[y * N + ((x + 1) % N)]! - hgt[y * N + ((x + N - 1) % N)]!;
+    const hy = hgt[((y + 1) % N) * N + x]! - hgt[((y + N - 1) % N) * N + x]!;
+    const nx = -hx * 0.9, ny = -hy * 0.9, nz = 1;
+    const l = Math.hypot(nx, ny, nz);
+    const i = (y * N + x) * 4;
+    data[i] = ((nx / l) * 0.5 + 0.5) * 255; data[i + 1] = ((ny / l) * 0.5 + 0.5) * 255; data[i + 2] = ((nz / l) * 0.5 + 0.5) * 255; data[i + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  rippleNormals = t;
+  return t;
+}
+
+const WATER_PLANE = 30000;
+const RIPPLE_TILE = 50; // the plane snaps in 100 m steps = whole tiles, so the ripples never jump
+
 function Water({ world, segments = 48, reflections = "low" }: { world: World; segments?: number; reflections?: "off" | "low" | "high" }) {
   const map = sceneMapFor(world);
   const w = world.mission.weather;
-  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAmp: { value: w === "storm" ? 2.4 : w === "heavyrain" ? 1.8 : 1 } }), [w]);
+  // Jade Frontier rivers (62–80): the channel banks and floodplain sit only a few metres above the water, so
+  // big vertex swells flooded the banks in moving patches (the river "glitch"); rivers get calm, textured water
+  const river = !!world.huolie?.landscape;
+  const uniforms = useMemo(() => ({ uTime: { value: 0 }, uAmp: { value: (w === "storm" ? 2.4 : w === "heavyrain" ? 1.8 : 1) * (river ? 0.22 : 1) } }), [w, river]);
   const mat = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ color: map.water, roughness: reflections === "high" ? 0.08 : reflections === "off" ? 0.42 : 0.16, metalness: reflections === "off" ? 0.05 : 0.35, transparent: true, opacity: 0.92 });
+    const m = new THREE.MeshStandardMaterial({ color: map.water, roughness: reflections === "high" ? 0.08 : reflections === "off" ? 0.42 : 0.16, metalness: reflections === "off" ? 0.05 : 0.35, transparent: true, opacity: river ? 0.78 : 0.92 });
+    if (river) {
+      const n = rippleNormalMap();
+      m.normalMap = n;
+      m.normalScale.set(0.45, 0.45);
+      n.repeat.set(WATER_PLANE / RIPPLE_TILE, WATER_PLANE / RIPPLE_TILE);
+      // keeps the ripples from z-fighting the flat, nearly-level riverbanks
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -1;
+      m.polygonOffsetUnits = -2;
+    }
     m.onBeforeCompile = (s) => {
       s.uniforms["uTime"] = uniforms.uTime;
       s.uniforms["uAmp"] = uniforms.uAmp;
@@ -158,9 +207,12 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
         `void main() {
         if (uWaterHole.z > 0.5) { vec2 q = (vWorldW.xz - uWaterHole.xy) / uWaterHole.zw; if (dot(q, q) < 1.0) discard; }`,
       );
+      // waves are computed in world space: the plane follows the player in 100 m steps, and object-space
+      // waves jumped on every step (the whole surface popped)
       s.vertexShader = "uniform float uTime; uniform float uAmp;\n" + s.vertexShader
         .replace("#include <beginnormal_vertex>", `
-          float px = position.x, py = position.y;
+          vec4 wp0 = modelMatrix * vec4(position, 1.0);
+          float px = wp0.x, py = -wp0.z;
           float dx = cos(px*0.02+uTime*1.2)*0.032 + cos((px+py)*0.05+uTime*2.0)*0.025;
           float dy = cos(py*0.03+uTime*0.9)*0.036 + cos((px+py)*0.05+uTime*2.0)*0.025;
           vec3 objectNormal = normalize(vec3(-dx*uAmp, -dy*uAmp, 1.0));
@@ -172,10 +224,14 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
           transformed.z += (sin(px*0.02+uTime*1.2)*1.6 + sin(py*0.03+uTime*0.9)*1.2 + sin((px+py)*0.05+uTime*2.0)*0.5) * uAmp;`);
     };
     return m;
-  }, [map, uniforms]);
+  }, [map, uniforms, river, reflections]);
   const ref = useRef<THREE.Mesh>(null);
   useFrame((_, dt) => {
     uniforms.uTime.value += dt;
+    if (mat.normalMap) {
+      // slow drift of the ripples (the river flows along z)
+      mat.normalMap.offset.set(0.0, (uniforms.uTime.value * 0.018) % 1);
+    }
     if (ref.current) {
       ref.current.position.x = Math.round(world.player.pos.x / 100) * 100;
       ref.current.position.z = Math.round(world.player.pos.z / 100) * 100;
@@ -183,7 +239,7 @@ function Water({ world, segments = 48, reflections = "low" }: { world: World; se
   });
   return (
     <mesh ref={ref} rotation-x={-Math.PI / 2} material={mat} receiveShadow>
-      <planeGeometry args={[30000, 30000, segments, segments]} />
+      <planeGeometry args={[WATER_PLANE, WATER_PLANE, segments, segments]} />
     </mesh>
   );
 }
@@ -1471,6 +1527,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} graphics={graphics} /></SafeBoundary>}
       {world.marketIntro && <SafeBoundary name="market-village"><MarketVillage world={world} quality={effectiveQuality} /></SafeBoundary>}
       {world.caneIntro && <SafeBoundary name="sugarcane-field"><SugarcaneField world={world} plan={world.caneIntro.plan} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} fogColor={atm.fog} /></SafeBoundary>}
+      {!!world.huolie?.landscape && !isM62(world.mission.id) && <SafeBoundary name="frontier-river-life"><RiverLife world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {isM62(world.mission.id) && <SafeBoundary name="m62-world"><M62World world={world} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
       {world.c2 && <C2Airbases world={world} />}
