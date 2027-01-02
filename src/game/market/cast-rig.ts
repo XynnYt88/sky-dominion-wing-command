@@ -24,6 +24,13 @@
  *   onto the opposite leg so the pose stays balanced.
  * - **Feet.** After all layers, the lower of the two feet is put back on the ground (no floating or sinking).
  *
+ * - **No accumulation.** The procedural layers rotate bones *on top of* the current transform. Three.js'
+ *   `AnimationMixer` only writes a property back when its blended value changed since the last frame, so with
+ *   a held stance (`timeScale = 0`) it stops rewriting the bones and the layers would pile up frame after
+ *   frame (bodies folding, faces tearing). `CastAnimator` therefore restores the exact pose the mixer last
+ *   evaluated before every update, and captures the freshly evaluated pose right after it: the layers always
+ *   start from a clean base.
+ *
  * Everything is driven by pure per-frame values, so any frame can be evaluated on its own.
  */
 import * as THREE from "three";
@@ -48,6 +55,21 @@ const clamp01 = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0);
 const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 const fin = (v: number, d = 0) => (Number.isFinite(v) ? v : d);
 const strip = (n: string) => n.replace(/^mixamorig:?/i, "");
+/**
+ * Node name for a keyframe track that binds to exactly this bone. The glTF loader already sanitises names
+ * (`mixamorig:Hips` → `mixamorigHips`); a name that still holds a reserved character (`:` `.` `/` `[` `]`,
+ * whitespace) cannot be parsed by `PropertyBinding`, so such a bone is addressed by its uuid, which
+ * `PropertyBinding.findNode` also resolves.
+ */
+export function bindName(bone: THREE.Object3D) {
+  return bone.name && THREE.PropertyBinding.sanitizeNodeName(bone.name) === bone.name ? bone.name : bone.uuid;
+}
+/** Canonical-bone-name (no `mixamorig` prefix) → track node name for every bone of a rig. */
+export function bindNames(root: THREE.Object3D) {
+  const out = new Map<string, string>();
+  root.traverse((o) => { if ((o as THREE.Bone).isBone) out.set(strip(o.name), bindName(o)); });
+  return out;
+}
 
 export function findCastBones(root: THREE.Object3D): CastBones {
   const out = { fingers: { L: { index: [], curl: [], thumb: [] }, R: { index: [], curl: [], thumb: [] } } } as unknown as CastBones;
@@ -213,8 +235,9 @@ function snapshotClip(model: THREE.Object3D, name: string) {
   const tracks: THREE.KeyframeTrack[] = [];
   model.traverse((o) => {
     if (!(o as THREE.Bone).isBone) return;
-    tracks.push(new THREE.QuaternionKeyframeTrack(`${o.name}.quaternion`, [0], o.quaternion.toArray()));
-    if (/Hips$/.test(o.name)) tracks.push(new THREE.VectorKeyframeTrack(`${o.name}.position`, [0], o.position.toArray()));
+    const n = bindName(o);
+    tracks.push(new THREE.QuaternionKeyframeTrack(`${n}.quaternion`, [0], o.quaternion.toArray()));
+    if (strip(o.name) === "Hips") tracks.push(new THREE.VectorKeyframeTrack(`${n}.position`, [0], o.position.toArray()));
   });
   return new THREE.AnimationClip(name, 1, tracks);
 }
@@ -266,12 +289,24 @@ export function retargetClip(clip: THREE.AnimationClip, src: RestMap, dst: RestM
   }
   return tracks.length ? new THREE.AnimationClip(`${clip.name}-retarget`, clip.duration, tracks) : null;
 }
-/** Only rotation + hips translation of a rig's own clip (drops per-bone translation/scale tracks). */
-export function cleanClip(clip: THREE.AnimationClip) {
-  const tracks = clip.tracks.filter((t) => {
+/**
+ * Only rotation + hips translation of a rig's own clip (drops per-bone translation/scale tracks). With
+ * `names` (from `bindNames`), every track is renamed to the bone it drives and tracks for bones the rig does
+ * not have are dropped, so each one binds.
+ */
+export function cleanClip(clip: THREE.AnimationClip, names?: Map<string, string>) {
+  const tracks: THREE.KeyframeTrack[] = [];
+  for (const t of clip.tracks) {
     const { node, prop } = boneKey(t.name);
-    return prop === "quaternion" || (prop === "position" && /Hips$/.test(node));
-  });
+    const key = strip(node);
+    if (!(prop === "quaternion" || (prop === "position" && key === "Hips"))) continue;
+    if (!names) { tracks.push(t); continue; }
+    const dn = names.get(key);
+    if (!dn) continue;
+    const c = t.clone();
+    c.name = `${dn}.${prop}`;
+    tracks.push(c);
+  }
   return new THREE.AnimationClip(clip.name, clip.duration, tracks);
 }
 
@@ -295,6 +330,10 @@ export class CastAnimator {
   private run: THREE.AnimationAction | null;
   private walkW = 0;
   private runK = 0;
+  /** every bone of the rig, and the pose the mixer last evaluated for them (quaternion xyzw + position xyz) */
+  private readonly bones: THREE.Bone[] = [];
+  private readonly base: Float64Array;
+  private hasBase = false;
   phase: number;
   /** metres travelled per walk / run cycle at this model's size */
   constructor(readonly model: THREE.Object3D, stanceClip: THREE.AnimationClip, walk: THREE.AnimationClip | null, run: THREE.AnimationClip | null, readonly walkStride: number, readonly runStride: number, phase0 = 0) {
@@ -303,7 +342,32 @@ export class CastAnimator {
     this.walk = walk ? this.mixer.clipAction(walk) : null;
     this.run = run ? this.mixer.clipAction(run) : null;
     this.phase = phase0;
+    model.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones.push(o as THREE.Bone); });
+    this.base = new Float64Array(this.bones.length * 7);
     this.start();
+  }
+  /** Stores the pose the mixer just evaluated. */
+  private captureBase() {
+    const b = this.base;
+    for (let i = 0; i < this.bones.length; i++) {
+      const o = this.bones[i]!, q = o.quaternion, p = o.position, k = i * 7;
+      if (!(Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z) && Number.isFinite(q.w) && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))) continue;
+      b[k] = q.x; b[k + 1] = q.y; b[k + 2] = q.z; b[k + 3] = q.w; b[k + 4] = p.x; b[k + 5] = p.y; b[k + 6] = p.z;
+    }
+    this.hasBase = true;
+  }
+  /**
+   * Puts every bone back on the pose the mixer last wrote, wiping last frame's procedural layers. The mixer
+   * skips writing values that did not change, so this keeps the bones in step with what it believes they hold.
+   */
+  restoreBase() {
+    if (!this.hasBase) return;
+    const b = this.base;
+    for (let i = 0; i < this.bones.length; i++) {
+      const o = this.bones[i]!, k = i * 7;
+      o.quaternion.set(b[k]!, b[k + 1]!, b[k + 2]!, b[k + 3]!);
+      o.position.set(b[k + 4]!, b[k + 5]!, b[k + 6]!);
+    }
   }
   start() {
     for (const a of [this.stance, this.walk, this.run]) {
@@ -314,8 +378,10 @@ export class CastAnimator {
       a.timeScale = 0;
       a.play();
     }
+    this.restoreBase();
     this.apply();
     this.mixer.update(0);
+    this.captureBase();
   }
   private apply() {
     const moving = clamp01(this.walkW);
@@ -330,6 +396,8 @@ export class CastAnimator {
     if (this.run) this.run.time = p * this.run.getClip().duration;
   }
   update(dt: number, loco: Locomotion) {
+    // start from the clean evaluated pose: last frame's layers must never carry over
+    this.restoreBase();
     if (!this.stance.isRunning()) this.start();
     const step = Math.min(0.1, Math.max(0, fin(dt)));
     const v = Math.max(0, fin(loco.speed));
@@ -346,8 +414,9 @@ export class CastAnimator {
     this.phase += rate * step;
     this.apply();
     this.mixer.update(0);
+    this.captureBase();
   }
-  dispose() { this.mixer.stopAllAction(); }
+  dispose() { this.mixer.stopAllAction(); this.restoreBase(); }
 }
 
 // ------------------------------------------------------------------ procedural layers
