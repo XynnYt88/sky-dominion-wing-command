@@ -18,7 +18,7 @@ import type { World } from "../world";
 import type { Quality } from "../data";
 import { CAST_HEIGHT, FLOWERS, M71, PLAZA_R, SET, TEA_PATCHES, butterfly, castAt, groundY, toWorld, yawOf, type CastId, type MarketPlan } from "../market-cine";
 import {
-  CastAnimator, applyCastArms, applyCastBody, cleanClip, findCastBones, fixHeadWeights, groundCorrection, guardPose, lowestFoot, poseStance, restOf, retargetClip, snapshotClip,
+  CastAnimator, applyCastArms, applyCastBody, bindNames, cleanClip, findCastBones, fixHeadWeights, groundCorrection, guardPose, lowestFoot, poseStance, restOf, retargetClip, snapshotClip,
   type CastBones, type CastLayers, type RestMap,
 } from "./cast-rig";
 import { FARMER_URL } from "../jade/JadeWorld";
@@ -420,7 +420,7 @@ interface Rig {
   /** armature units per metre (for hip offsets) */
   upm: number;
 }
-function buildRig(id: CastId, gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, h: number, phase: number, donor: { clip: THREE.AnimationClip; rest: RestMap } | null): Rig {
+export function buildRig(id: CastId, gltf: { scene: THREE.Object3D; animations: THREE.AnimationClip[] }, h: number, phase: number, donor: { clip: THREE.AnimationClip; rest: RestMap } | null): Rig {
   const model = skeletonClone(gltf.scene);
   model.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -444,12 +444,12 @@ function buildRig(id: CastId, gltf: { scene: THREE.Object3D; animations: THREE.A
   model.updateMatrixWorld(true);
   const bones = findCastBones(model);
   const rest = restOf(model);
-  const names = new Map<string, string>();
-  model.traverse((o) => { if ((o as THREE.Bone).isBone) names.set(o.name.replace(/^mixamorig:?/i, ""), o.name); });
+  // track node names that bind to this clone's bones (see bindName)
+  const names = bindNames(model);
   const own = (re: RegExp) => gltf.animations.find((c) => re.test(c.name) && c.tracks.length) ?? null;
   const ownWalk = own(/walk/i), ownRun = own(/run/i);
-  const walk = ownWalk ? cleanClip(ownWalk) : donor ? retargetClip(donor.clip, donor.rest, rest, names) : null;
-  const run = CAN_RUN[id] && ownRun ? cleanClip(ownRun) : null;
+  const walk = ownWalk ? cleanClip(ownWalk, names) : donor ? retargetClip(donor.clip, donor.rest, rest, names) : null;
+  const run = CAN_RUN[id] && ownRun ? cleanClip(ownRun, names) : null;
   // natural stance from the bind pose (not an average of locomotion frames)
   poseStance(model, bones);
   const stance = snapshotClip(model, `${id}-stance`);
