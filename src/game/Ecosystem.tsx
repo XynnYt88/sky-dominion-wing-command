@@ -32,9 +32,14 @@ import { impacts } from "./fx/impact-bus";
 import { perfMonitor } from "./graphics/perfMonitor";
 import { TerrainOcclusion } from "./graphics/occlusion";
 import { inCaneClearing, type CanePlan } from "./sugarcane-cine";
+import { inMarketClearing, type MarketPlan } from "./market-cine";
 
 /** Missions 64–80: keep the wild scatter out of the sugarcane plantation and its sight line to the ridge. */
-function withCaneClearing(ex: Exclusions, plan: CanePlan | undefined): Exclusions {
+function withCaneClearing(ex: Exclusions, plan: CanePlan | undefined, market?: MarketPlan): Exclusions {
+  if (market) {
+    const b = ex.test;
+    return { ...ex, test: (x, z) => inMarketClearing(market, x, z) || !!b?.(x, z) };
+  }
   if (!plan) return ex;
   const base = ex.test;
   return { ...ex, test: (x, z) => inCaneClearing(plan, x, z) || !!base?.(x, z) };
@@ -402,7 +407,7 @@ export function Ecosystem({
     const ctx: ChunkCtx = {
       height: world.height,
       seed: map.seed * 977 + mission.id,
-      exclusions: withCaneClearing(exclusionsFor(mission, ground), world.caneIntro?.plan),
+      exclusions: withCaneClearing(exclusionsFor(mission, ground), world.caneIntro?.plan, world.marketIntro?.plan),
       snowLine: profile.snowLine,
       density: profile.density,
       hasRiver: profile.hasRiver,

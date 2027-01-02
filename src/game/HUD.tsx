@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { JADE_INTRO } from "./jade-cine";
 import { CANE_INTRO } from "./sugarcane-cine";
+import { M71 } from "./market-cine";
+import { subtitleAt } from "./market/voice";
 import { designation, pilotIdent } from "./pilot-identity";
 import { formatTowerTimer } from "./tower-defense-rules";
 import gsap from "gsap";
@@ -465,10 +467,22 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipCaneIntro()}>SKIP ›</Button>
       )}
       {intro && world.caneIntro && world.t > CANE_INTRO.pass + 1.2 && <PilotIdent acName={world.ac.name} scan />}
+      {intro && world.marketIntro && !world.marketIntro.ready && world.marketIntro.wait < 60 && world.t < M71.s8 && (
+        <div className="intro-title" role="status" aria-live="polite">
+          <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
+          <div className="intro-name">LOADING THE VILLAGE MARKET…</div>
+          <div className="intro-kicker">PREPARING THE CAST</div>
+        </div>
+      )}
+      {intro && world.marketIntro && !world.marketIntro.done && (
+        <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipMarketIntro()}>SKIP ›</Button>
+      )}
+      {intro && world.marketIntro && world.t > M71.s10 + 1.0 && <PilotIdent acName={world.ac.name} scan />}
+      {intro && world.marketIntro && state.settings.subtitles && (() => { const l = subtitleAt(world.t); return l ? <div className="subtitle market-sub" lang="zh-Hans">{l.text}</div> : null; })()}
       {intro && world.tdIntro && !world.tdIntro.done && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipTowerDefenseIntro()}>SKIP ›</Button>
       )}
-      {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (!world.caneIntro || world.t < CANE_INTRO.emerge + 1.5) && (
+      {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (!world.caneIntro || world.t < CANE_INTRO.emerge + 1.5) && (!world.marketIntro || (world.marketIntro.ready && world.t > 0.6 && world.t < 5.6)) && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
           <div className="intro-name">{world.mission.title}</div>

@@ -1128,3 +1128,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: oklch(0.14 0
 @keyframes pid-in { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 @media (max-height: 420px) { .pilot-ident:not(.scan-in) { margin-top: 4px; transform: scale(.85); transform-origin: top left; } }
 @media (prefers-reduced-motion: reduce) { .pilot-ident .pid-sweep, .pilot-ident .pid-node { animation: none; } }
+/* Mission 71 village-market film: Mandarin dialogue subtitles inside the lower letterbox */
+.subtitle.market-sub { bottom: 4.2vh; max-width: 80vw; background: transparent; padding: 2px 10px; font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Chakra Petch", sans-serif; font-size: 18px; letter-spacing: 0.04em; text-shadow: 0 1px 3px oklch(0 0 0 / .9); pointer-events: none; }
+@media (max-height: 500px) { .subtitle.market-sub { bottom: 3vh; font-size: 14px; max-width: 70vw; } }

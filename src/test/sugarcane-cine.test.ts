@@ -126,7 +126,7 @@ describe("Missions 64–80 sugarcane flyby intro", () => {
   });
 
   it("runs inside the real mission world and hands off to gameplay without changing the mission", () => {
-    for (const id of [64, 67, 70, 71, 76, 80]) {
+    for (const id of [64, 67, 70, 72, 76, 80]) {
       const before = JSON.stringify(MISSIONS.find((m) => m.id === id));
       const w = new World(id, lo as never);
       expect(w.caneIntro, `mission ${id}`).not.toBeNull();

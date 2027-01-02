@@ -21,6 +21,7 @@ import {
 } from "./huolie/textures";
 import { bambooClump, broadleafTree, coniferTree, hangarModel, houseModel, rockModel, rubbleModel, ruinModel, shrub, tankModel, type Model, type Slot } from "./huolie/models";
 import { inCaneClearing } from "./sugarcane-cine";
+import { inMarketClearing } from "./market-cine";
 import { CHUNK, HOUSE_KINDS, STRIDE, karstFormations, placeRuins, placeVillageHouses, scatterChunk, type ChunkScatter, type ScatterCtx } from "./huolie/scatter";
 import { buildRoadTiles } from "./huolie/road-mesh";
 import { jadeAtlas } from "./huolie/textures";
@@ -401,9 +402,10 @@ function HuolieEnvironment({ world, spec, quality, texture }: { world: World; sp
   const occlusion = useMemo(() => new TerrainOcclusion(world.height), [world.height]);
   const scatter = spec.jade ? scatterJadeChunk : scatterChunk;
   const canePlan = world.caneIntro?.plan;
+  const marketPlan = world.marketIntro?.plan;
   const ctx: ScatterCtx = useMemo(
-    () => ({ spec, height: world.height, roads, density: cfg.density, clear: canePlan ? (x: number, z: number) => inCaneClearing(canePlan, x, z) : undefined }),
-    [spec, world.height, roads, cfg.density, canePlan],
+    () => ({ spec, height: world.height, roads, density: cfg.density, clear: canePlan ? (x: number, z: number) => inCaneClearing(canePlan, x, z) : marketPlan ? (x: number, z: number) => inMarketClearing(marketPlan, x, z) : undefined }),
+    [spec, world.height, roads, cfg.density, canePlan, marketPlan],
   );
   useEffect(() => {
     stream.current.cache.clear();

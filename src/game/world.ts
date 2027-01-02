@@ -1,3 +1,5 @@
+import { M71, isMarketIntroMission, marketAudioMix, marketCamera, marketJetPose, marketWingPose, planMarketIntro, type MarketPlan } from "./market-cine";
+import { marketVoice } from "./market/voice";
 import { isM62, M62_INTRO, m62AudioMix, m62Camera, m62PlayerPose, m62Spots, m62WingPose } from "./m62-rules";
 import * as THREE from "three";
 import { AIRCRAFT, CHATTER, MAPS, MISSIONS, WEAPONS, WINGMEN, type AircraftId, type Mission, type Speaker, type Trigger, type UpgradeId, type WeaponId } from "./data";
@@ -389,6 +391,9 @@ export class World {
   tdIntro: { done: boolean } | null = null;
   /** Missions 64–80 sugarcane-plantation flyby opening (replaces the older per-series intros) */
   caneIntro: { plan: CanePlan; done: boolean } | null = null;
+  /** Mission 71 village-market opening. `ready` is set by the renderer once the cast has loaded; the film clock
+   *  holds on the first frame until then (60 s safety net). */
+  marketIntro: { plan: MarketPlan; done: boolean; ready: boolean; wait: number } | null = null;
   carrier: Ent | null = null;
   bossSpawned = false;
   totalTargets = 0;
@@ -500,10 +505,16 @@ export class World {
         h = { x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: Math.atan2(p.dir.x, p.dir.z), pitch: -Math.asin(Math.max(-1, Math.min(1, p.dir.y))), speed: Math.max(p.speed, 120) };
       }
       this.tdIntro = null;
+      if (isMarketIntroMission(this.mission.id) && !this.towerDefense) {
+        // Mission 71: the village-market film replaces the sugarcane flyby; same hand-off pose
+        this.marketIntro = { plan: planMarketIntro(h, (x, z) => this.height(x, z), 0), done: false, ready: false, wait: 0 };
+        this.introLen = M71.len;
+      } else {
       this.caneIntro = { plan: planCaneIntro(this.mission.id, h, (x, z) => this.height(x, z), 0), done: false };
       this.introLen = CANE_INTRO.len;
       if (this.towerDefense) this.timeLeft = this.towerDefense.duration;
       this.placeCaneJet(0);
+      }
     }
     Object.assign(input, { throttle: 0.65, pitch: 0, roll: 0, yaw: 0, joyActive: false, gun: false, cobra: false, psm: false, brake: false, missile: false, weapon: false, flare: false });
 
@@ -538,7 +549,8 @@ export class World {
     this.spawnWave(1);
     this.updateObjective();
     // the tea-farmer intro holds the mission briefing until the pilot actually has control
-    if (this.caneIntro) { this.parkCaneWingmen(); this.stepCaneCine(0); }
+    if (this.marketIntro) { marketVoice.reset(); marketVoice.preload(); this.stepMarketCine(0); }
+    else if (this.caneIntro) { this.parkCaneWingmen(); this.stepCaneCine(0); }
     else if (this.tdIntro) { this.stepTowerDefenseCine(0); }
     else if (!this.jadeIntro) this.trigger("start");
     else this.stepJadeCine(0);
@@ -974,6 +986,8 @@ export class World {
     // hold the film until the tea farmer model has loaded (slow phones), with a 60 s safety net;
     // once the camera has left the valley (or the intro was skipped) he is no longer needed
     if (J0 && !J0.ready && this.t < JADE_INTRO.skyCut && (J0.wait += Math.min(dtRaw, 0.1)) < 60) { this.stepJadeCine(0); return; }
+    const MK = this.marketIntro;
+    if (MK && !MK.done && !MK.ready && this.status === "intro" && this.t < M71.s8 && (MK.wait += Math.min(dtRaw, 0.1)) < 60) { this.stepMarketCine(0); return; }
     const dt = Math.min(dtRaw, 0.05) * (this.status === "win" ? 0.5 : 1);
     this.t += dt;
     if (this.lightning > 0) this.lightning -= dt * 3;
@@ -1035,8 +1049,11 @@ export class World {
     if (this.jadeIntro) this.stepJadeCine(dt);
     if (this.towerDefense && this.tdIntro) this.stepTowerDefenseCine(dt);
     if (this.caneIntro) this.stepCaneCine(dt);
+    const filming = !!this.marketIntro && !this.marketIntro.done && this.status === "intro";
     if (this.urban) { this.stepUrbanCollisions(dt); this.stepShellCatch(); }
-    for (const e of this.ents) if (!e.isPlayer && !e.captured) this.stepEnt(e, dt);
+    // during the market film the enemy holds position (it is ~10 km away); the squadron is placed by the film
+    for (const e of this.ents) if (!e.isPlayer && !e.captured && !(filming && e.team !== "friend")) this.stepEnt(e, dt);
+    if (this.marketIntro) this.stepMarketCine(dt);
     if (this.urban) this.drainUrbanEvents();
     this.stepMissiles(dt);
     this.stepBullets(dt);
@@ -1052,8 +1069,9 @@ export class World {
     if (this.warn && !wasWarn && this.status === "play") this.robotVoice("missileWarning");
     const m62a = this.towerDefense && isM62(this.towerDefense.missionId) ? this.m62Audio() : null;
     const caneMix = this.caneIntro && this.status === "intro" && this.cineCam ? caneAudioMix(this.caneIntro.plan, this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : null;
-    const cine = caneMix ?? (this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : m62a?.cine);
-    sfx.update({ water: m62a?.water ?? 0, forest: caneMix?.forest ?? m62a?.forest ?? 0, throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
+    const mkMix = filming && this.cineCam ? marketAudioMix(this.marketIntro!.plan, this.t, this.height, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : null;
+    const cine = mkMix ?? caneMix ?? (this.jadeIntro && this.status === "intro" && this.cineCam ? jadeAudioMix(this.t, [this.cineCam.pos.x, this.cineCam.pos.y, this.cineCam.pos.z]) : m62a?.cine);
+    sfx.update({ water: m62a?.water ?? 0, forest: mkMix ? mkMix.ambience * 0.9 : caneMix?.forest ?? m62a?.forest ?? 0, throttle: this.throttle, ab: this.ab, speed: this.player.speed, rain: w === "heavyrain" || w === "storm" ? 1 : w === "rain" ? 0.5 : 0, locking: this.lockTarget && !this.locked.length ? 1 : 0, locked: this.locked.length > 0, warn: this.warn, t: this.t, cine });
   }
 
   stepPlayer(dt: number) {
@@ -2955,7 +2973,7 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if ((this.caneIntro && this.status === "intro") || (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense"))) {
+      if (((this.caneIntro || this.marketIntro) && this.status === "intro") || (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense"))) {
         // Driven smoothly by stepHuolieCine / stepJadeCine during the scripted intros
         return;
       } else if (this.status === "play" && e.evade > 0) {
@@ -4439,6 +4457,77 @@ export class World {
     input.throttle = 0.7;
     if (this.towerDefense) this.timeLeft = this.towerDefense.duration;
     this.trigger("start");
+  }
+
+  /** Places a jet on the Mission 71 film path (the player's own selected aircraft and the real squadron). */
+  private placeMarketJet(e: Ent, pose: { x: number; y: number; z: number; yaw: number; pitch: number; bank: number; speed: number }) {
+    e.pos.set(pose.x, pose.y, pose.z);
+    e.q.setFromEuler(new THREE.Euler(pose.pitch, pose.yaw, pose.bank, "YXZ"));
+    e.dir.set(0, 0, 1).applyQuaternion(e.q);
+    e.bank = pose.bank;
+    e.speed = pose.speed;
+  }
+
+  private placeMarketSquadron(t: number) {
+    const M = this.marketIntro;
+    if (!M) return;
+    this.placeMarketJet(this.player, marketJetPose(M.plan, t, this.height));
+    for (const e of this.ents) {
+      if (e.team !== "friend" || !e.wing || !e.formation || !e.alive) continue;
+      this.placeMarketJet(e, marketWingPose(M.plan, t, this.height, e.formation));
+    }
+  }
+
+  /** Hand-off: the real mission start pose, squadron in formation, HUD and controls live. */
+  private finishMarketIntro() {
+    const M = this.marketIntro;
+    if (!M || M.done) return;
+    M.done = true;
+    marketVoice.stop();
+    this.placeMarketJet(this.player, marketJetPose(M.plan, M71.len, this.height));
+    const p = this.player;
+    for (const e of this.ents) {
+      if (e.team !== "friend" || !e.wing || !e.formation || !e.alive) continue;
+      e.pos.copy(e.formation).applyQuaternion(p.q).add(p.pos);
+      e.q.copy(p.q);
+      e.dir.copy(p.dir);
+      e.speed = p.speed;
+    }
+    this.cineCam = null;
+    this.sub = null;
+    this.subs.length = 0;
+    this.status = "play";
+    this.throttle = Math.max(this.throttle, 0.7);
+    input.throttle = 0.7;
+    this.trigger("start");
+  }
+
+  skipMarketIntro() {
+    if (!this.marketIntro || this.marketIntro.done || this.status !== "intro") return;
+    this.t = M71.len;
+    this.finishMarketIntro();
+  }
+
+  /** Mission 71 village-market film: ten scenes from market-cine.ts, then the seamless chase hand-off. */
+  stepMarketCine(dt: number) {
+    const M = this.marketIntro;
+    if (!M || M.done) return;
+    if (this.status !== "intro" || this.t >= M71.len) { this.finishMarketIntro(); return; }
+    const t = this.t;
+    this.placeMarketSquadron(t);
+    this.throttle = t > M71.s10 ? 1 : 0.8;
+    this.ab = t > M71.pass && t < M71.len - 1;
+    if (M.ready || M.wait >= 60) marketVoice.update(t);
+    const s = marketCamera(M.plan, t, this.height, this.chasePlacement());
+    this.cineCam = {
+      pos: new THREE.Vector3(s.pos[0], s.pos[1], s.pos[2]),
+      look: new THREE.Vector3(s.look[0], s.look[1], s.look[2]),
+      fov: s.fov,
+      exact: true,
+      ...(s.ground ? { up: new THREE.Vector3(0, 1, 0) } : {}),
+      ...(s.focus ? { focus: s.focus, dof: s.dof } : {}),
+    };
+    void dt;
   }
 
   skipCaneIntro() {

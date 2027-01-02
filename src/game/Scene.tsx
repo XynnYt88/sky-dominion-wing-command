@@ -35,6 +35,8 @@ import { JadeWorld } from "./jade/JadeWorld";
 import { TowerDefenseWorld } from "./TowerDefenseWorld";
 import { M62World } from "./m62/M62World";
 import { SugarcaneField } from "./sugarcane/SugarcaneField";
+import { MarketVillage } from "./market/MarketVillage";
+import { M71 } from "./market-cine";
 import { WATER_HOLE } from "./m62/holes";
 import { isM62 } from "./m62-rules";
 import { inHuolieSettlement } from "./huolie-rules";
@@ -111,7 +113,9 @@ function Lights({ world, shadows, shadowSize = 1024, post, reflections = "low" }
     scene.background = new THREE.Color(a.fog);
   }, [scene, a, post]);
   useFrame(() => {
-    const p = world.player.pos;
+    // Mission 71 ground scenes: the shadow frustum follows the film camera (the cast is far from the jet)
+    const mk = world.marketIntro && !world.marketIntro.done && world.status === "intro" && world.cineCam && world.t < M71.s10;
+    const p = mk ? world.cineCam!.pos : world.player.pos;
     if (sun.current) {
       sun.current.position.copy(p).addScaledVector(a.sunDir, 800);
       sun.current.target.position.copy(p);
@@ -1298,6 +1302,7 @@ export function GameScene({ world, quality, paint, graphics }: { world: World; q
       {isHuolieMap(map.id) && <SafeBoundary name="huolie-world"><HuolieWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {map.id === "jade" && <SafeBoundary name="jade-world"><JadeWorld world={world} quality={effectiveQuality} texture={textureQ} /></SafeBoundary>}
       {world.towerDefense && <SafeBoundary name="tower-defense-world"><TowerDefenseWorld world={world} quality={effectiveQuality} graphics={graphics} /></SafeBoundary>}
+      {world.marketIntro && <SafeBoundary name="market-village"><MarketVillage world={world} quality={effectiveQuality} /></SafeBoundary>}
       {world.caneIntro && <SafeBoundary name="sugarcane-field"><SugarcaneField world={world} plan={world.caneIntro.plan} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} fogColor={atm.fog} /></SafeBoundary>}
       {isM62(world.mission.id) && <SafeBoundary name="m62-world"><M62World world={world} quality={effectiveQuality} graphics={graphics} sunDir={atm.sunDir} /></SafeBoundary>}
       {!world.c2 && (map.id === "base" || world.mission.type === "strike") && <Base />}
