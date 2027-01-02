@@ -1,5 +1,5 @@
 import { useGLTF } from "@react-three/drei";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { MODEL_FIX, MODEL_URLS } from "./data";
@@ -8,6 +8,8 @@ import type { World } from "./world";
 import { state } from "./store";
 import { SafeBoundary } from "./SafeBoundary";
 import { applyPaintWear } from "./fx/paint-wear";
+import { useRef } from "react";
+import { WARSHIP_SPECS, getWarshipGeometries, getWarshipMaterials, pickWarshipClass, type WarshipClass } from "./vehicles/warship-geometry";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
 type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; onFail?: () => void; world?: World; fallback?: ReactNode };
@@ -115,42 +117,222 @@ const darkMat = new THREE.MeshStandardMaterial({ color: "#2b3036", roughness: 0.
 const lineMat = new THREE.MeshBasicMaterial({ color: "#d8d8c8" });
 const redMat = new THREE.MeshStandardMaterial({ color: "#7a2b2b", roughness: 0.7 });
 
-export function Warship({ enemy }: { enemy: boolean }) {
+export function Warship({ enemy, variant, seed = 0 }: { enemy: boolean; variant?: WarshipClass; seed?: number }) {
+  const cls = pickWarshipClass(seed, variant);
+  const spec = WARSHIP_SPECS[cls];
+  const geos = useMemo(() => getWarshipGeometries(cls), [cls]);
+  const mats = useMemo(() => getWarshipMaterials(), []);
+  const radarMain = useRef<THREE.Group>(null);
+  const radarSec = useRef<THREE.Group>(null);
+  const turretRefs = useRef<(THREE.Group | null)[]>([]);
+  const phase = useMemo(() => (seed % 17) * 0.37, [seed]);
+
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime + phase;
+    if (radarMain.current) radarMain.current.rotation.y = t * 1.45;
+    if (radarSec.current) radarSec.current.rotation.y = -t * 2.3;
+    for (let i = 0; i < turretRefs.current.length; i++) {
+      const g = turretRefs.current[i];
+      if (!g) continue;
+      const baseYaw = i < spec.turretForeZ.length ? 0 : Math.PI;
+      g.rotation.y = baseYaw + Math.sin(t * 0.42 + i * 1.7) * 0.42;
+    }
+  });
+
+  const hullM = enemy ? mats.hullEnemy : mats.hullFriend;
+  const superM = enemy ? mats.superEnemy : mats.superFriend;
+  const bootM = enemy ? mats.waterlineEnemy : mats.waterlineFriend;
+  const deckY = spec.hullHeight + 0.38;
+  const hl = spec.length * 0.5;
+  const hb = spec.beam * 0.5;
+
   return (
     <group>
-      <mesh material={hullMat} position={[0, 3, 0]} castShadow>
-        <boxGeometry args={[12, 7, 70]} />
+      {/* Tapered flared naval hull + waterline boot-top belt */}
+      <mesh geometry={geos.hull} material={hullM} castShadow receiveShadow />
+      <mesh geometry={geos.waterline} material={bootM} />
+
+      {/* Main armored deck strip */}
+      <mesh material={mats.deck} position={[0, deckY, -spec.bowLength * 0.16]} receiveShadow>
+        <boxGeometry args={[spec.beam * 0.86, 0.25, spec.length * 0.72]} />
       </mesh>
-      <mesh material={hullMat} position={[0, 3, 39]} rotation={[0, Math.PI / 4, 0]} castShadow>
-        <boxGeometry args={[8.5, 7, 8.5]} />
+
+      {/* Stepped main deckhouse superstructure */}
+      <mesh material={superM} position={[0, deckY + spec.superHeight * 0.28, -2]} castShadow receiveShadow>
+        <boxGeometry args={[spec.superWidth, spec.superHeight * 0.56, spec.superLength]} />
       </mesh>
-      <mesh material={enemy ? redMat : darkMat} position={[0, 0.2, 0]}>
-        <boxGeometry args={[12.2, 1.2, 78]} />
+      <mesh material={superM} position={[0, deckY + spec.superHeight * 0.68, 2]} castShadow>
+        <boxGeometry args={[spec.superWidth * 0.84, spec.superHeight * 0.42, spec.superLength * 0.64]} />
       </mesh>
-      <mesh material={darkMat} position={[0, 10, -6]} castShadow>
-        <boxGeometry args={[8, 8, 14]} />
-      </mesh>
-      <mesh material={darkMat} position={[0, 18, -8]}>
-        <cylinderGeometry args={[0.4, 0.6, 10]} />
-      </mesh>
-      <mesh material={hullMat} position={[0, 15, -8]}>
-        <boxGeometry args={[6, 1, 1]} />
-      </mesh>
-      {[18, -24].map((z) => (
-        <group key={z} position={[0, 7.5, z]}>
-          <mesh material={darkMat}>
-            <cylinderGeometry args={[2.4, 2.8, 2, 10]} />
+
+      {/* Phased-array Aegis radar panels on forward superstructure faces */}
+      {spec.phasedArray && (
+        <>
+          <mesh material={mats.dark} position={[0, deckY + spec.superHeight * 0.66, 2 + spec.superLength * 0.325]}>
+            <boxGeometry args={[spec.superWidth * 0.42, spec.superHeight * 0.24, 0.28]} />
           </mesh>
-          <mesh material={darkMat} position={[0, 0.5, z > 0 ? 4 : -4]} rotation={[Math.PI / 2, 0, 0]}>
-            <cylinderGeometry args={[0.35, 0.35, 7]} />
+          {[-1, 1].map((side) => (
+            <mesh key={`pa-${side}`} material={mats.dark} position={[side * spec.superWidth * 0.425, deckY + spec.superHeight * 0.66, 4]}>
+              <boxGeometry args={[0.28, spec.superHeight * 0.24, spec.superLength * 0.16]} />
+            </mesh>
+          ))}
+        </>
+      )}
+
+      {/* Command bridge with wings and glazed windows */}
+      <group position={[0, deckY + spec.superHeight * 0.92, 6]}>
+        <mesh material={superM} castShadow>
+          <boxGeometry args={[spec.superWidth * 0.74, spec.bridgeHeight * 0.72, spec.superLength * 0.3]} />
+        </mesh>
+        {/* Bridge wings */}
+        <mesh material={superM} position={[0, 0.35, 1.2]} castShadow>
+          <boxGeometry args={[spec.superWidth * 1.12, 0.85, 2.8]} />
+        </mesh>
+        {/* Glazed wrap-around bridge windows */}
+        <mesh material={mats.bridgeGlass} position={[0, spec.bridgeHeight * 0.1, spec.superLength * 0.152]}>
+          <boxGeometry args={[spec.superWidth * 0.66, spec.bridgeHeight * 0.28, 0.18]} />
+        </mesh>
+        <mesh material={mats.bridgeGlass} position={[0, spec.bridgeHeight * 0.1, 1.2]}>
+          <boxGeometry args={[spec.superWidth * 0.77, spec.bridgeHeight * 0.26, spec.superLength * 0.22]} />
+        </mesh>
+      </group>
+
+      {/* Main lattice/integrated mast + rotating air-search radar & nav radar dome */}
+      <group position={[0, deckY + spec.superHeight * 1.25, 4]}>
+        <mesh material={mats.dark} position={[0, 4.2, 0]} castShadow>
+          <cylinderGeometry args={[0.55, 1.55, 9.2, 6]} />
+        </mesh>
+        {/* Crossyard */}
+        <mesh material={mats.radar} position={[0, 5.2, 0]}>
+          <boxGeometry args={[spec.superWidth * 0.82, 0.45, 0.65]} />
+        </mesh>
+        {/* Rotating primary air-search radar */}
+        <group ref={radarMain} position={[0, 7.6, 0]}>
+          <mesh material={mats.radar}>
+            <boxGeometry args={[spec.beam * 0.56, 0.85, 0.55]} />
+          </mesh>
+          <mesh material={mats.white} position={[0, 0.62, 0]}>
+            <boxGeometry args={[spec.beam * 0.22, 0.22, 0.42]} />
           </mesh>
         </group>
+        {/* Secondary rotating surface radar */}
+        <group ref={radarSec} position={[0, 3.6, 1.9]}>
+          <mesh material={mats.white}>
+            <boxGeometry args={[3.4, 0.45, 0.45]} />
+          </mesh>
+        </group>
+        {/* Whip antennas */}
+        {[-1, 1].map((s) => (
+          <mesh key={`ant-${s}`} material={mats.dark} position={[s * spec.superWidth * 0.36, 7.2, -0.3]}>
+            <cylinderGeometry args={[0.06, 0.1, 6.2, 5]} />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Angled exhaust funnels with soot caps */}
+      {Array.from({ length: spec.funnels }).map((_, i) => {
+        const fz = spec.funnels === 1 ? -6 : i === 0 ? -3 : -11.5;
+        return (
+          <group key={`funnel-${i}`} position={[0, deckY + spec.superHeight * 0.86, fz]} rotation={[-0.14, 0, 0]}>
+            <mesh material={superM} castShadow>
+              <boxGeometry args={[spec.superWidth * 0.42, 5.4, 4.6]} />
+            </mesh>
+            <mesh material={mats.dark} position={[0, 2.95, 0]}>
+              <boxGeometry args={[spec.superWidth * 0.44, 0.9, 4.8]} />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* VLS missile cell deck hatches */}
+      {spec.vlsCells && (
+        <group position={[0, deckY + 0.35, 16.5]}>
+          <mesh material={mats.dark}>
+            <boxGeometry args={[spec.beam * 0.48, 0.45, 7.2]} />
+          </mesh>
+          {[-1.5, 0, 1.5].map((cx) =>
+            [-2, 0, 2].map((cz) => (
+              <mesh key={`vls-${cx}-${cz}`} material={mats.hullFriend} position={[cx, 0.25, cz]}>
+                <boxGeometry args={[1.05, 0.12, 1.25]} />
+              </mesh>
+            ))
+          )}
+        </group>
+      )}
+
+      {/* Main fore & aft naval gun turrets with animated sweep */}
+      {[...spec.turretForeZ, ...spec.turretAftZ].map((tz, i) => (
+        <group
+          key={`turret-${i}`}
+          ref={(el) => { turretRefs.current[i] = el; }}
+          position={[0, deckY + (i === 1 && spec.turretForeZ.length === 2 ? 2.1 : 0.35), tz]}
+          scale={spec.turretScale}
+        >
+          {/* Turret barbette */}
+          <mesh material={mats.dark} position={[0, 0.5, 0]}>
+            <cylinderGeometry args={[2.1, 2.4, 1.1, 10]} />
+          </mesh>
+          {/* Angular turret cupola */}
+          <mesh material={superM} position={[0, 1.65, -0.25]} castShadow>
+            <boxGeometry args={[3.1, 1.5, 3.8]} />
+          </mesh>
+          <mesh material={superM} position={[0, 1.55, 1.75]} rotation={[0.45, 0, 0]}>
+            <boxGeometry args={[2.6, 1.1, 1.2]} />
+          </mesh>
+          {/* Twin naval barrels */}
+          {[-0.55, 0.55].map((bx) => (
+            <mesh key={bx} material={mats.gunMetal} position={[bx, 1.85, 4.4]} rotation={[Math.PI / 2 - 0.1, 0, 0]} castShadow>
+              <cylinderGeometry args={[0.2, 0.26, 5.8, 8]} />
+            </mesh>
+          ))}
+        </group>
       ))}
+
+      {/* Defensive CIWS domes */}
+      {Array.from({ length: spec.ciwsCount }).map((_, i) => {
+        const x = i === 0 ? 0 : i === 1 ? -hb * 0.68 : hb * 0.68;
+        const y = i === 0 ? deckY + spec.superHeight * 0.92 : deckY + 2.4;
+        const z = i === 0 ? -15.5 : -6;
+        return (
+          <group key={`ciws-${i}`} position={[x, y, z]}>
+            <mesh material={mats.dark}>
+              <cylinderGeometry args={[0.85, 1.0, 1.2, 8]} />
+            </mesh>
+            <mesh material={mats.white} position={[0, 1.15, 0]}>
+              <cylinderGeometry args={[0.58, 0.62, 1.4, 8]} />
+            </mesh>
+            <mesh material={mats.gunMetal} position={[0, 1.0, 0.9]} rotation={[Math.PI / 2 - 0.25, 0, 0]}>
+              <cylinderGeometry args={[0.14, 0.16, 1.6, 6]} />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* Side lifeboats / RHIBs */}
+      {[-1, 1].map((side) => (
+        <mesh key={`boat-${side}`} material={mats.white} position={[side * (hb * 0.78), deckY + 1.6, -4]} rotation={[Math.PI / 2, 0, 0]}>
+          <capsuleGeometry args={[0.55, 2.8, 4, 6]} />
+        </mesh>
+      ))}
+
+      {/* Aft helicopter hangar face & landing pad with painted H circle */}
+      {spec.helipad && (
+        <group position={[0, deckY + 0.22, -hl + 10.5]}>
+          <mesh material={mats.helipad} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+            <planeGeometry args={[spec.beam * 0.76, 14]} />
+          </mesh>
+          <mesh material={mats.dark} position={[0, 1.6, 7.2]}>
+            <boxGeometry args={[spec.superWidth * 0.56, 3.2, 0.45]} />
+          </mesh>
+        </group>
+      )}
     </group>
   );
 }
 
-export function Carrier() {
+const CARRIER_GLB_URL = "/models/uss-nimitz-carrier.glb";
+
+function CarrierFallback() {
   return (
     <group>
       <mesh material={hullMat} position={[0, 4, 0]} castShadow>
@@ -172,6 +354,38 @@ export function Carrier() {
         <cylinderGeometry args={[0.5, 0.8, 10]} />
       </mesh>
     </group>
+  );
+}
+
+function CarrierGlb() {
+  const gltf = useGLTF(CARRIER_GLB_URL, false);
+  const obj = useMemo(() => {
+    const cloned = gltf.scene.clone(true);
+    cloned.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    return cloned;
+  }, [gltf]);
+  // Raw GLB spans x=[-0.951..+0.950] (bow at -X), deck plateau at y=-0.06, keel at y=-0.19.
+  // Scale to 240 m length (126.25), rotate +90° Y so bow faces +Z, lift y so deck aligns cleanly at y=10.5 m.
+  return (
+    <group position={[0, 18.08, 0]} rotation={[0, Math.PI / 2, 0]} scale={126.25}>
+      <primitive object={obj} />
+    </group>
+  );
+}
+
+export function Carrier() {
+  return (
+    <SafeBoundary name="uss-nimitz-carrier" fallback={<CarrierFallback />}>
+      <Suspense fallback={<CarrierFallback />}>
+        <CarrierGlb />
+      </Suspense>
+    </SafeBoundary>
   );
 }
 
@@ -236,6 +450,7 @@ export function Transport() {
 }
 
 export function preloadModels(ids: string[]) {
+  try { useGLTF.preload(CARRIER_GLB_URL, false); } catch { /* ignore */ }
   ids.forEach((id) => {
     const url = MODEL_URLS[id];
     if (!url) return;
