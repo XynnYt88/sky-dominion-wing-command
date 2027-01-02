@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { MAPS, QUALITY, isHuolieMap, type Quality } from "./data";
 import { pollKeyboard, input } from "./input";
 import { Carrier, GlbModel, SamSite, Tower, Transport, Warship } from "./Models";
+import { TANK_SPECS, getTankGeometries, getTankMaterials, pickTankClass, tankWheelZPositions } from "./vehicles/tank-geometry";
 import { fbm, rng, START_Z, WORLD } from "./terrain";
 import { fx, type Pool } from "./particles";
 import type { Ent, World } from "./world";
@@ -533,7 +534,7 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
     }
   });
   let body: React.ReactNode;
-  if (e.kind === "ship") body = <Warship enemy={e.team === "enemy"} />;
+  if (e.kind === "ship") body = <Warship enemy={e.team === "enemy"} seed={e.id} />;
   else if (e.kind === "carrier") body = <Carrier />;
   else if (e.kind === "sam") body = <SamSite />;
   else if (e.kind === "tower" && e.model === "hangar") body = <Hangar />;
@@ -564,27 +565,193 @@ function EntityView({ e, world }: { e: Ent; world: World }) {
   );
 }
 
-const TANK_PAINT: Record<string, [string, string]> = { ny: ["#3b3e40", "#2a2c2e"], jp: ["#556043", "#3c4430"], id: ["#8a7a56", "#6a5c40"] };
-/** Procedural main battle tank: hull, tracks, turret that tracks its target, long barrel. */
+const TANK_PAINT: Record<string, [string, string]> = { ny: ["#45494d", "#2c3034"], jp: ["#566242", "#3b442e"], id: ["#91805a", "#6c5e3f"] };
+/** Procedural military tank (MBT / Heavy / IFV): sculpted hull, wedge turret, reactive armor, animated wheels/tracks & barrel recoil. */
 function TankModel({ e }: { e: Ent }) {
+  const hullGrp = useRef<THREE.Group>(null);
   const turret = useRef<THREE.Group>(null);
-  const [hull, dark] = TANK_PAINT[e.model] ?? TANK_PAINT["ny"]!;
+  const barrel = useRef<THREE.Group>(null);
+  const wheelRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const cls = useMemo(() => pickTankClass(e.id), [e.id]);
+  const spec = TANK_SPECS[cls];
+  const geos = useMemo(() => getTankGeometries(cls), [cls]);
+  const [hullHex, darkHex] = TANK_PAINT[e.model] ?? TANK_PAINT["ny"]!;
+  const mats = useMemo(() => getTankMaterials(`${e.model}-${cls}`, hullHex, darkHex), [e.model, cls, hullHex, darkHex]);
+  const wheelZs = useMemo(() => tankWheelZPositions(spec), [spec]);
+
   useFrame(() => {
-    if (!turret.current || !e.tank) return;
-    // turret yaw is world-space; the hull group is already rotated by e.q
-    const hullYaw = Math.atan2(e.dir.x, e.dir.z);
-    turret.current.rotation.y = e.tank.yaw - hullYaw;
+    const t = e.tank;
+    if (!t) return;
+    const phase = t.wheelPhase ?? 0;
+    const dead = !e.alive;
+    if (turret.current) {
+      const hullYaw = Math.atan2(e.dir.x, e.dir.z);
+      turret.current.rotation.y = t.yaw - hullYaw;
+    }
+    if (barrel.current) {
+      const pitch = Math.max(-0.1, Math.min(0.48, t.pitch ?? 0.08));
+      barrel.current.rotation.x = -pitch;
+      const recoil = dead ? 0 : (t.recoil ?? 0) * 0.65;
+      barrel.current.position.z = spec.turretLength * 0.42 - recoil;
+    }
+    if (hullGrp.current && !dead) {
+      hullGrp.current.position.y = Math.sin(phase * 1.8) * 0.035;
+    }
+    for (let i = 0; i < wheelRefs.current.length; i++) {
+      const w = wheelRefs.current[i];
+      if (w) w.rotation.x = phase;
+    }
+    if (!dead && mats.track.map) {
+      mats.track.map.offset.y = -(phase * spec.wheelRadius * 0.42) % 1;
+    }
   });
+
   const dead = !e.alive;
+  const hullM = dead ? mats.dead : mats.hull;
+  const darkM = dead ? mats.dead : mats.dark;
+  const barrelM = dead ? mats.dead : mats.barrel;
+  const wheelM = dead ? mats.dead : mats.rubber;
+  const trackM = dead ? mats.dead : mats.track;
+  const hullBaseY = spec.wheelRadius * 1.75;
+  const hl = spec.hullLength * 0.5;
+  let wIdx = 0;
+
   return (
     <group>
-      <mesh position={[0, 1.6, 0]} castShadow><boxGeometry args={[3.6, 1.4, 7.4]} /><meshStandardMaterial color={dead ? "#1b1a18" : hull} roughness={0.8} metalness={0.2} /></mesh>
-      <mesh position={[0, 2.4, 2.9]} rotation={[-0.5, 0, 0]} castShadow><boxGeometry args={[3.4, 0.4, 1.6]} /><meshStandardMaterial color={dead ? "#1b1a18" : hull} roughness={0.8} /></mesh>
-      {[-1.75, 1.75].map((x) => <mesh key={x} position={[x, 0.75, 0]} castShadow><boxGeometry args={[0.9, 1.5, 7.8]} /><meshStandardMaterial color="#1e1f20" roughness={0.95} /></mesh>)}
-      <group ref={turret} position={[0, 2.6, -0.4]}>
-        <mesh castShadow><boxGeometry args={[2.8, 1.1, 3.4]} /><meshStandardMaterial color={dead ? "#1b1a18" : dark} roughness={0.75} metalness={0.25} /></mesh>
-        <mesh position={[0, 0.1, 3.6]} rotation={[Math.PI / 2 - 0.08, 0, 0]} castShadow><cylinderGeometry args={[0.16, 0.2, 5.4, 8]} /><meshStandardMaterial color="#2b2c2d" metalness={0.5} roughness={0.5} /></mesh>
-        <mesh position={[0.7, 0.75, -0.6]}><cylinderGeometry args={[0.25, 0.25, 0.4, 8]} /><meshStandardMaterial color="#2b2c2d" /></mesh>
+      {/* Left and right continuous tracks, armored skirts, road wheels, idler and drive sprocket */}
+      {[-1, 1].map((side) => {
+        const sx = side * spec.trackOffsetX;
+        return (
+          <group key={side} position={[sx, 0, 0]}>
+            <mesh geometry={geos.track} material={trackM} castShadow receiveShadow />
+            {/* Armored side skirt */}
+            <mesh material={hullM} position={[side * (spec.trackWidth * 0.48), hullBaseY + 0.12, 0]} castShadow>
+              <boxGeometry args={[0.1, spec.hullHeight * 0.56, spec.hullLength * 0.86]} />
+            </mesh>
+            {/* Front mudguard */}
+            <mesh material={darkM} position={[0, hullBaseY + 0.25, hl - 0.35]} rotation={[0.35, 0, 0]}>
+              <boxGeometry args={[spec.trackWidth * 1.06, 0.1, 0.85]} />
+            </mesh>
+            {/* Animated road wheels */}
+            {wheelZs.map((wz, wi) => {
+              const refIdx = wIdx++;
+              return (
+                <mesh
+                  key={`w-${wi}`}
+                  ref={(el) => { wheelRefs.current[refIdx] = el; }}
+                  geometry={geos.wheel}
+                  material={wheelM}
+                  position={[0, spec.wheelRadius + 0.14, wz]}
+                />
+              );
+            })}
+            {/* Front idler wheel */}
+            <mesh
+              ref={(el) => { wheelRefs.current[wIdx++] = el; }}
+              geometry={geos.sprocket}
+              material={darkM}
+              position={[0, spec.wheelRadius * 1.65, hl - spec.wheelRadius * 0.9]}
+            />
+            {/* Rear drive sprocket */}
+            <mesh
+              ref={(el) => { wheelRefs.current[wIdx++] = el; }}
+              geometry={geos.sprocket}
+              material={darkM}
+              position={[0, spec.wheelRadius * 1.65, -hl + spec.wheelRadius * 0.9]}
+            />
+          </group>
+        );
+      })}
+
+      {/* Sculpted armored hull + engine deck details + headlights */}
+      <group ref={hullGrp}>
+        <mesh geometry={geos.hull} material={hullM} position={[0, hullBaseY - 0.08, 0]} castShadow receiveShadow />
+        {/* Rear engine grille louvers */}
+        <mesh material={darkM} position={[0, hullBaseY + spec.hullHeight * 1.02, -hl + 1.05]}>
+          <boxGeometry args={[spec.hullWidth * 0.58, 0.12, 1.3]} />
+        </mesh>
+        {/* Front tow hooks & headlights */}
+        {[-1, 1].map((side) => (
+          <group key={`front-${side}`}>
+            <mesh material={mats.headlight} position={[side * (spec.hullWidth * 0.34), hullBaseY + spec.hullHeight * 0.86, hl - 0.72]}>
+              <boxGeometry args={[0.24, 0.16, 0.12]} />
+            </mesh>
+            <mesh material={darkM} position={[side * (spec.hullWidth * 0.28), hullBaseY + 0.35, hl + 0.02]}>
+              <boxGeometry args={[0.18, 0.2, 0.32]} />
+            </mesh>
+          </group>
+        ))}
+        {/* Heavy tank rear external fuel drums */}
+        {spec.fuelDrums && [-0.85, 0.85].map((dx) => (
+          <mesh key={`drum-${dx}`} material={darkM} position={[dx, hullBaseY + 0.95, -hl - 0.26]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.32, 0.32, 0.95, 8]} />
+          </mesh>
+        ))}
+
+        {/* Rotating turret with ERA armor bricks, hatches, cupola, smoke dischargers & antenna */}
+        <group ref={turret} position={[0, spec.turretY, spec.turretZ]}>
+          <mesh geometry={geos.turret} material={darkM} castShadow receiveShadow />
+          {/* Reactive armor (ERA) blocks along turret cheeks */}
+          {spec.eraBlocks > 0 && [-1, 1].map((side) =>
+            [0.35, 0.95].map((ez, bi) => (
+              <mesh key={`era-${side}-${bi}`} material={hullM} position={[side * (spec.turretWidth * 0.44), spec.turretHeight * 0.46, ez]} rotation={[0, side * -0.18, 0]}>
+                <boxGeometry args={[0.24, 0.38, 0.48]} />
+              </mesh>
+            ))
+          )}
+          {/* Commander cupola & hatch */}
+          <mesh material={hullM} position={[0.48, spec.turretHeight + 0.14, -0.35]}>
+            <cylinderGeometry args={[0.36, 0.42, 0.28, 8]} />
+          </mesh>
+          {/* Loader hatch & thermal optic sight */}
+          <mesh material={barrelM} position={[-0.45, spec.turretHeight + 0.12, 0.28]}>
+            <boxGeometry args={[0.42, 0.26, 0.5]} />
+          </mesh>
+          {/* Whip antenna */}
+          <mesh material={barrelM} position={[-0.78, spec.turretHeight + 1.05, -0.95]}>
+            <cylinderGeometry args={[0.02, 0.035, 2.2, 4]} />
+          </mesh>
+          {/* Smoke grenade dischargers */}
+          {[-1, 1].map((side) => (
+            <mesh key={`smoke-${side}`} material={barrelM} position={[side * (spec.turretWidth * 0.45), spec.turretHeight * 0.65, 0.72]} rotation={[0.4, side * 0.35, 0]}>
+              <boxGeometry args={[0.28, 0.22, 0.45]} />
+            </mesh>
+          ))}
+          {/* IFV side-mounted ATGM missile pod */}
+          {spec.atgmPod && (
+            <mesh material={hullM} position={[spec.turretWidth * 0.56, spec.turretHeight * 0.62, 0.1]}>
+              <boxGeometry args={[0.48, 0.42, 1.35]} />
+            </mesh>
+          )}
+          {/* Elevating & recoiling cannon barrel assembly */}
+          <group ref={barrel} position={[0, spec.turretHeight * 0.52, spec.turretLength * 0.42]}>
+            {/* Gun mantlet */}
+            <mesh material={barrelM} rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.28, 0.28, spec.turretWidth * 0.44, 8]} />
+            </mesh>
+            {spec.dualBarrel ? (
+              [-0.18, 0.18].map((bx) => (
+                <mesh key={`db-${bx}`} material={barrelM} position={[bx, 0, spec.barrelLength * 0.5]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+                  <cylinderGeometry args={[spec.barrelRadius * 0.85, spec.barrelRadius * 1.15, spec.barrelLength, 8]} />
+                </mesh>
+              ))
+            ) : (
+              <>
+                <mesh material={barrelM} position={[0, 0, spec.barrelLength * 0.5]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+                  <cylinderGeometry args={[spec.barrelRadius * 0.9, spec.barrelRadius * 1.25, spec.barrelLength, 10]} />
+                </mesh>
+                {/* Bore evacuator / fume extractor */}
+                <mesh material={darkM} position={[0, 0, spec.barrelLength * 0.52]} rotation={[Math.PI / 2, 0, 0]}>
+                  <cylinderGeometry args={[spec.barrelRadius * 1.65, spec.barrelRadius * 1.65, 0.85, 10]} />
+                </mesh>
+                {/* Muzzle brake */}
+                <mesh material={barrelM} position={[0, 0, spec.barrelLength - 0.18]} rotation={[Math.PI / 2, 0, 0]}>
+                  <cylinderGeometry args={[spec.barrelRadius * 1.55, spec.barrelRadius * 1.35, 0.45, 8]} />
+                </mesh>
+              </>
+            )}
+          </group>
+        </group>
       </group>
     </group>
   );

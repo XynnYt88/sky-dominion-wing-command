@@ -28,6 +28,7 @@ import { CAYTRUE_CITIES, PITCH_X, URBAN_REGIONS, cityCentre, isUrban, roofAt, to
 import { UrbanState } from "./urban-rules";
 import { FINALE, TANK, finaleShot, skyClearAt, tankHp, rogueMechaHp } from "./urban-war-rules";
 import { JADE_CALLS, JADE_INTRO, CHASE, farmerAt, jadeAudioMix, jadeCamera, leadPose, markJadeIntroSeen, wingPose, type JetPose } from "./jade-cine";
+import { CARRIER_CINE, carrierCameraPose, carrierPlayerPose, carrierWingPose } from "./carrier-cine";
 import { jadeArchHit, jadeLakePoint } from "./jade-rules";
 import { HUOLIE_INTRO_LEN, HUOLIE_WORLD_SIZE, bambooDiveCamera, bambooDivePose, huolieSpec, makeHuolieHeight, pickSingleTankTarget, riverLakeCentre, type HuolieSpec } from "./huolie-rules";
 import { towerDefenseConfig, type TowerDefenseConfig } from "./tower-defense-rules";
@@ -82,7 +83,7 @@ export interface Ent {
   /** Mission 46: a purple mecha watching the storm arrival — not a target, teleports away. */
   watcher?: boolean;
   /** Ground tank driving an avenue; turret yaw (world) for the renderer. */
-  tank?: { city: CityId; lx: number; lz: number; sgn: number; yaw: number; road?: { path: number; s: number } };
+  tank?: { city: CityId; lx: number; lz: number; sgn: number; yaw: number; pitch?: number; recoil?: number; wheelPhase?: number; road?: { path: number; s: number } };
   /** Tank shell: who fired it. */
   shellFrom?: Ent;
   /** Boss shield (Mission 40 GRAUY-36): absorbs hits before the hull. */
@@ -389,6 +390,8 @@ export class World {
   defend: Ent | null = null;
   towerDefense: TowerDefenseConfig | null = null;
   tdIntro: { done: boolean } | null = null;
+  /** Missions 1–23 carrier launch cinematic state. */
+  carrierCine: { done: boolean } | null = null;
   /** Missions 64–80 sugarcane-plantation flyby opening (replaces the older per-series intros) */
   caneIntro: { plan: CanePlan; done: boolean } | null = null;
   /** Mission 71 village-market opening. `ready` is set by the renderer once the cast has loaded; the film clock
@@ -442,8 +445,18 @@ export class World {
       this.takeoff = "carrier";
       this.carrier = this.makeEnt("carrier", "friend", "CVN RESOLUTE", "carrier", new THREE.Vector3(0, 0, START_Z), new THREE.Vector3(0, 0, 1), 3000, 8);
       this.carrier.radius = 60;
-      this.player.pos.set(0, 13, START_Z - 70);
-      this.player.speed = 25;
+      if (this.mission.id >= 1 && this.mission.id <= 23) {
+        this.carrierCine = { done: false };
+        this.introLen = this.pre + CARRIER_CINE.len;
+        const p0 = carrierPlayerPose(0);
+        this.player.pos.set(p0.x, p0.y, p0.z);
+        this.player.q.setFromEuler(new THREE.Euler(p0.pitch, p0.yaw, p0.bank, "YXZ"));
+        this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+        this.player.speed = p0.speed;
+      } else {
+        this.player.pos.set(0, 13, START_Z - 70);
+        this.player.speed = 25;
+      }
       this.throttle = 1;
     } else if (map.id === "base" || this.mission.type === "strike") {
       this.takeoff = "runway";
@@ -552,6 +565,7 @@ export class World {
     if (this.marketIntro) { marketVoice.reset(); marketVoice.preload(); this.stepMarketCine(0); }
     else if (this.caneIntro) { this.parkCaneWingmen(); this.stepCaneCine(0); }
     else if (this.tdIntro) { this.stepTowerDefenseCine(0); }
+    else if (this.carrierCine) { this.stepCarrierCine(0); }
     else if (!this.jadeIntro) this.trigger("start");
     else this.stepJadeCine(0);
   }
@@ -1086,6 +1100,12 @@ export class World {
     let thr = input.throttle;
     const intro = this.status === "intro";
     if (intro && this.c2) { this.stepC2Intro(dt); return; }
+    if (intro && this.carrierCine && !this.carrierCine.done) {
+      if (this.t >= this.pre) { this.stepCarrierCine(dt); return; }
+      this.cineCam = null;
+      this.placeCarrierFormation(0);
+      return;
+    }
     if (intro) {
       rollIn = 0;
       thr = 1;
@@ -2973,7 +2993,7 @@ export class World {
     e.retarget -= dt;
     const desired = tv2;
     if (e.team === "friend") {
-      if (((this.caneIntro || this.marketIntro) && this.status === "intro") || (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense"))) {
+      if (((this.caneIntro || this.marketIntro || this.carrierCine) && this.status === "intro") || (this.huolie && this.status === "intro" && (this.mission.cine === "bambooDive" || this.mission.cine === "teaFarmer" || this.mission.cine === "towerDefense"))) {
         // Driven smoothly by stepHuolieCine / stepJadeCine during the scripted intros
         return;
       } else if (this.status === "play" && e.evade > 0) {
@@ -4017,8 +4037,15 @@ export class World {
     this.orient(e);
     // tracks crush the cars and bins in their way
     if (moving) this.urban!.smashProps(e.pos.x, e.pos.z, 4, this.t);
+    if (moving) t.wheelPhase = (t.wheelPhase ?? 0) + e.speed * dt * 2.1;
+    t.recoil = Math.max(0, (t.recoil ?? 0) - dt * 2.6);
     const tgt = this.tankTarget(e);
-    if (tgt) t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+    if (tgt) {
+      t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+      const horiz = Math.hypot(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z) || 1;
+      const aimPitch = Math.atan2(tgt.pos.y - (e.pos.y + 2.4), horiz);
+      t.pitch = (t.pitch ?? 0.08) + (Math.max(-0.08, Math.min(0.46, aimPitch)) - (t.pitch ?? 0.08)) * Math.min(1, dt * 4);
+    }
     if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
     if (this.status !== "play") return;
     e.fireCd -= dt;
@@ -4052,6 +4079,7 @@ export class World {
     const aim = tgt.pos.clone().addScaledVector(tvel, tgt.speed * tt * 0.8).sub(muzzle).normalize();
     const s = this.makeEnt("shell", "enemy", "TANK SHELL", "shell", muzzle, aim, 1, TANK.shellSpeed);
     s.objective = false; s.radius = 2; s.target = tgt; s.shellFrom = tank; s.fireCd = TANK.shellLife;
+    if (tank.tank) tank.tank.recoil = 1;
     for (let i = 0; i < 10; i++) fx.fire.emit(muzzle.x, muzzle.y, muzzle.z, aim.x * 40 + (Math.random() - 0.5) * 20, aim.y * 40 + Math.random() * 10, aim.z * 40 + (Math.random() - 0.5) * 20, 0.25, 4, 3, 1, 0.7, 0.3, 1, 0);
     for (let i = 0; i < 6; i++) fx.smoke.emit(muzzle.x, muzzle.y, muzzle.z, (Math.random() - 0.5) * 10, 4, (Math.random() - 0.5) * 10, 2.5, 5, 18, 0.7, 0.68, 0.64, 0.6, 0.3);
     sfx.explosion(muzzle.distanceTo(this.player.pos) * 1.6);
@@ -4273,8 +4301,15 @@ export class World {
     e.pos.set(at.x, at.y, at.z);
     e.dir.set(at.dx * t.sgn, 0, at.dz * t.sgn).normalize();
     this.orient(e);
+    if (moving) t.wheelPhase = (t.wheelPhase ?? 0) + e.speed * dt * 2.1;
+    t.recoil = Math.max(0, (t.recoil ?? 0) - dt * 2.6);
     const tgt = this.tankTarget(e);
-    if (tgt) t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+    if (tgt) {
+      t.yaw = Math.atan2(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z);
+      const horiz = Math.hypot(tgt.pos.x - e.pos.x, tgt.pos.z - e.pos.z) || 1;
+      const aimPitch = Math.atan2(tgt.pos.y - (e.pos.y + 2.4), horiz);
+      t.pitch = (t.pitch ?? 0.08) + (Math.max(-0.08, Math.min(0.46, aimPitch)) - (t.pitch ?? 0.08)) * Math.min(1, dt * 4);
+    }
     if (e.hp < e.maxHp * 0.5) this.emitDamageSmoke(e);
     if (this.status !== "play") return;
     e.fireCd -= dt;
@@ -4554,6 +4589,85 @@ export class World {
       dof: s.dof,
     };
     void dt;
+  }
+
+  placeCarrierFormation(ct: number) {
+    const pPose = carrierPlayerPose(ct);
+    this.player.pos.set(pPose.x, pPose.y, pPose.z);
+    this.player.q.setFromEuler(new THREE.Euler(pPose.pitch, pPose.yaw, pPose.bank, "YXZ"));
+    this.player.dir.set(0, 0, 1).applyQuaternion(this.player.q);
+    this.player.speed = pPose.speed;
+
+    let wi = 0;
+    for (const e of this.ents) {
+      if (e.team !== "friend" || !e.wing || !e.alive) continue;
+      const wPose = carrierWingPose(wi, ct);
+      e.pos.set(wPose.x, wPose.y, wPose.z);
+      e.q.setFromEuler(new THREE.Euler(wPose.pitch, wPose.yaw, wPose.bank, "YXZ"));
+      e.dir.set(0, 0, 1).applyQuaternion(e.q);
+      e.speed = wPose.speed;
+      wi++;
+    }
+    return pPose;
+  }
+
+  stepCarrierCine(dt: number) {
+    if (!this.carrierCine || this.carrierCine.done) return;
+    const ct = Math.max(0, this.t - this.pre);
+    const pPose = this.placeCarrierFormation(ct);
+    this.ab = pPose.thrust > 0.88;
+
+    // Emit realistic gradual catapult steam / exhaust smoke from the player jet and launching squadron
+    if (dt > 0 && pPose.thrust > 0.2 && this.player.pos.y > 0) {
+      for (const n of this.ac.nozzles) {
+        const nx = tv.set(n[0], n[1], n[2] - 1.2).applyQuaternion(this.player.q).add(this.player.pos);
+        if (Math.random() < pPose.thrust * 0.85) {
+          fx.smoke.emit(nx.x, nx.y, nx.z, -this.player.dir.x * 20 * pPose.thrust, 0.5, -this.player.dir.z * 20 * pPose.thrust, 1.4 + pPose.thrust * 1.4, 1.6, 7.5, 0.88, 0.9, 0.94, 0.16 + pPose.thrust * 0.22, 0.25);
+        }
+        if (pPose.thrust > 0.72) {
+          fx.fire.emit(nx.x, nx.y, nx.z, -this.player.dir.x * 45, 0, -this.player.dir.z * 45, 0.12, 1.8, 0.7, 1, 0.58, 0.26, 0.75, 0);
+        }
+      }
+      // Subtle exhaust plumes from launching wingmen
+      let wi = 0;
+      for (const e of this.ents) {
+        if (e.team !== "friend" || !e.wing || !e.alive) continue;
+        const wp = carrierWingPose(wi, ct);
+        if (wp.thrust > 0.65 && Math.random() < 0.45) {
+          fx.smoke.emit(e.pos.x - e.dir.x * 7, e.pos.y, e.pos.z - e.dir.z * 7, -e.dir.x * 16, 0.4, -e.dir.z * 16, 1.2, 1.3, 5.5, 0.86, 0.88, 0.92, 0.18, 0.2);
+        }
+        wi++;
+      }
+    }
+
+    const cam = carrierCameraPose(ct);
+    this.cineCam = {
+      pos: new THREE.Vector3(cam.px, cam.py, cam.pz),
+      look: new THREE.Vector3(cam.lx, cam.ly, cam.lz),
+      fov: cam.fov,
+      exact: cam.exact,
+    };
+
+    if (ct >= CARRIER_CINE.len) {
+      this.carrierCine.done = true;
+      this.cineCam = null;
+      this.status = "play";
+      this.ab = false;
+      input.throttle = 0.7;
+      this.throttle = 0.7;
+    }
+  }
+
+  skipCarrierIntro() {
+    if (!this.carrierCine || this.status !== "intro") return;
+    this.t = this.pre + CARRIER_CINE.len;
+    this.placeCarrierFormation(CARRIER_CINE.len);
+    this.carrierCine.done = true;
+    this.cineCam = null;
+    this.status = "play";
+    this.ab = false;
+    input.throttle = 0.7;
+    this.throttle = 0.7;
   }
 
   skipTowerDefenseIntro() {

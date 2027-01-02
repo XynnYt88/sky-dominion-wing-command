@@ -482,6 +482,9 @@ export function HUD({ world, onPause, onRecord, onStopRecord, recording, recordi
       {intro && world.tdIntro && !world.tdIntro.done && (
         <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipTowerDefenseIntro()}>SKIP ›</Button>
       )}
+      {intro && world.carrierCine && !world.carrierCine.done && world.t >= world.pre && (
+        <Button variant="ghost" className="cinematic-action skip-intro" aria-label="Skip intro" onClick={() => world.skipCarrierIntro()}>SKIP ›</Button>
+      )}
       {intro && (!world.jadeIntro || (world.t > JADE_INTRO.skyCut + 0.4 && world.t < JADE_INTRO.sepCall - 0.2)) && (!world.caneIntro || world.t < CANE_INTRO.emerge + 1.5) && (!world.marketIntro || (world.marketIntro.ready && world.t > 0.6 && world.t < 5.6)) && (
         <div className="intro-title">
           <div className="intro-kicker">MISSION {String(world.mission.id).padStart(2, "0")}</div>
