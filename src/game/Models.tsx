@@ -11,6 +11,7 @@ import { applyPaintWear } from "./fx/paint-wear";
 import { useRef } from "react";
 import { WARSHIP_SPECS, getWarshipGeometries, getWarshipMaterials, pickWarshipClass, type WarshipClass } from "./vehicles/warship-geometry";
 import { getSamGeometries, getSamMaterials } from "./vehicles/sam-geometry";
+import { TRANSPORT_ENGINES, TRANSPORT_FLAP_PODS, getTransportGeometries, getTransportMaterials } from "./vehicles/transport-geometry";
 
 /** Loads a GLB, fixes orientation, centers and scales it so its length equals `length`. */
 type GlbProps = { id: string; length?: number; tint?: string | undefined; onReady?: () => void; onFail?: () => void; world?: World; fallback?: ReactNode };
@@ -535,26 +536,126 @@ export function Tower() {
   );
 }
 
+/**
+ * Procedural HERMES heavy tactical transport (C-17 / A400M-inspired high-wing
+ * T-tail quad-turbofan). Faces +Z forward, tail at -Z.
+ */
 export function Transport() {
+  const geo = useMemo(() => getTransportGeometries(), []);
+  const mat = useMemo(() => getTransportMaterials(), []);
+  const topBeacon = useRef<THREE.Mesh>(null);
+  const botBeacon = useRef<THREE.Mesh>(null);
+  const fanRefs = useRef<Array<THREE.Group | null>>([]);
+  const glowRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    // Staggered aviation anti-collision strobe pulse
+    const pulse = (Math.sin(t * 5.2) > 0.86) ? 1.4 : 0.15;
+    if (topBeacon.current) topBeacon.current.scale.setScalar(pulse);
+    if (botBeacon.current) botBeacon.current.scale.setScalar((Math.sin(t * 5.2 + Math.PI) > 0.86) ? 1.3 : 0.12);
+
+    // Subtle spinning turbofan blades & engine exhaust shimmer
+    for (let i = 0; i < fanRefs.current.length; i++) {
+      const f = fanRefs.current[i];
+      if (f) f.rotation.z = t * (16 + i * 0.7);
+      const g = glowRefs.current[i];
+      if (g) g.scale.setScalar(0.92 + Math.sin(t * 22 + i * 1.9) * 0.08);
+    }
+  });
+
   return (
     <group>
-      <mesh material={hullMat} rotation={[Math.PI / 2, 0, 0]} castShadow>
-        <cylinderGeometry args={[3.2, 2.6, 34, 12]} />
-      </mesh>
-      <mesh material={hullMat} position={[0, 1.5, 0]}>
-        <boxGeometry args={[46, 0.8, 7]} />
-      </mesh>
-      <mesh material={hullMat} position={[0, 5, -15]}>
-        <boxGeometry args={[0.8, 8, 5]} />
-      </mesh>
-      <mesh material={hullMat} position={[0, 2, -15]}>
-        <boxGeometry args={[14, 0.6, 4]} />
-      </mesh>
-      {[-9, -16, 9, 16].map((x) => (
-        <mesh key={x} material={darkMat} position={[x, 0, 1.5]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[1.2, 1.2, 5, 8]} />
-        </mesh>
+      {/* Sculpted wide-body lofted fuselage */}
+      <mesh geometry={geo.fuselage} material={mat.fuselage} castShadow receiveShadow />
+
+      {/* Nose weather radome cap */}
+      <mesh geometry={geo.radomeCap} material={mat.radome} position={[0, -0.52, 18.0]} />
+
+      {/* Contoured flight-deck cockpit windshield wrap */}
+      <mesh geometry={geo.cockpit} material={mat.glass} position={[0, 1.9, 15.0]} rotation={[-0.36, 0, 0]} />
+
+      {/* Dorsal wing-root carry-through fairing (canoe) */}
+      <mesh geometry={geo.rootFairing} material={mat.fuselage} position={[0, 2.3, 0.2]} castShadow />
+
+      {/* Side landing-gear cheek sponsons (port & starboard) */}
+      <mesh geometry={geo.sponson} material={mat.fuselage} position={[2.25, -1.65, -0.5]} castShadow receiveShadow />
+      <mesh geometry={geo.sponson} material={mat.fuselage} position={[-2.25, -1.65, -0.5]} scale={[-1, 1, 1]} castShadow receiveShadow />
+
+      {/* Swept tapered cambered airfoil high wings (anhedral) */}
+      <mesh geometry={geo.wingR} material={mat.wing} position={[2.2, 2.25, 0]} castShadow receiveShadow />
+      <mesh geometry={geo.wingL} material={mat.wing} position={[-2.2, 2.25, 0]} castShadow receiveShadow />
+
+      {/* Blended canted tip winglets */}
+      <mesh geometry={geo.wingletR} material={mat.tailFin} position={[23.85, 1.3, -2.4]} castShadow />
+      <mesh geometry={geo.wingletL} material={mat.tailFin} position={[-23.85, 1.3, -2.4]} castShadow />
+
+      {/* Swept T-tail vertical stabilizer */}
+      <mesh geometry={geo.vFin} material={mat.tailFin} position={[0, 2.35, -9.8]} castShadow receiveShadow />
+
+      {/* Streamlined T-tail junction bullet fairing */}
+      <mesh geometry={geo.tailBullet} material={mat.fuselage} position={[0, 12.85, -17.1]} castShadow />
+
+      {/* Swept tapered horizontal T-tail stabilizers */}
+      <mesh geometry={geo.hStabR} material={mat.wing} position={[0, 12.85, -17.2]} castShadow />
+      <mesh geometry={geo.hStabL} material={mat.wing} position={[0, 12.85, -17.2]} castShadow />
+
+      {/* Wing trailing-edge flap track fairings */}
+      {TRANSPORT_FLAP_PODS.map((p, i) => (
+        <mesh key={i} geometry={geo.flapPod} material={mat.fuselage} position={[p.x, p.y, p.z]} castShadow />
       ))}
+
+      {/* 4 underslung sculpted turbofan nacelles with pylons, spinning fans & exhaust glow */}
+      {TRANSPORT_ENGINES.map((e, i) => (
+        <group key={i} position={[e.x, e.y, e.z]}>
+          <mesh geometry={geo.pylon} material={mat.fuselage} position={[0, 0.9, -0.3]} castShadow />
+          <mesh geometry={geo.nacelleCowl} material={mat.nacelle} castShadow receiveShadow />
+          {/* Dark intake throat */}
+          <mesh geometry={geo.exhaustGlow} material={mat.darkInner} position={[0, 0, 1.4]} scale={1.55} />
+          {/* Spinning fan spinner & blades */}
+          <group
+            ref={(el) => { fanRefs.current[i] = el; }}
+            position={[0, 0, 1.85]}
+          >
+            <mesh geometry={geo.spinner} material={mat.metal} />
+            {[0, 1, 2, 3, 4, 5].map((b) => (
+              <mesh
+                key={b}
+                geometry={geo.blade}
+                material={mat.metal}
+                position={[0, 0, -0.15]}
+                rotation={[0, 0, (b / 6) * Math.PI * 2]}
+              />
+            ))}
+          </group>
+          {/* Metallic exhaust nozzle & subtle amber glow facing aft (-Z) */}
+          <mesh geometry={geo.exhaustNozzle} material={mat.exhaust} position={[0, 0, -2.15]} />
+          <mesh
+            ref={(el) => { glowRefs.current[i] = el; }}
+            geometry={geo.exhaustGlow}
+            material={mat.exhaustGlow}
+            position={[0, 0, -2.85]}
+            rotation={[0, Math.PI, 0]}
+          />
+        </group>
+      ))}
+
+      {/* Navigation lights (port red, starboard green, tail white) */}
+      <mesh geometry={geo.navBulb} material={mat.navRed} position={[-24.6, 4.5, -4.15]} />
+      <mesh geometry={geo.navBulb} material={mat.navGreen} position={[24.6, 4.5, -4.15]} />
+      <mesh geometry={geo.navBulb} material={mat.navWhite} position={[0, 12.85, -20.68]} />
+
+      {/* Pulsing dorsal & ventral anti-collision beacons */}
+      <mesh ref={topBeacon} geometry={geo.beaconBulb} material={mat.beaconRed} position={[0, 3.85, 5.2]} />
+      <mesh ref={botBeacon} geometry={geo.beaconBulb} material={mat.beaconRed} position={[0, -3.05, 1.5]} />
+
+      {/* Subtle dorsal SATCOM dome & forward antenna blade */}
+      <mesh material={mat.metal} position={[0, 3.45, 9.6]} scale={[0.7, 0.42, 1.35]}>
+        <sphereGeometry args={[0.9, 12, 8]} />
+      </mesh>
+      <mesh material={mat.radome} position={[0, 3.55, 12.8]} rotation={[-0.35, 0, 0]}>
+        <boxGeometry args={[0.14, 0.85, 0.9]} />
+      </mesh>
     </group>
   );
 }
