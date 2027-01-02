@@ -76,9 +76,37 @@ export const LOCKDOWN_DURATION = 3.4;
 export const MECHA_MISSILE_DELAY = 0.22;
 export const MECHA_AIM_HOLD = 1.1;
 
-/** Lowest position of the hips pivot: feet on the terrain, or on the water surface (y = 0). */
+/**
+ * How deep the mecha's feet sink into water: it wades with the water line at its knees. Deeper
+ * riverbeds and lakes are never deeper than this for the mecha (its feet stop at knee depth).
+ */
+export const MECHA_WADE_DEPTH = 4.2;
+
+/**
+ * Lowest position of the hips pivot: feet on the terrain, or down in the water with the surface
+ * (y = 0) at knee height. The mecha never stands on top of the water.
+ */
 export function mechaFloor(groundHeight: number): number {
-  return Math.max(groundHeight, 0) + MECHA_STAND;
+  return Math.max(groundHeight, -MECHA_WADE_DEPTH) + MECHA_STAND;
+}
+
+/** Walking speed while wading knee-deep (share of the dry-ground speed). */
+export const MECHA_WADE_SPEED = 0.55;
+/** Terraced country (paddy or tea terraces): uneven treads and risers slow every step. */
+export const MECHA_TERRACE_SPEED = 0.72;
+
+/**
+ * Walking speed multiplier for the ground under the mecha's feet.
+ * `rise` = metres of height gained per metre walked (positive uphill), `groundHeight` < 0 = in water.
+ * Climbing is slower the steeper it gets, and on terraces every riser is a hard step up.
+ */
+export function mechaGroundSpeed(rise: number, groundHeight: number, terraced: boolean): number {
+  let k = 1;
+  if (groundHeight < 0) k *= MECHA_WADE_SPEED;
+  if (terraced) k *= MECHA_TERRACE_SPEED;
+  if (rise > 0) k *= Math.max(terraced ? 0.22 : 0.35, 1 - rise * (terraced ? 2.4 : 1.2));
+  else if (rise < -0.35) k *= terraced ? 0.8 : 0.9; // stepping down a steep drop
+  return k;
 }
 
 /** True when this kill count earns a fresh shield (10, 20, 30 …). */

@@ -231,6 +231,10 @@ export interface Mission {
   watchers?: number;
   /** The squadron cannot fly this one (storm). */
   solo?: boolean;
+  /** Squadron jets flying with the player (default 3: Viper, Blaze, Ghost). Extra jets are Hawk, Falcon and Lance. */
+  squadron?: number;
+  /** Seconds after the player gets control during which enemy jets, SAMs, tanks and warships hold their missiles and shells. */
+  holdFire?: number;
   /** Special cinematic: street-level tank opening, storm arrival from the clouds, or the Nihara finale. */
   cine?: "tankStreet" | "stormArrival" | "finale" | "bambooDive" | "teaFarmer" | "towerDefense";
   reward: number;
@@ -531,10 +535,10 @@ export const MISSIONS: [Mission, ...Mission[]] = [
     brief: "SYIM tanks and gunboats hold the river and its lake shore. Clear the water and the roads.",
     debrief: "The lake shore is clear.",
     lines: [["start", "HQ", "Talon, SYIM forces confirmed. Weapons free."], ["half", "VIPER", "Halfway there!"], ["win", "GEN. HAYES", "The lake shore is clear."]] },
-  { id: 72, title: "Green Fields Run", map: "jadeFields", time: "dusk", weather: "clear", type: "escort", diff: 10, air: 10, ships: 0, ground: 3, waves: 2, tanks: 8, reward: 534000,
-    brief: "Escort HERMES across the valley, over the fields and the terraces.",
+  { id: 72, title: "Green Fields Run", map: "jadeFields", time: "dusk", weather: "clear", type: "escort", diff: 10, air: 10, ships: 0, ground: 3, waves: 2, tanks: 8, squadron: 6, holdFire: 15, reward: 534000,
+    brief: "Escort HERMES across the valley, over the fields and the terraces. Six squadron jets fly with you to protect HERMES, and SYIM holds its missiles for the first 15 seconds.",
     debrief: "HERMES is safe.",
-    lines: [["start", "HQ", "Talon, SYIM forces confirmed. Weapons free."], ["half", "VIPER", "Halfway there!"], ["win", "GEN. HAYES", "HERMES is safe."]] },
+    lines: [["start", "HQ", "Talon, six-ship squadron on HERMES. SYIM is holding fire — use the break."], [15, "VIPER", "They're going weapons hot! Cover HERMES!"], ["half", "VIPER", "Halfway there!"], ["win", "GEN. HAYES", "HERMES is safe."]] },
   { id: 73, title: "Wetland Harbour", map: "jadeVillage", time: "night", weather: "heavyrain", type: "defend", diff: 10, air: 10, ships: 0, ground: 4, waves: 3, tanks: 10, reward: 546000,
     brief: "Hold the command post in the crowded harbour villages in the rain.",
     debrief: "The harbour held.",

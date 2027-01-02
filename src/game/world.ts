@@ -20,7 +20,7 @@ import { PSM, psmPose, nextPsm, type PsmMode } from "./psm-rules";
 import { signatureMissile, splashDamage } from "./grezy-missile-rules";
 import { DISI_MAX_TARGETS, DISI_RANGE, MYTHIC_TRANSFORM_DURATION, armorActive, cloakActive, disiAllocation, disiMissileDamage, makeMythicAbilities, onMythicKill, radarStealth, tryCloak, tryDisi, tryTransform } from "./mythic-rules";
 import { APEX, apexEndingStage, rivalArrival } from "./apex-rules";
-import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, MECHA_HOP_CROUCH, MECHA_HOP_GRAVITY, MECHA_HOP_VELOCITY, MECHA_FOOT_TURN_RUN, MECHA_FOOT_TURN_WALK, mechaMoveYaw, absorbDamage, formPool, mechaFloor, shieldEarned, MELEE_DASH_SPEED, MELEE_DASH_TOP, MELEE_SEEK_RANGE, MELEE_STOP, STRIKE_DAMAGE, STRIKE_FINISHER, STRIKE_MOVES, STRIKE_TIMING, meleeDashTime, nextComboMove, type StrikeKind, PHANTOM_COOLDOWN, PHANTOM_RANGE, PHANTOM_SLAM_RADIUS, PHANTOM_THROW_SPEED, PHANTOM_T } from "./mecha-combat-rules";
+import { GRAB_COOLDOWN, GRAB_FLIGHT_MAX, GRAB_HOLD, GRAB_RANGE, GRAB_REACH_MAX, GRAB_TARGET_RANGE, GRAB_THROW_SPEED, GRAB_WINDUP, LOCKDOWN_COOLDOWN, LOCKDOWN_DURATION, LOCKDOWN_FIRE_AT, LOCKDOWN_MAX_TARGETS, LOCKDOWN_MISSILES_PER_TARGET, LOCKDOWN_RANGE, MECHA_AIM_HOLD, MECHA_AB_SPEED, MECHA_FLY_SPEED, MECHA_JUMP_CROUCH, MECHA_JUMP_TIME, MECHA_JUMP_VELOCITY, MECHA_LAND_PITCH, MECHA_MAX_BANK, MECHA_MAX_PITCH, MECHA_TURN_RATE, JET_HP, MECHA_MISSILE_DELAY, MECHA_RUN_SPEED, MECHA_SHIELD, MECHA_STAND, MECHA_TAKEOFF_PULL, MECHA_WALK_SPEED, MECHA_HOP_CROUCH, MECHA_HOP_GRAVITY, MECHA_HOP_VELOCITY, MECHA_FOOT_TURN_RUN, MECHA_FOOT_TURN_WALK, mechaMoveYaw, mechaGroundSpeed, absorbDamage, formPool, mechaFloor, shieldEarned, MELEE_DASH_SPEED, MELEE_DASH_TOP, MELEE_SEEK_RANGE, MELEE_STOP, STRIKE_DAMAGE, STRIKE_FINISHER, STRIKE_MOVES, STRIKE_TIMING, meleeDashTime, nextComboMove, type StrikeKind, PHANTOM_COOLDOWN, PHANTOM_RANGE, PHANTOM_SLAM_RADIUS, PHANTOM_THROW_SPEED, PHANTOM_T } from "./mecha-combat-rules";
 
 import { BASTION, BASTION_SITES, bastionHeight, reachedBastion } from "./bastion-rules";
 import { C2, baseLayout, c2Pads, c2Spec, fallPoint, introPitch, makeC2Height, routeProgress, squadTriggers, type C2Spec } from "./campaign2-rules";
@@ -546,6 +546,19 @@ export class World {
       e.accuracy = w.id === "ghost" ? 1 : w.id === "viper" ? 0.8 : 0.7;
       e.turn = 1.1;
     });
+    // extra squadron jets (Mission 72: six jets instead of three, flying to protect HERMES)
+    const extra = Math.max(0, (this.mission.squadron ?? 3) - 3);
+    if (extra > 0 && !this.mission.solo && !this.c2 && !isM62(this.mission.id)) {
+      const names = ["HAWK", "FALCON", "LANCE"] as const;
+      const xoffs = [new THREE.Vector3(-62, -4, -52), new THREE.Vector3(62, -4, -52), new THREE.Vector3(0, 16, -86)];
+      for (let i = 0; i < Math.min(extra, names.length); i++) {
+        const off = xoffs[i]!;
+        const p = this.player.pos.clone().add(off);
+        if (this.takeoff) p.set(off.x * 3, 260, START_Z - 200 + off.z);
+        const e = this.makeEnt("air", "friend", names[i]!, i === 1 ? "j20" : "su27", p, new THREE.Vector3(0, 0, 1), 9999, this.takeoff ? 110 : 120);
+        e.wing = "extra"; e.formation = off; e.accuracy = 0.8; e.turn = 1.1;
+      }
+    }
     if (this.c2?.wingDown) {
       const off = new THREE.Vector3(58, -4, -42);
       const e = this.makeEnt("air", "friend", this.c2.wingDown.name, "su27", this.player.pos.clone().add(off), new THREE.Vector3(0, 0, 1), 9999, 120);
@@ -1022,6 +1035,11 @@ export class World {
       sfx.radio();
       sfx.speak(s.text, s.who);
     } else if (this.sub && this.t > this.sub.until) this.sub = null;
+    if (this.status === "play") {
+      if (this.playT === 0 && (this.mission.holdFire ?? 0) > 0) this.msg(`SYIM HOLDING FIRE · ${this.mission.holdFire} s`, "hud");
+      this.playT += dt;
+      if ((this.mission.holdFire ?? 0) > 0 && !this.holdFireEnded && !this.enemyHoldFire) { this.holdFireEnded = true; this.msg("ENEMY WEAPONS FREE", "warn"); }
+    }
     // time triggers
     if (this.status === "play") {
       const elapsed = this.t - this.introLen;
@@ -1375,6 +1393,13 @@ export class World {
     let speed = moving ? Math.max(run ? 1 : 0.35, mv.amount) * (run ? MECHA_RUN_SPEED : MECHA_WALK_SPEED) : 0;
     if (airborne) speed = Math.max(speed, this.mechaHopCarry);
     if (this.mechaHopAt >= 0 && this.t - this.mechaHopAt < MECHA_HOP_CROUCH) speed *= 0.3;
+    if (!airborne && speed > 0) {
+      // heavy feet: wading knee-deep, climbing slopes and stepping up terrace risers all slow the walk
+      const dir = moving ? move : fwd;
+      const here = this.height(p.pos.x, p.pos.z);
+      const rise = (Math.max(this.height(p.pos.x + dir.x * 5, p.pos.z + dir.z * 5), -4) - Math.max(here, -4)) / 5;
+      speed *= mechaGroundSpeed(rise, here, this.terracedGround(p.pos.x, p.pos.z));
+    }
     p.pos.addScaledVector(moving ? move : fwd, speed * dt);
     const lim = this.areaSize / 2 - 400;
     const limX = this.c2 ? C2.corridorHalf - 700 : lim;
@@ -1420,6 +1445,16 @@ export class World {
     if (airborne) {
       if (this.mechaAction !== "land") this.mechaAction = "hop";
     } else if (this.t >= this.mechaActionUntil) this.mechaAction = speed > 1 ? (run ? "run" : "walk") : "idle";
+  }
+
+  /** Terraced country under the feet: the paddy plains of the Green Fields and the tea terraces of Jade Valley. */
+  terracedGround(x: number, z: number) {
+    const hs = this.huolie;
+    if (!hs) return false;
+    if (hs.landscape === "fields") return Math.hypot(x / 6400, z / 6000) < 1.05 && this.height(x, z) > 0.5;
+    if (hs.landscape === "cliffs") return this.height(x, z) > 55;
+    if (hs.jade) return this.height(x, z) > 20;
+    return false;
   }
 
   /** On foot: the direction the camera looks (body heading + camera yaw, camera pitch). */
@@ -3025,6 +3060,8 @@ export class World {
             e.target = all.sort((a, b) => b.pos.distanceTo(p.pos) - a.pos.distanceTo(p.pos))[0] ?? null;
           }
           if (this.escort && Math.random() < 0.4) e.target = this.nearestEnemy(this.escort.pos) ?? e.target;
+          // escort missions: the extra squadron jets stay on HERMES and hunt whatever threatens it
+          if (this.escort?.alive && e.wing === "extra" && this.mission.type === "escort") e.target = this.nearestEnemy(this.escort.pos, (x) => x.kind !== "sam" || x.pos.distanceTo(this.escort!.pos) < 2500) ?? e.target;
         }
         if (e.target) this.attack(e, e.target, dt, desired);
         else desired.copy(p.pos).sub(e.pos).normalize();
@@ -3082,6 +3119,12 @@ export class World {
     if (e.kind === "boss" || Math.random() < 0.3) fx.smoke.emit(e.pos.x - e.dir.x * 8, e.pos.y, e.pos.z - e.dir.z * 8, 0, 0, 0, 1.2, 1.5, 4, 0.85, 0.85, 0.9, 0.18, 0);
   }
 
+  /** Seconds the player has had control (status "play"); drives the Mission 72 opening ceasefire. */
+  playT = 0;
+  private holdFireEnded = false;
+  /** Opening break: enemy jets, SAMs, tanks and warships may not launch missiles or shells yet. */
+  get enemyHoldFire() { return (this.mission.holdFire ?? 0) > 0 && this.playT < (this.mission.holdFire ?? 0); }
+
   attack(e: Ent, tgt: Ent, dt: number, desired: THREE.Vector3) {
     const lead = tgt.pos.clone().addScaledVector(tgt.isPlayer ? this.player.dir : tgt.dir, tgt.speed * 0.8);
     desired.copy(lead).sub(e.pos);
@@ -3100,7 +3143,8 @@ export class World {
     }
     // missile
     e.mslCd -= dt;
-    if (e.giant && dist < 2600 && dist > 200 && dot > 0.55 && e.mslCd <= 0 && this.status === "play") {
+    const held = e.team === "enemy" && this.enemyHoldFire;
+    if (e.giant && !held && dist < 2600 && dist > 200 && dot > 0.55 && e.mslCd <= 0 && this.status === "play") {
       e.mslCd = 5.5 + Math.random() * 2;
       const r = new THREE.Vector3(-1, 0, 0).applyQuaternion(e.q);
       for (let k = -2; k <= 2; k++) {
@@ -3109,7 +3153,7 @@ export class World {
       }
       if (tgt.isPlayer) this.msg("LEVIATHAN SALVO · 5 MISSILES", "warn");
     }
-    if (!e.giant && dist < 1700 && dist > 250 && dot > 0.85 && e.mslCd <= 0 && this.status === "play") {
+    if (!e.giant && !held && dist < 1700 && dist > 250 && dot > 0.85 && e.mslCd <= 0 && this.status === "play") {
       e.mslCd = e.team === "friend" ? 9 + Math.random() * 6 : (e.kind === "boss" ? 6 : 13) + Math.random() * 8;
       this.missiles.push({ pos: e.pos.clone(), dir: e.dir.clone(), speed: e.speed, maxSpeed: 330, turn: e.team === "friend" ? 2.4 : 1.4 + this.mission.diff * 0.08, target: tgt, owner: e.team === "enemy" ? "enemy" : "friend", life: 8, dmg: e.team === "friend" ? 45 : 18 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
       if (e.team === "friend" && Math.random() < 0.3) this.say(e.name as Speaker, "Fox two!", 1.5);
@@ -3130,7 +3174,7 @@ export class World {
       this.bullets.push({ pos: e.pos.clone().add(new THREE.Vector3(0, 12, 0)), vel: d.multiplyScalar(700), life: 1.6, owner: "enemy", alive: true });
       if (Math.random() < 0.04 + this.mission.diff * 0.01) this.damage(p, 1.5, "enemy");
     }
-    if (distP < range && e.mslCd <= 0) {
+    if (distP < range && e.mslCd <= 0 && !this.enemyHoldFire) {
       e.mslCd = 9 + Math.random() * 8 - this.mission.diff;
       this.missiles.push({ pos: e.pos.clone().add(new THREE.Vector3(0, 15, 0)), dir: new THREE.Vector3(0, 1, 0), speed: 80, maxSpeed: 340, turn: 1.3 + this.mission.diff * 0.08, target: p, owner: "enemy", life: 9, dmg: 20 + this.mission.diff * 3, model: "misil1", alive: true, trail: 0 });
       this.msg("SAM LAUNCH", "warn");
@@ -4051,7 +4095,7 @@ export class World {
     e.fireCd -= dt;
     // a whole tank column firing at once would be unavoidable: at most two shells chase one target
     const inFlight = tgt ? this.ents.reduce((n, x) => n + (x.kind === "shell" && x.alive && x.target === tgt ? 1 : 0), 0) : 0;
-    if (e.fireCd <= 0 && tgt && inFlight < 2 && tgt.pos.distanceTo(e.pos) < TANK.range) {
+    if (e.fireCd <= 0 && tgt && inFlight < 2 && !this.enemyHoldFire && tgt.pos.distanceTo(e.pos) < TANK.range) {
       e.fireCd = Math.max(3.5, TANK.reload + this.rand() * 4 - this.mission.diff * 0.3);
       this.fireShell(e, tgt);
     }
@@ -4314,7 +4358,7 @@ export class World {
     if (this.status !== "play") return;
     e.fireCd -= dt;
     const inFlight = tgt ? this.ents.reduce((n, x) => n + (x.kind === "shell" && x.alive && x.target === tgt ? 1 : 0), 0) : 0;
-    if (e.fireCd <= 0 && tgt && inFlight < 2 && tgt.pos.distanceTo(e.pos) < TANK.range) {
+    if (e.fireCd <= 0 && tgt && inFlight < 2 && !this.enemyHoldFire && tgt.pos.distanceTo(e.pos) < TANK.range) {
       e.fireCd = Math.max(3.5, TANK.reload + this.rand() * 4 - this.mission.diff * 0.3);
       this.fireShell(e, tgt);
     }
